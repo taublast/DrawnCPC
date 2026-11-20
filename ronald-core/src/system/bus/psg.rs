@@ -125,7 +125,11 @@ impl SoundGenerator {
 
         if let Some(sample_rate) = audio.get_sample_rate() {
             if self.psg.is_none() {
-                self.psg = Some(psg::PSG::new(1_000_000_f64, sample_rate as u32).unwrap());
+                let mut psg = psg::PSG::new(1_000_000_f64, sample_rate as u32).unwrap();
+                // The CPC has a General Instrument AY-3-8912; the psg crate starts as a Yamaha
+                // YM2149, whose volume curve and envelope steps differ.
+                psg.set_chip_type(psg::ChipType::AY);
+                self.psg = Some(psg);
             }
 
             if self.chip_clock_now as f32 >= sample_rate {
