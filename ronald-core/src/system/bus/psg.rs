@@ -112,6 +112,11 @@ impl SoundGenerator {
         }
     }
 
+    #[cfg(test)]
+    pub fn register(&self, register: usize) -> u8 {
+        self.registers[register]
+    }
+
     pub fn read_byte(&self) -> u8 {
         self.buffer
     }
