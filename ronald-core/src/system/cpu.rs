@@ -862,24 +862,29 @@ where
             self.halted = false;
             self.irq_received = false; // TODO: make requester hold interrupt until acknowledged?
 
-            match self.interrupt_mode {
-                InterruptMode::Mode1 => {
-                    log::trace!("Handling interrupt");
-                    self.emit_debug_event(
-                        CpuDebugEvent::CallFetched { interrupt: true },
-                        self.master_clock,
-                    );
-                    let old_pc = self.registers.read_word(&Register16::PC); // PC has already been set to next instruction
-                    let new_sp = self.registers.read_word(&Register16::SP) - 2;
-                    self.registers.write_word(&Register16::SP, new_sp);
-                    memory.write_word(new_sp as usize, old_pc);
+            log::trace!("Handling interrupt");
+            self.emit_debug_event(
+                CpuDebugEvent::CallFetched { interrupt: true },
+                self.master_clock,
+            );
+            let old_pc = self.registers.read_word(&Register16::PC); // PC has already been set to next instruction
+            let new_sp = self.registers.read_word(&Register16::SP).wrapping_sub(2);
+            self.registers.write_word(&Register16::SP, new_sp);
+            memory.write_word(new_sp as usize, old_pc);
 
-                    self.registers.write_word(&Register16::PC, 0x0038);
-
-                    // timing_in_nops += 4; // + Instruction::Rst(_).timing()
+            // Nothing drives the data bus during the CPC's interrupt acknowledge: it reads 0xFF.
+            let target = match self.interrupt_mode {
+                // Mode 0 executes the instruction on the bus: 0xFF is RST 38h, as in mode 1.
+                InterruptMode::Mode0 | InterruptMode::Mode1 => 0x0038,
+                // Mode 2 jumps through the vector table: I is the high byte, the bus the low one.
+                InterruptMode::Mode2 => {
+                    let vector = ((self.registers.read_byte(&Register8::I) as u16) << 8) | 0xff;
+                    memory.read_word(vector as usize)
                 }
-                _ => unimplemented!(),
-            }
+            };
+            self.registers.write_word(&Register16::PC, target);
+
+            // timing_in_nops += 4; // + Instruction::Rst(_).timing()
 
             true
         } else {
@@ -3041,6 +3046,39 @@ mod tests {
         assert!(
             return_event_pos.unwrap() < pc_change_pos.unwrap(),
             "ReturnFetched event should come before PC change event for RETN"
+        );
+    }
+
+    fn interrupt_target(mode: InterruptMode, memory: Vec<u8>) -> (u16, u16) {
+        let mut cpu: ZilogZ80<TestDecoder> = ZilogZ80::new(0x1000);
+        cpu.decoder = TestDecoder::new(vec![Instruction::Nop]);
+        cpu.registers.write_word(&Register16::SP, 0x8000);
+        cpu.registers.write_byte(&Register8::I, 0x12);
+        let mut memory = TestMemory::new(memory);
+        let mut bus = BlackHole::new();
+        cpu.iff1 = true;
+        cpu.interrupt_mode = mode;
+        cpu.request_interrupt();
+        cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default());
+        (
+            cpu.registers.read_word(&Register16::PC),
+            cpu.registers.read_word(&Register16::SP),
+        )
+    }
+
+    #[test]
+    fn test_interrupt_mode_0_runs_rst_38_from_the_idle_bus() {
+        assert_eq!(
+            interrupt_target(InterruptMode::Mode0, vec![]),
+            (0x0038, 0x7ffe)
+        );
+    }
+
+    #[test]
+    fn test_interrupt_mode_2_jumps_through_the_vector_table() {
+        assert_eq!(
+            interrupt_target(InterruptMode::Mode2, vec![0xcd, 0xab]),
+            (0xabcd, 0x7ffe)
         );
     }
 
