@@ -4,7 +4,7 @@ use std::{collections::VecDeque, fmt::Display};
 use num_enum::TryFromPrimitive;
 use serde::{Deserialize, Serialize};
 
-mod dsk_file;
+pub mod dsk_file;
 
 use dsk_file::Disk;
 
