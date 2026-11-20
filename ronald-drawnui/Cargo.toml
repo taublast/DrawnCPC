@@ -25,6 +25,8 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+# File and line in crash.log stacks; the code itself is the same.
+debug = "line-tables-only"
 lto = "thin"
 panic = "abort"
 

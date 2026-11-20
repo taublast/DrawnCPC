@@ -424,6 +424,18 @@ fn disk_from_args() -> Option<Disk> {
 }
 
 pub fn run() {
+    // The release app has no console: a crash leaves its message and stack in crash.log.
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(folder) = typing::data_folder() {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = std::fs::create_dir_all(&folder);
+            let _ = std::fs::write(folder.join("crash.log"), format!("{info}
+
+{}", std::backtrace::Backtrace::force_capture()));
+            default(info);
+        }));
+    }
     drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args(), typing::data_folder(), Audio::open().ok())));
 }
 
