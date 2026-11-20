@@ -242,6 +242,9 @@ fn pick_disk(app: &mut App, cx: &mut Cx) {
 
 /// Runs what a menu line or its shortcut asks for; the keyboard is back on the CPC screen.
 pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
+    // The browser has no file dialog and no exit: cx is used on the desktop only.
+    #[cfg(target_os = "emscripten")]
+    let _ = &cx;
     match action {
         #[cfg(not(target_os = "emscripten"))]
         Action::InsertDisk => pick_disk(app, cx),
