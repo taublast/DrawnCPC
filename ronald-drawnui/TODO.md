@@ -1,5 +1,12 @@
 # ronald-drawnui TODO
 
+How this repo is kept (private; mdm/ronald is the `upstream` remote):
+- `ronald-core` changes: upstream style (`cargo fmt`, his tests), one feature per `core/<name>`
+  branch, additive to his `Driver` API, never mixed with frontend commits: each can become a
+  pull request to mdm/ronald if we ever decide to.
+- `ronald-drawnui` is our own app: menus, settings and system UI are designed by us.
+- `ronald-egui` stays untouched. Merge upstream master regularly.
+
 Found while building the first version; none of it blocks the main path.
 
 - Sound: an AudioSink for DrawnUI hosts (planned next phase).
