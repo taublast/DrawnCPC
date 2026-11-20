@@ -229,7 +229,7 @@ fn play_test_makes_the_drive_audible_and_it_stops_after() {
 #[test]
 fn sound_menu_switches_and_the_tuning_panel() {
     let mut h = sound_host();
-    let sound = h.ui.state.menu.titles[3];
+    let sound = h.ui.state.menu.titles[crate::menu::SOUND_MENU];
     click(&mut h, sound);
     shot(&mut h, "sound_menu");
     // CPC sound, Drive sound, Tune drive sound…
@@ -260,4 +260,38 @@ fn escape_closes_a_menu_opened_with_the_mouse() {
     key(&mut h, "Escape");
     assert_eq!(h.ui.state.menu.bar_title, None);
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+}
+
+#[test]
+fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
+    let mut h = host(1280, 800);
+    assert!(h.ui.state.joystick.on);
+    assert_eq!(h.ui.state.joystick.map("ArrowLeft"), Some("JoystickLeft"));
+    // F9 switches it off: the arrows are cursor keys again.
+    key(&mut h, "F9");
+    assert!(!h.ui.state.joystick.on);
+    key(&mut h, "F9");
+    // Assign keys: click Fire 1, press Space.
+    let joystick = h.ui.state.menu.titles[crate::menu::JOYSTICK_MENU];
+    click(&mut h, joystick);
+    let assign = h.ui.state.menu.items[1];
+    click(&mut h, assign);
+    assert!(h.ui.state.joystick.popup.is_some(), "the assign panel did not open");
+    run_ms(&mut h, 100.0);
+    shot(&mut h, "joystick");
+    let fire = h.ui.state.joystick_button(4);
+    click(&mut h, fire);
+    let t = h.time_ms();
+    h.ui.key(KeyKind::Down, "Space", "", Modifiers::default(), false);
+    h.ui.key(KeyKind::Up, "Space", "", Modifiers::default(), false);
+    let _ = t;
+    run_ms(&mut h, 40.0);
+    assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
+    assert_eq!(h.ui.state.joystick.map("ShiftRight"), None);
+    // Escape while a key waits keeps the old one and leaves the panel open.
+    click(&mut h, fire);
+    h.ui.key(KeyKind::Down, "Escape", "", Modifiers::default(), false);
+    run_ms(&mut h, 40.0);
+    assert!(h.ui.state.joystick.popup.is_some(), "Escape while assigning closed the panel");
+    assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
 }

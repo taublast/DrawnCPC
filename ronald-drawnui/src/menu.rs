@@ -30,6 +30,8 @@ pub enum Action {
     /// Types the line into the CPC, then Enter.
     Type(String),
     ClearRecent,
+    ToggleJoystick,
+    AssignJoystick,
     ToggleChipSound,
     ToggleDriveSound,
     TuneDriveSound,
@@ -49,7 +51,10 @@ fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
 }
 
 /// The titles of the bar and the letter that opens each with Alt.
-const TITLES: [(&str, &str); 4] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR"), ("Sound", "KeyS")];
+const TITLES: [(&str, &str); 5] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR"), ("Joystick", "KeyJ"), ("Sound", "KeyS")];
+/// The Joystick and Sound titles.
+pub const JOYSTICK_MENU: usize = 3;
+pub const SOUND_MENU: usize = 4;
 /// `open` for the hamburger menu.
 pub(crate) const HAMBURGER: usize = usize::MAX;
 
@@ -77,6 +82,12 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             recent.push(Entry::Line { text: "Clear recent".into(), shortcut: "", action: clear, checked: None });
             recent
         }
+        // The switch, then which keys.
+        JOYSTICK_MENU => vec![
+            Entry::Line { text: "Use joystick".into(), shortcut: "F9", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+            Entry::Separator,
+            line("Assign keys…", "", Action::AssignJoystick),
+        ],
         // The two sounds, then fine-tuning the drive.
         _ => vec![
             Entry::Line { text: "CPC sound".into(), shortcut: "", action: Some(Action::ToggleChipSound), checked: Some(app.sound.chip_on) },
@@ -102,7 +113,7 @@ fn all_entries(app: &App) -> Vec<Entry> {
 
 #[derive(Default)]
 pub struct MenuState {
-    pub titles: [Handle<SkiaShape>; 4],
+    pub titles: [Handle<SkiaShape>; 5],
     pub hamburger: Handle<SkiaShape>,
     /// The row of titles, the hamburger and the disk status: one set shows, by the window's width.
     pub bar: Handle<SkiaLayout>,
@@ -240,9 +251,9 @@ pub fn hamburger(app: &mut App) -> Build<SkiaShape> {
         )
 }
 
-/// Where the drive sound's panel opens: under the Sound title, or the hamburger on a narrow window.
-pub fn sound_anchor(app: &App) -> ControlId {
-    if app.menu.narrow == Some(true) { app.menu.hamburger.into() } else { app.menu.titles[3].into() }
+/// Where a menu's panel opens: under its title, or the hamburger on a narrow window.
+pub fn panel_anchor(app: &App, menu: usize) -> ControlId {
+    if app.menu.narrow == Some(true) { app.menu.hamburger.into() } else { app.menu.titles[menu].into() }
 }
 
 /// The window crossed `NARROW`: the titles or the hamburger show; an open menu closes.
@@ -407,10 +418,10 @@ fn step(count: usize, from: Option<usize>, key: &str) -> Option<usize> {
 /// A line that acts: its text, its shortcut at the right. Lit by the keyboard: the selected look;
 /// under the mouse: the hover look.
 fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize) -> Build<SkiaShape> {
-    let right = match checked {
-        Some(true) => "On",
-        Some(false) => "Off",
-        None => shortcut,
+    let right = match (checked, shortcut) {
+        (Some(on), "") => (if on { "On" } else { "Off" }).to_owned(),
+        (Some(on), key) => format!("{}  ·  {key}", if on { "On" } else { "Off" }),
+        (None, key) => key.to_owned(),
     };
     SkiaShape::new()
         .corner_radius(6)
@@ -510,7 +521,7 @@ pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
 /// it back); Alt + a first letter opens that menu. On the bar: Left and Right go round the titles,
 /// Down, Enter or Space open one. In a menu: Up, Down, Home and End move round its lines, Left and
 /// Right open the menu before or after, Enter or Space run the line, Escape closes the menu and
-/// leaves the keyboard on its title. F3 and F5 work with the menus closed. True = used.
+/// leaves the keyboard on its title. F3, F5 and F9 work with the menus closed. True = used.
 pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     let modifiers = event.modifiers();
     let alt = matches!(event.key, "AltLeft" | "AltRight");
@@ -604,12 +615,13 @@ fn toggle_bar(app: &mut App, cx: &mut Cx, narrow: bool) {
     }
 }
 
-/// F3 and F5, menus open or closed.
+/// F3, F5 and F9, menus open or closed.
 fn shortcut(app: &mut App, cx: &mut Cx, key: &str) -> bool {
     let action = match key {
         #[cfg(not(target_os = "emscripten"))]
         "F3" => Action::InsertDisk,
         "F5" => Action::Reset,
+        "F9" => Action::ToggleJoystick,
         _ => return false,
     };
     leave_bar(app, cx);

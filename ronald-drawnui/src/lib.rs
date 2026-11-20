@@ -2,6 +2,7 @@
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
 mod drive_sound;
+mod joystick;
 mod keys;
 mod menu;
 mod screen;
@@ -20,6 +21,7 @@ use ronald_core::system::SystemConfig;
 use ronald_core::system::memory::RomSlot;
 use drawnui_audio::Audio;
 use ronald_core::{Driver, VideoSink};
+use joystick::Joystick;
 use menu::{Action, MenuState};
 use screen::Screen;
 use sound::Sound;
@@ -102,6 +104,7 @@ pub struct App {
     led_lit: bool,
     sound: Sound,
     tune: TuneState,
+    joystick: Joystick,
     /// The tuning panel's Play test: milliseconds since it started.
     drive_test: Option<f32>,
 }
@@ -126,6 +129,7 @@ impl App {
             led_lit: false,
             sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
             tune: TuneState::default(),
+            joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
             drive_test: None,
         };
         app.insert_disk();
@@ -180,7 +184,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         app.release_all();
     }
     for (code, down) in keys {
-        let Some(key) = keys::cpc_key(code) else { continue };
+        // A key the joystick uses moves the joystick; any other types on the CPC keyboard.
+        let Some(key) = app.joystick.map(code).or_else(|| keys::cpc_key(code)) else { continue };
         match app.held.iter_mut().find(|h| h.key == key) {
             Some(held) if down => held.released = false,
             Some(held) => held.released = true,
@@ -314,8 +319,18 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.sound.set_drive_on(on);
         }
         Action::TuneDriveSound => {
-            let anchor = menu::sound_anchor(app);
+            let anchor = menu::panel_anchor(app, menu::SOUND_MENU);
             tune::open(app, cx, anchor);
+        }
+        Action::ToggleJoystick => {
+            // Keys held now were pressed under the other mapping.
+            app.release_all();
+            let on = !app.joystick.on;
+            app.joystick.set_on(on);
+        }
+        Action::AssignJoystick => {
+            let anchor = menu::panel_anchor(app, menu::JOYSTICK_MENU);
+            joystick::open(app, cx, anchor);
         }
     }
 }
@@ -399,6 +414,7 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .on_popup_window_closed(|app: &mut App, id, cx| {
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);
+            joystick::popup_closed(app, id, cx);
         })
         // Phones: no sound while the app is in the background.
         .on_visibility_changed(|app: &mut App, visible, _cx| app.sound.set_paused(!visible))
