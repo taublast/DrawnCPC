@@ -96,6 +96,17 @@ impl Driver {
         self.system.disk_drives()
     }
 
+    /// The RAM byte at `address` as the CPU's bank configuration maps it, with no ROM over it:
+    /// what a program in memory holds (a debugger's PEEK).
+    pub fn peek(&self, address: u16) -> u8 {
+        self.system.peek(address)
+    }
+
+    /// Writes `value` to RAM at `address` (a debugger's POKE).
+    pub fn poke(&mut self, address: u16, value: u8) {
+        self.system.poke(address, value)
+    }
+
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         // TODO: Return result -> Err if slot unsuitable
         self.system.load_disk(drive, rom, path)

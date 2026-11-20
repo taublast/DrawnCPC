@@ -99,6 +99,14 @@ where
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }
+
+    pub fn peek(&self, address: u16) -> u8 {
+        self.memory.read_ram_byte(address as usize)
+    }
+
+    pub fn poke(&mut self, address: u16, value: u8) {
+        self.memory.write_byte(address as usize, value);
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>

@@ -14,6 +14,12 @@ pub trait MemRead {
     // TODO: implement reading entire 4K pages at once for debug views
     fn read_byte(&self, address: usize) -> u8;
 
+    /// The RAM at `address` as the CPU's bank configuration maps it, with no ROM over it (a
+    /// debugger's view of the program in memory).
+    fn read_ram_byte(&self, address: usize) -> u8 {
+        self.read_byte(address)
+    }
+
     fn read_word(&self, address: usize) -> u16 {
         let low_byte = self.read_byte(address);
         let high_byte = self.read_byte(address + 1);
@@ -315,6 +321,10 @@ impl Default for MemoryCpcX64 {
 }
 
 impl MemRead for MemoryCpcX64 {
+    fn read_ram_byte(&self, address: usize) -> u8 {
+        self.ram.read_byte(address)
+    }
+
     fn read_byte(&self, address: usize) -> u8 {
         if self.ram_read_forced {
             return self.ram.read_byte(address);
@@ -473,6 +483,19 @@ impl Default for MemoryCpc6128 {
 }
 
 impl MemRead for MemoryCpc6128 {
+    fn read_ram_byte(&self, address: usize) -> u8 {
+        if self.extended_ram_config == 0 {
+            return self.memory.read_ram_byte(address);
+        }
+
+        let (is_extended_ram, mapped_address) = self.map_address(address);
+        if is_extended_ram {
+            self.extended_ram.read_byte(mapped_address)
+        } else {
+            self.memory.read_ram_byte(mapped_address)
+        }
+    }
+
     fn read_byte(&self, address: usize) -> u8 {
         if self.extended_ram_config == 0 {
             return self.memory.read_byte(address);
@@ -589,6 +612,13 @@ impl MemRead for AnyMemory {
         match self {
             AnyMemory::CpcX64(memory) => memory.read_byte(address),
             AnyMemory::Cpc6128(memory) => memory.read_byte(address),
+        }
+    }
+
+    fn read_ram_byte(&self, address: usize) -> u8 {
+        match self {
+            AnyMemory::CpcX64(memory) => memory.read_ram_byte(address),
+            AnyMemory::Cpc6128(memory) => memory.read_ram_byte(address),
         }
     }
 
@@ -827,5 +857,21 @@ mod tests {
         assert_eq!(memory.read_byte(0x4000), 0xe3);
         assert_eq!(memory.read_byte(0x8000), 0xb2);
         assert_eq!(memory.read_byte(0xc000), 0xb3);
+    }
+}
+
+#[cfg(test)]
+mod peek_tests {
+    use super::*;
+
+    #[test]
+    fn ram_reads_see_through_the_lower_rom() {
+        let mut roms = HashMap::new();
+        roms.insert(RomSlot::Lower, vec![0xAA; 0x4000]);
+        let mut memory = AnyMemory::CpcX64(MemoryCpcX64::new(roms));
+        memory.enable_lower_rom(true);
+        memory.write_byte(0x0170, 0x42);
+        assert_eq!(memory.read_byte(0x0170), 0xAA);
+        assert_eq!(memory.read_ram_byte(0x0170), 0x42);
     }
 }
