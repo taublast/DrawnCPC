@@ -48,6 +48,14 @@ pub trait Bus: Default {
     fn set_key(&mut self, line: usize, bit: u8);
     fn unset_key(&mut self, line: usize, bit: u8);
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf);
+    /// Whether the disk drive motors are switched on.
+    fn disk_motor_on(&self) -> bool {
+        false
+    }
+    /// The disk drive head steps since the last call.
+    fn take_head_steps(&mut self) -> u32 {
+        0
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -155,6 +163,14 @@ where
 
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         self.fdc.load_disk(drive, rom, path);
+    }
+
+    fn disk_motor_on(&self) -> bool {
+        self.fdc.motors_on()
+    }
+
+    fn take_head_steps(&mut self) -> u32 {
+        self.fdc.take_head_steps()
     }
 }
 

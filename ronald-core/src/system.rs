@@ -99,6 +99,14 @@ where
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }
+
+    pub fn disk_motor_on(&self) -> bool {
+        self.bus.disk_motor_on()
+    }
+
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.bus.take_head_steps()
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>
