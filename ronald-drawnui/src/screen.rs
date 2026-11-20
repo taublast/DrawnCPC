@@ -17,7 +17,7 @@ pub struct Screen {
 impl Screen {
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Build<Screen> {
-        Build::new(Screen { frame: None, keys: Vec::new(), focus_lost: false })
+        Build::new(Screen { frame: None, keys: Vec::new(), focus_lost: false }).can_be_focused(true)
     }
 }
 
@@ -38,11 +38,18 @@ impl Control for Screen {
         cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, sampling, &Paint::default());
     }
 
+    /// A press on the screen gives it the keyboard. It takes the press and the tap: the canvas
+    /// hands the focus to the control that took the completed tap (one that can be focused) and
+    /// clears it for a tap over nothing.
     fn on_gesture(&mut self, cx: &mut GestureCx, gesture: &Gesture) -> Handled {
-        if gesture.kind == GestureKind::Down {
-            cx.focus();
+        match gesture.kind {
+            GestureKind::Down => {
+                cx.focus();
+                Handled::Yes
+            }
+            GestureKind::Tapped => Handled::Yes,
+            _ => Handled::No,
         }
-        Handled::No
     }
 
     fn on_key(&mut self, _cx: &mut GestureCx, event: &KeyEvent) -> bool {
