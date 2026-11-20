@@ -111,6 +111,14 @@ where
     pub fn take_head_steps(&mut self) -> u32 {
         self.bus.take_head_steps()
     }
+
+    pub fn peek(&self, address: u16) -> u8 {
+        self.memory.read_ram_byte(address as usize)
+    }
+
+    pub fn poke(&mut self, address: u16, value: u8) {
+        self.memory.write_byte(address as usize, value);
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>
