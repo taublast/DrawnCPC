@@ -9,7 +9,12 @@ How this repo is kept (private; mdm/ronald is the `upstream` remote):
 
 Found while building the first version; none of it blocks the main path.
 
-- Sound: an AudioSink for DrawnUI hosts (planned next phase).
+- Sound: an AudioSink for DrawnUI hosts (planned next phase). DrawnUI for Rust has no audio output
+  yet: needed first, for the CPC sound chip and the drive sound alike.
+- Drive sound (Nick chose 2026-11-20): GENERATED in code, no recordings (none free exists for the
+  3-inch drive): motor hum and whine, head load clunk, head step clicks timed to the real FDC
+  seeks, read texture while sectors stream. Built with tuning knobs: Nick knows the real sound by
+  ear and tunes it. Needs core events (motor on/off, head steps) on a `core/` branch.
 - Tape: `.cdt` loading is empty in ronald-core (`cdt_file.rs`).
 - Snapshots: `.sna` is empty in ronald-core; `Driver::save_snapshot` / `load_snapshot` are `todo!()`.
 - Browser: no way to insert a disk yet (no file dialog on emscripten). DrawnUI for Rust has no
