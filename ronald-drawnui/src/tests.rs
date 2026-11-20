@@ -155,3 +155,29 @@ fn a_narrow_window_shows_the_hamburger_with_every_menu() {
     assert!(shown(&h, h.ui.state.menu.bar));
     assert!(!shown(&h, h.ui.state.menu.hamburger));
 }
+
+#[test]
+fn the_drive_led_lights_while_cat_reads_the_disk_and_goes_dim_after() {
+    let mut h = host(1280, 800);
+    assert!(!h.ui.state.led_lit);
+    let commands = h.ui.state.menu.titles[1];
+    click(&mut h, commands);
+    let cat = h.ui.state.menu.items[0];
+    click(&mut h, cat);
+    let mut lit_frames = 0;
+    for _ in 0..200 {
+        h.frame_after(20.0);
+        if h.ui.state.led_lit {
+            lit_frames += 1;
+            if lit_frames == 1 {
+                shot(&mut h, "led");
+            }
+        }
+    }
+    assert!(lit_frames > 0, "the LED never lit while CAT ran");
+    // The empty drive gives up: the LED goes back to its dim glow.
+    for _ in 0..500 {
+        h.frame_after(20.0);
+    }
+    assert!(!h.ui.state.led_lit, "the LED stayed lit");
+}

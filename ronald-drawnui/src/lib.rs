@@ -34,6 +34,9 @@ const MAX_CATCH_UP_US: f64 = 100_000.0;
 const MIN_HOLD_US: f64 = 40_000.0;
 
 const BAR: u32 = 0xFF1A1D27;
+/// The drive LED, as on the 6128: a dim red glow while idle, bright red while the disk is read.
+const LED_IDLE: u32 = 0xFF3A0B0B;
+const LED_LIT: u32 = 0xFFFF3B2E;
 const TEXT_DIM: u32 = 0xFF9AA1B5;
 const BAR_HEIGHT: f32 = 48.0;
 
@@ -101,6 +104,8 @@ pub struct App {
     /// The line the user is typing, and the lines typed before.
     recorder: LineRecorder,
     recent: Recent,
+    led: Handle<SkiaShape>,
+    led_lit: bool,
 }
 
 impl App {
@@ -117,6 +122,8 @@ impl App {
             typer: Typer::default(),
             recorder: LineRecorder::default(),
             recent: Recent::load(recent_file),
+            led: Handle::default(),
+            led_lit: false,
         };
         app.insert_disk();
         app
@@ -187,10 +194,15 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
 
     app.pending_us = (app.pending_us + delta as f64 * 1_000_000.0).min(MAX_CATCH_UP_US);
+    let mut disk_busy = None;
     while app.pending_us >= STEP_US {
         app.typer.step(&mut app.driver);
         app.driver.step(STEP_US as usize, &mut app.video, &mut Silence);
         app.pending_us -= STEP_US;
+        // Lit for a frame in which the controller ran a command: it flickers with the commands as
+        // the real LED does. Taken every step, so a command never lights the next frame too.
+        let active = app.driver.take_disk_activity();
+        disk_busy = Some(disk_busy.unwrap_or(false) || active);
         for held in &mut app.held {
             held.age_us += STEP_US;
         }
@@ -202,6 +214,16 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
             }
             !up
         });
+    }
+
+    if let Some(busy) = disk_busy
+        && busy != app.led_lit
+    {
+        app.led_lit = busy;
+        if let Some(mut led) = cx.get_mut(app.led) {
+            led.set_background_color(Color::new(if busy { LED_LIT } else { LED_IDLE }));
+            led.set_shadows(if busy { vec![led_glow()] } else { Vec::new() });
+        }
     }
 
     if std::mem::take(&mut app.video.fresh) {
@@ -282,13 +304,29 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 stripes().margin((4, 0, 6, 0)),
                 menu::titles(app),
             )),
-            SkiaLabel::new(app.disk_text())
-                .font_size(13)
-                .text_color(Color::new(TEXT_DIM))
-                .horizontal_options(LayoutOptions::End)
-                .vertical_options(LayoutOptions::Center)
-                .assign(&mut app.menu.status),
+            SkiaRow::new().spacing(10).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+                SkiaLabel::new(app.disk_text())
+                    .font_size(13)
+                    .text_color(Color::new(TEXT_DIM))
+                    .vertical_options(LayoutOptions::Center)
+                    .assign(&mut app.menu.status),
+                SkiaShape::new()
+                    .shape_type(ShapeType::Circle)
+                    .width_request(9)
+                    .height_request(9)
+                    .background_color(Color::new(LED_IDLE))
+                    .stroke_color(Color::new(0xFF000000))
+                    .stroke_width(1)
+                    .vertical_options(LayoutOptions::Center)
+                    .tooltip("Disk drive activity")
+                    .assign(&mut app.led),
+            )),
         ))
+}
+
+/// The lit LED's red glow.
+fn led_glow() -> SkiaShadow {
+    SkiaShadow::new(Color::new(LED_LIT)).x(0).y(0).blur(6).opacity(0.9)
 }
 
 fn build(app: &mut App) -> Build<SkiaLayout> {
