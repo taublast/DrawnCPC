@@ -136,8 +136,10 @@ pub struct App {
     last_disk_file: Option<PathBuf>,
     /// The tuning panel's Play test: milliseconds since it started.
     drive_test: Option<f32>,
-    /// Freeze and the monitor panels.
+    /// Freeze and the monitor screens.
     tools: tools::Tools,
+    /// The CPC, with the tool screens over it.
+    shell: Handle<SkiaShell>,
     /// The window is in the background (phones): no sound.
     hidden: bool,
 }
@@ -170,6 +172,7 @@ impl App {
             disk_dialog: None,
             drive_test: None,
             tools: tools::Tools::default(),
+            shell: Handle::default(),
             hidden: false,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
@@ -629,23 +632,30 @@ fn led_glow() -> SkiaShadow {
 }
 
 fn build(app: &mut App) -> Build<SkiaLayout> {
-    SkiaLayer::new().fill().children((
+    // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
+    let shell = tools::routes(SkiaShell::new())
+        .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
+        .nav_bar_color(Color::new(tools::NAV))
+        .page_background_color(Color::new(tools::PAGE))
+        .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
+        .assign(&mut app.shell);
+    // Drawn anew every CPC frame: no cache.
+    let cpc = SkiaLayer::new().fill().background_color(Color::BLACK).children((
+        Screen::new()
+            .fill()
+            .accessibility_label("Amstrad CPC screen. Keys go to the CPC; Alt or F10 opens the menu")
+            .assign(&mut app.screen),
+        tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
+    ));
+    // The CPC's clock: around everything, so it keeps running while a tool screen hides the CPC
+    // (a hidden control's frame loop pauses).
+    SkiaLayer::new().fill().children(
         DrawnGame::new()
             .fill()
-            .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
-            .background_color(Color::BLACK)
             .start_loop(0.0)
             .on_game_loop(|_me, app: &mut App, cx, delta| tick(app, cx, delta))
-            // Drawn anew every CPC frame: no cache.
-            .children(
-                Screen::new()
-                    .fill()
-                    .accessibility_label("Amstrad CPC screen. Keys go to the CPC; Alt or F10 opens the menu")
-                    .assign(&mut app.screen),
-            ),
-        tools::badge(app).margin((0.0, BAR_HEIGHT + 12.0, 0.0, 0.0)),
-        toolbar(app),
-    ))
+            .children((shell.root(cpc), toolbar(app))),
+    )
     // Real mouse moves: the mouse takes the menus back from the keyboard.
     .consume_gestures(|_me, app: &mut App, _cx, g| menu::note_pointer(app, g))
 }
@@ -659,13 +669,12 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
-        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx))
+        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || tools::escape(app, event, cx))
         .on_key_up(|app: &mut App, event, cx| menu::key(app, event, cx))
         .on_popup_window_closed(|app: &mut App, id, cx| {
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);
             joystick::popup_closed(app, id, cx);
-            tools::popup_closed(app, id, cx);
         })
         // Phones: no sound while the app is in the background.
         .on_visibility_changed(|app: &mut App, visible, _cx| {

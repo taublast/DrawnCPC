@@ -36,7 +36,7 @@ Found while building the first version; none of it blocks the main path.
 - Tools: the disassembly has no bytes column (the core reads code as the CPU sees it, ROM
   included; Driver::peek reads RAM only). Wheel up steps back 2 bytes a notch (Z80 instructions
   have no fixed length), so the first line can land mid-instruction until the next notch.
-- Tools: Escape in a panel's field first leaves the field (DrawnUI editor rule), a second Escape
-  closes the panel.
+- Tools: Escape in a field of a tool screen first leaves the field (DrawnUI editor rule), a second
+  Escape goes back to the CPC.
 - Tools: Listing is checked against the 6128 BASIC ROM; a 464 ROM needs its own keyword table
   check when the 464 comes.

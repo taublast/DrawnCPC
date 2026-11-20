@@ -1,15 +1,18 @@
 //! The Tools menu, a monitor as on a Multiface: Freeze stops the CPC where it is, Peek shows the
 //! memory (and Poke changes it), Disassemble shows the Z80 code, Listing the BASIC program in
-//! memory, a protected one too. One panel at a time, beside the window's top bar.
+//! memory, a protected one too. Each tool is a screen of the app's shell, under the top bar: it
+//! stays while the window is in the background, and the menus keep working over it.
 
 use drawnui::Detached;
 use drawnui::prelude::*;
 
 use crate::App;
 use crate::basic::{self, Keywords};
-use crate::menu::{self, BUTTON_HOVER};
+use crate::menu::BUTTON_HOVER;
 
-const PANEL: u32 = 0xFF262B3B;
+/// The tool screens and their nav bar.
+pub const PAGE: u32 = 0xFF20242F;
+pub const NAV: u32 = 0xFF1A1D27;
 const EDGE: u32 = 0xFF3B4256;
 const TEXT: u32 = 0xFFE7EAF3;
 const MUTED: u32 = 0xFF9AA1B5;
@@ -30,11 +33,16 @@ pub enum View {
     Listing,
 }
 
+/// Each tool's screen: its route and title.
+const ROUTES: [(View, &str, &str); 3] = [(View::Memory, "memory", "Memory"), (View::Code, "code", "Disassembly"), (View::Listing, "listing", "BASIC listing")];
+
 #[derive(Default)]
 pub struct Tools {
     pub frozen: bool,
-    pub popup: Option<PopupId>,
-    view: Option<View>,
+    /// The tool screen showing; `None` while the CPC shows.
+    pub view: Option<View>,
+    address_field: Handle<SkiaEditor>,
+    freeze_button: Handle<SkiaButton>,
     /// Where the memory or code view starts.
     address: u16,
     body: Handle<SkiaLabel>,
@@ -156,8 +164,7 @@ fn set_note(app: &App, cx: &mut Cx, text: &str) {
 
 /// Every frame: the open view follows the CPC (memory and code change as it runs).
 pub fn tick(app: &mut App, cx: &mut Cx) {
-    if app.tools.popup.is_some()
-        && let Some(text) = body_text(app)
+    if let Some(text) = body_text(app)
     {
         set_body(app, cx, text);
     }
@@ -172,9 +179,28 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
     if let Some(mut badge) = cx.get_mut(app.tools.badge) {
         badge.set_is_visible(frozen);
     }
-    // The code view marks where the CPC stopped.
+    if let Some(mut button) = cx.get_mut(app.tools.freeze_button) {
+        button.set_text(freeze_text(frozen));
+    }
+    // The code view goes to where the CPC stopped.
     if frozen && app.tools.view == Some(View::Code) {
-        app.tools.address = program_counter(app);
+        let pc = program_counter(app);
+        show_address(app, cx, pc);
+    }
+}
+
+fn freeze_text(frozen: bool) -> &'static str {
+    if frozen { "Resume (F8)" } else { "Freeze (F8)" }
+}
+
+/// The memory or code view moves to `address`, its field with it.
+fn show_address(app: &mut App, cx: &mut Cx, address: u16) {
+    app.tools.address = address;
+    if let Some(mut field) = cx.get_mut(app.tools.address_field) {
+        field.set_text(format!("&{address:04X}"));
+    }
+    if let Some(text) = body_text(app) {
+        set_body(app, cx, text);
     }
 }
 
@@ -229,7 +255,7 @@ fn caption(text: &str) -> Build<SkiaLabel> {
 }
 
 /// The address field of the memory and code views: the view follows what is typed.
-fn address_row(app: &App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLayout> {
+fn address_row(app: &mut App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLayout> {
     let mut row: Vec<Detached> = vec![
         Detached::from(caption("Address")),
         Detached::from(field(format!("&{:04X}", app.tools.address), "Address, in hex", 90.0).on_text_changed(|_me, app: &mut App, cx, text| {
@@ -239,7 +265,8 @@ fn address_row(app: &App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLayout>
                     set_body(app, cx, text);
                 }
             }
-        })),
+        })
+        .assign(&mut app.tools.address_field)),
     ];
     if let Some(extra) = extra {
         row.push(Detached::from(extra));
@@ -247,36 +274,83 @@ fn address_row(app: &App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLayout>
     SkiaRow::new().spacing(8).children(row)
 }
 
-/// Opens `view` beside the Tools title; one panel at a time.
+/// The tool screens, as routes of the shell.
+pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
+    let mut shell = shell.titles(ROUTES.iter().map(|(_, route, title)| (*route, *title)));
+    for (view, route, _) in ROUTES {
+        shell = shell.route(route, move |app: &mut App, _| page(app, view));
+    }
+    shell
+}
+
+/// Shows the screen of `view`, in place of another tool's.
 pub fn open(app: &mut App, cx: &mut Cx, view: View) {
-    if let Some(popup) = app.tools.popup.take() {
-        cx.close_popup_window(popup);
+    let address = if view == View::Code { program_counter(app) } else { app.tools.address };
+    if app.tools.view == Some(view) {
+        show_address(app, cx, address);
+        return;
     }
-    if view == View::Code {
-        app.tools.address = program_counter(app);
+    app.tools.address = address;
+    if app.tools.view.is_some() {
+        cx.pop_to_root(app.shell);
     }
+    let route = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, route, _)| route);
+    cx.go_to(app.shell, route, true);
+    // The keyboard leaves the CPC while a tool shows (Escape goes back, not the CPC's ESC).
+    cx.focus(None::<ControlId>);
+}
+
+/// The shell's route changed: back on the CPC, it takes the keyboard again.
+pub fn route_changed(app: &mut App, cx: &mut Cx, route: &str) {
+    if route.is_empty() {
+        app.tools.view = None;
+        cx.focus(Some(app.screen));
+    }
+}
+
+/// Escape that nothing else took, on a tool screen: back to the CPC.
+pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
+    let back = event.kind == KeyKind::Down && event.key == "Escape" && !event.handled && app.tools.view.is_some();
+    if back {
+        cx.go_back(app.shell, true);
+    }
+    back
+}
+
+/// The screen of `view`, built by the shell when it is navigated to.
+fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     if app.tools.poke_at.is_empty() {
         app.tools.poke_at = format!("&{:04X}", app.tools.address);
     }
     app.tools.view = Some(view);
-    app.tools.shown = String::new();
-    let (title, hint) = match view {
-        View::Memory => ("Memory", "RAM in hex. The view follows the CPC; Freeze (F8) stops it. The mouse wheel scrolls."),
-        View::Code => ("Disassembly", "Z80 code from the address. > marks where the CPC stands while frozen. The mouse wheel scrolls."),
-        View::Listing => ("BASIC listing", "The program in memory, protected or not."),
+    let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| title);
+    let hint = match view {
+        View::Memory => "RAM in hex. The view follows the CPC while it runs. The mouse wheel scrolls.",
+        View::Code => "Z80 code from the address. > marks where the CPC stands while frozen. The mouse wheel scrolls.",
+        View::Listing => "The program in memory, protected or not.",
     };
-    let body = SkiaLabel::new("")
+    let text = match view {
+        View::Listing => listing_text(app),
+        _ => body_text(app).unwrap_or_default(),
+    };
+    app.tools.shown = text.clone();
+    let body = SkiaLabel::new(text)
         .font_family(MONO)
-        .font_size(13)
+        .font_size(14)
         .line_height(1.25)
         .text_color(Color::new(TEXT))
         .fill_x()
         .accessibility_label(title)
         .assign(&mut app.tools.body);
-    let mut rows: Vec<Detached> = vec![
-        Detached::from(SkiaLabel::new(title).font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING)),
-        Detached::from(SkiaLabel::new(hint).font_size(12).text_color(Color::new(MUTED)).fill_x()),
-    ];
+    let mut rows: Vec<Detached> = vec![Detached::from(SkiaRow::new().spacing(12).fill_x().children((
+        SkiaLabel::new(hint).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center),
+        button(freeze_text(app.tools.frozen), "Stops the CPC where it is, or lets it go on", |app: &mut App, cx| {
+            let frozen = !app.tools.frozen;
+            set_frozen(app, cx, frozen);
+        })
+        .horizontal_options(LayoutOptions::End)
+        .assign(&mut app.tools.freeze_button),
+    )))];
     match view {
         View::Memory => {
             rows.push(Detached::from(address_row(app, None)));
@@ -297,51 +371,31 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
             rows.push(Detached::from(address_row(
                 app,
                 Some(button("PC", "Shows the code where the CPC stands", |app: &mut App, cx| {
-                    app.tools.address = program_counter(app);
-                    open(app, cx, View::Code);
+                    let pc = program_counter(app);
+                    show_address(app, cx, pc);
                 })),
             )));
             rows.push(Detached::from(body.consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g, 0))));
         }
         View::Listing => {
-            let text = listing_text(app);
-            app.tools.shown = text.clone();
-            rows.push(Detached::from(SkiaScroll::new().fill_x().maximum_height_request(440).content(body.text(text))));
+            rows.push(Detached::from(SkiaRow::new().spacing(8).children((
+                button("Copy", "Puts the listing on the clipboard", |app: &mut App, cx| {
+                    cx.set_clipboard(app.tools.shown.clone());
+                    set_note(app, cx, "Copied.");
+                }),
+                button("Refresh", "Reads the program again", |app: &mut App, cx| {
+                    let text = listing_text(app);
+                    set_body(app, cx, text);
+                }),
+            ))));
+            rows.push(Detached::from(body));
         }
     }
-    rows.push(Detached::from(SkiaLabel::new("").font_size(12).text_color(Color::new(ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note)));
-    let mut buttons: Vec<Detached> = Vec::new();
-    if view == View::Listing {
-        buttons.push(Detached::from(button("Copy", "Puts the listing on the clipboard", |app: &mut App, cx| {
-            cx.set_clipboard(app.tools.shown.clone());
-            set_note(app, cx, "Copied.");
-        })));
-        buttons.push(Detached::from(button("Refresh", "Reads the program again", |app: &mut App, cx| {
-            let text = listing_text(app);
-            set_body(app, cx, text);
-        })));
-    }
-    buttons.push(Detached::from(button("Close", "Closes the panel", |app: &mut App, cx| {
-        if let Some(popup) = app.tools.popup {
-            cx.close_popup_window(popup);
-        }
-    })));
-    rows.push(Detached::from(SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).children(buttons)));
-    let panel = SkiaShape::new()
-        .corner_radius(10)
-        .background_color(Color::new(PANEL))
-        .stroke_color(Color::new(EDGE))
-        .stroke_width(1.5)
-        .width_request(640)
-        .padding((18, 14))
-        .accessibility_role(Aria::DIALOG)
-        .accessibility_label(title)
-        .children(SkiaStack::new().spacing(10).fill_x().children(rows));
-    let anchor = menu::panel_anchor(app, menu::TOOLS_MENU);
-    app.tools.popup = Some(cx.open_popup_window(panel, anchor, PopupWindowOptions { cpu: true, ..Default::default() }));
-    // The keyboard leaves the CPC while the panel is open (Escape closes it, not the CPC's ESC).
-    cx.focus(None::<ControlId>);
-    tick(app, cx);
+    rows.push(Detached::from(SkiaLabel::new("").font_size(13).text_color(Color::new(ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note)));
+    SkiaScroll::new()
+        .fill()
+        .background_color(Color::new(PAGE))
+        .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(820).children(rows))
 }
 
 /// The wheel over the memory (`row` bytes a notch) or the code (one instruction a notch).
@@ -351,7 +405,7 @@ fn scroll(app: &mut App, cx: &mut Cx, g: &Gesture, row: u16) -> bool {
     }
     let notches = (-g.wheel).round() as i32 * 3;
     let address = app.tools.address;
-    app.tools.address = if row > 0 {
+    let to = if row > 0 {
         address.wrapping_add((notches * row as i32) as u16)
     } else if notches > 0 {
         // Down: the code from the instruction `notches` on.
@@ -361,13 +415,11 @@ fn scroll(app: &mut App, cx: &mut Cx, g: &Gesture, row: u16) -> bool {
         // Up: instructions have no fixed length; 2 bytes a step lands close enough.
         address.wrapping_sub((-notches * 2) as u16)
     };
-    if let Some(text) = body_text(app) {
-        set_body(app, cx, text);
-    }
+    show_address(app, cx, to);
     true
 }
 
-/// Poke from the menu: the keyboard in the Poke address field, once the panel has its layout.
+/// Poke from the menu: the keyboard in the Poke address field, once its screen is built.
 pub fn focus_poke(cx: &mut Cx) {
     cx.postpone_before_draw(|app: &mut App, cx| cx.focus(Some(app.tools.poke_address)));
 }
@@ -384,16 +436,7 @@ fn poke(app: &mut App, cx: &mut Cx) {
         app.driver.poke((address as u16).wrapping_add(i as u16), *b);
     }
     set_note(app, cx, &format!("Poked {} byte{} at &{address:04X}.", bytes.len(), if bytes.len() == 1 { "" } else { "s" }));
-    tick(app, cx);
-}
-
-/// The panel closed: the keys go back to the CPC.
-pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
-    if app.tools.popup == Some(id) {
-        app.tools.popup = None;
-        app.tools.view = None;
-        cx.focus(Some(app.screen));
-    }
+    show_address(app, cx, address as u16);
 }
 
 #[cfg(test)]
@@ -414,16 +457,9 @@ mod tests {
 
     /// Runs line `item` of the Tools menu: 0 Freeze, 1 Peek, 2 Poke, 3 Disassemble, 4 Listing.
     fn act(h: &mut drawnui::testing::Headless<App>, item: usize) {
-        // Escape leaves a field first, then closes the panel.
-        for _ in 0..2 {
-            if h.ui.state.tools.popup.is_some() {
-                crate::tests::key(h, "Escape");
-            }
-        }
-        assert!(h.ui.state.tools.popup.is_none(), "Escape did not close the panel");
-        click(h, h.ui.state.menu.titles[menu::TOOLS_MENU]);
+        click(h, h.ui.state.menu.titles[crate::menu::TOOLS_MENU]);
         click(h, h.ui.state.menu.items[item]);
-        run_ms(h, 100.0);
+        run_ms(h, 400.0);
     }
 
     #[test]
@@ -466,19 +502,26 @@ mod tests {
         let poke_button = h.ui.state.tools.poke_button;
         click(&mut h, poke_button);
         assert_eq!((0..3).map(|i| h.ui.state.driver.peek(0x4000 + i)).collect::<Vec<_>>(), [0x3E, 0x2A, 0xC9]);
-        h.ui.state.tools.address = 0x4000;
         run_ms(&mut h, 100.0);
         assert!(h.ui.state.tools.shown.replace(GAP, " ").starts_with("4000  3E 2A C9"), "{}", h.ui.state.tools.shown);
         shot(&mut h, "tools_memory");
 
+        // Another tool from the menu takes the screen's place.
         act(&mut h, 3);
+        assert!(h.ui.state.tools.view == Some(View::Code));
         assert!(h.ui.state.tools.shown.starts_with('>'), "{}", h.ui.state.tools.shown);
         shot(&mut h, "tools_code");
 
         act(&mut h, 0);
         assert!(!shown(&h, h.ui.state.tools.badge));
+        // The CPC runs on under a tool screen.
         run_ms(&mut h, 200.0);
         assert_ne!(format!("{:?}", h.ui.state.driver.debug_view().master_clock), clock);
+        // Escape: back to the CPC, which has the keyboard again.
+        crate::tests::key(&mut h, "Escape");
+        run_ms(&mut h, 400.0);
+        assert!(h.ui.state.tools.view.is_none(), "Escape did not go back to the CPC");
+        assert_eq!(h.ui.focused(), Some(ControlId::from(h.ui.state.screen)));
     }
 
     #[test]
