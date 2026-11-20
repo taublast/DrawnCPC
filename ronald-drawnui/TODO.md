@@ -25,3 +25,5 @@ Found while building the first version; none of it blocks the main path.
 - Desktop hover on the toolbar buttons is coded but not seen by me (I do not move the mouse).
 - Recent lines are kept on the desktop only (the browser forgets them on reload).
 - Eject disk: ronald-core has no eject yet (Driver::load_disk only).
+- Sound: the CPC's sound chip is created at the device's rate once; after a device change with another rate the pitch is off until restart (ronald-core builds its PSG once).
+- Tuning panel: no scroll; on a window under ~720 pt tall its bottom is cut.

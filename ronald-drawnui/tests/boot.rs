@@ -22,7 +22,7 @@ fn key(h: &mut Headless<ronald_drawnui::App>, code: &str) {
 #[test]
 fn boots_and_lists_the_disk() {
     let disk = std::env::var("RONALD_DISK").ok().map(|p| Disk { image: std::fs::read(&p).unwrap(), path: p.into() });
-    let mut h = Headless::new(ui(disk, None), 1280, 800, 1.0);
+    let mut h = Headless::new(ui(disk, None, None), 1280, 800, 1.0);
     h.frame();
     // The desktop host reads the registered font itself; headless it is handed in.
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());

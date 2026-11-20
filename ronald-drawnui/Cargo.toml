@@ -9,6 +9,8 @@ publish = false
 ronald-core = { path = "../ronald-core" }
 # The engine; Skia comes with it (drawnui-skia-safe), used as drawnui::skia. Do not add skia-safe.
 drawnui = "1.0"
+# Sound: the DrawnUI audio add-on (DrawnUi.Rust repo, next to this one; not published yet).
+drawnui-audio = { path = "../../DrawnUi.Rust/drawnui-audio" }
 
 # The native file dialog (Insert disk). The browser build has none yet.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]

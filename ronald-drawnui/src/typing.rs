@@ -184,8 +184,8 @@ impl Recent {
     }
 }
 
-/// Where the desktop app keeps its recent lines: the user's app data folder.
-pub fn recent_file() -> Option<PathBuf> {
+/// Where the desktop app keeps its files (recent lines, sound settings): the user's app data folder.
+pub fn data_folder() -> Option<PathBuf> {
     let env = |name| std::env::var_os(name).map(PathBuf::from);
     let base = if cfg!(target_os = "windows") {
         env("APPDATA")
@@ -196,7 +196,7 @@ pub fn recent_file() -> Option<PathBuf> {
     } else {
         env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config")))
     };
-    base.map(|b| b.join("DrawnCPC").join("recent.txt"))
+    base.map(|b| b.join("DrawnCPC"))
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::App;
 use crate::menu::HAMBURGER;
 
 fn host(width: i32, height: i32) -> Headless<App> {
-    let mut h = Headless::new(crate::ui(None, None), width, height, 1.0);
+    let mut h = Headless::new(crate::ui(None, None, None), width, height, 1.0);
     h.frame();
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
     run_ms(&mut h, 2000.0);
@@ -180,4 +180,84 @@ fn the_drive_led_lights_while_cat_reads_the_disk_and_goes_dim_after() {
         h.frame_after(20.0);
     }
     assert!(!h.ui.state.led_lit, "the LED stayed lit");
+}
+
+fn sound_host() -> Headless<App> {
+    let audio = drawnui_audio::Audio::null(48_000, 1);
+    let mut h = Headless::new(crate::ui(None, None, Some(audio)), 1280, 800, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    run_ms(&mut h, 2000.0);
+    h
+}
+
+/// Mean square of what the speakers would play for the next `ms`, emulating meanwhile.
+fn heard(h: &mut Headless<App>, ms: f64) -> f32 {
+    let mut sum = 0.0;
+    let mut n = 0;
+    for _ in 0..(ms / 20.0) as usize {
+        h.frame_after(20.0);
+        for s in h.ui.state.sound.audio().unwrap().render(960) {
+            sum += s * s;
+            n += 1;
+        }
+    }
+    sum / n as f32
+}
+
+#[test]
+fn a_basic_sound_command_reaches_the_speakers() {
+    let mut h = sound_host();
+    let quiet = heard(&mut h, 200.0);
+    h.ui.state.typer.type_line("sound 1,284,100,15");
+    let tone = heard(&mut h, 2500.0);
+    assert!(tone > quiet + 1e-4, "no CPC tone: {quiet} -> {tone}");
+}
+
+#[test]
+fn play_test_makes_the_drive_audible_and_it_stops_after() {
+    let mut h = sound_host();
+    let quiet = heard(&mut h, 200.0);
+    h.ui.state.drive_test = Some(0.0);
+    let drive = heard(&mut h, 2000.0);
+    assert!(drive > quiet + 1e-4, "the drive made no sound: {quiet} -> {drive}");
+    heard(&mut h, 3000.0);
+    assert!(heard(&mut h, 500.0) < drive / 50.0, "the drive kept sounding");
+}
+
+
+#[test]
+fn sound_menu_switches_and_the_tuning_panel() {
+    let mut h = sound_host();
+    let sound = h.ui.state.menu.titles[3];
+    click(&mut h, sound);
+    shot(&mut h, "sound_menu");
+    // CPC sound, Drive sound, Tune drive sound…
+    assert_eq!(h.ui.state.menu.items.len(), 3);
+    let drive = h.ui.state.menu.items[1];
+    click(&mut h, drive);
+    assert!(!h.ui.state.sound.drive_on);
+    click(&mut h, sound);
+    let tune = h.ui.state.menu.items[2];
+    click(&mut h, tune);
+    assert!(h.ui.state.tune.popup.is_some(), "the tuning panel did not open");
+    run_ms(&mut h, 100.0);
+    shot(&mut h, "tune");
+    key(&mut h, "Escape");
+    assert!(h.ui.state.tune.popup.is_none(), "Escape did not close the panel");
+    assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+}
+
+#[test]
+fn escape_closes_a_menu_opened_with_the_mouse() {
+    let mut h = host(1280, 800);
+    let file = h.ui.state.menu.titles[0];
+    click(&mut h, file);
+    assert_eq!(h.ui.state.menu.open, Some(0));
+    // Escape closes one level: the menu, the keyboard on its title; then the bar.
+    key(&mut h, "Escape");
+    assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, Some(0)), "Escape went to the CPC, the menu stayed open");
+    key(&mut h, "Escape");
+    assert_eq!(h.ui.state.menu.bar_title, None);
+    assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }

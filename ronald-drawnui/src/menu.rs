@@ -30,23 +30,26 @@ pub enum Action {
     /// Types the line into the CPC, then Enter.
     Type(String),
     ClearRecent,
+    ToggleChipSound,
+    ToggleDriveSound,
+    TuneDriveSound,
 }
 
 #[derive(Clone)]
 enum Entry {
-    /// `action` `None`: shown dimmed, does nothing.
-    Line { text: String, shortcut: &'static str, action: Option<Action> },
+    /// `action` `None`: shown dimmed, does nothing. `checked` `Some`: a switch, read On / Off.
+    Line { text: String, shortcut: &'static str, action: Option<Action>, checked: Option<bool> },
     Separator,
     /// A section's name in the hamburger menu.
     Header(&'static str),
 }
 
 fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
-    Entry::Line { text: text.to_owned(), shortcut, action: Some(action) }
+    Entry::Line { text: text.to_owned(), shortcut, action: Some(action), checked: None }
 }
 
 /// The titles of the bar and the letter that opens each with Alt.
-const TITLES: [(&str, &str); 3] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR")];
+const TITLES: [(&str, &str); 4] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR"), ("Sound", "KeyS")];
 /// `open` for the hamburger menu.
 pub(crate) const HAMBURGER: usize = usize::MAX;
 
@@ -64,16 +67,23 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         }
         // What a CPC user types most, in the order of a session: see the disk, run, read, clear.
         1 => [("Cat", "cat"), ("Run", "run"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))).collect(),
-        _ => {
+        2 => {
             let mut recent: Vec<Entry> = app.recent.items.iter().map(|item| line(item, "", Action::Type(item.clone()))).collect();
             if recent.is_empty() {
-                recent.push(Entry::Line { text: "No commands typed yet".into(), shortcut: "", action: None });
+                recent.push(Entry::Line { text: "No commands typed yet".into(), shortcut: "", action: None, checked: None });
             }
             recent.push(Entry::Separator);
             let clear = (!app.recent.items.is_empty()).then_some(Action::ClearRecent);
-            recent.push(Entry::Line { text: "Clear recent".into(), shortcut: "", action: clear });
+            recent.push(Entry::Line { text: "Clear recent".into(), shortcut: "", action: clear, checked: None });
             recent
         }
+        // The two sounds, then fine-tuning the drive.
+        _ => vec![
+            Entry::Line { text: "CPC sound".into(), shortcut: "", action: Some(Action::ToggleChipSound), checked: Some(app.sound.chip_on) },
+            Entry::Line { text: "Drive sound".into(), shortcut: "", action: Some(Action::ToggleDriveSound), checked: Some(app.sound.drive_on) },
+            Entry::Separator,
+            line("Tune drive sound…", "", Action::TuneDriveSound),
+        ],
     }
 }
 
@@ -92,7 +102,7 @@ fn all_entries(app: &App) -> Vec<Entry> {
 
 #[derive(Default)]
 pub struct MenuState {
-    pub titles: [Handle<SkiaShape>; 3],
+    pub titles: [Handle<SkiaShape>; 4],
     pub hamburger: Handle<SkiaShape>,
     /// The row of titles, the hamburger and the disk status: one set shows, by the window's width.
     pub bar: Handle<SkiaLayout>,
@@ -230,6 +240,11 @@ pub fn hamburger(app: &mut App) -> Build<SkiaShape> {
         )
 }
 
+/// Where the drive sound's panel opens: under the Sound title, or the hamburger on a narrow window.
+pub fn sound_anchor(app: &App) -> ControlId {
+    if app.menu.narrow == Some(true) { app.menu.hamburger.into() } else { app.menu.titles[3].into() }
+}
+
 /// The window crossed `NARROW`: the titles or the hamburger show; an open menu closes.
 pub fn set_narrow(app: &mut App, cx: &mut Cx, narrow: bool) {
     if app.menu.narrow == Some(narrow) {
@@ -335,9 +350,9 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
                     .margin((12, 6, 12, 2))
                     .accessibility_role(Aria::HEADING),
             ),
-            Entry::Line { text, shortcut, action: Some(_) } => {
+            Entry::Line { text, shortcut, action: Some(_), checked } => {
                 let mut handle = Handle::default();
-                let line = menu_line(text, shortcut, items.len()).assign(&mut handle);
+                let line = menu_line(text, shortcut, *checked, items.len()).assign(&mut handle);
                 items.push(handle);
                 Detached::from(line)
             }
@@ -357,6 +372,11 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
         .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
         .children(SkiaStack::new().spacing(0).children(lines));
     app.menu.popup = Some(cx.open_popup_window(content, anchor, menu_window()));
+    // The keys leave the CPC while a menu is open, also one opened with the mouse: Escape closes
+    // it instead of reaching the CPC. Closing gives them back (`leave_bar`).
+    if cx.focused() == Some(app.screen.into()) {
+        cx.focus(None::<ControlId>);
+    }
     (app.menu.open, app.menu.bar_title, app.menu.entries, app.menu.items) = (Some(index), None, entries, items);
     (app.menu.highlighted, app.menu.keyboard_open) = (None, false);
     if keyboard {
@@ -386,13 +406,19 @@ fn step(count: usize, from: Option<usize>, key: &str) -> Option<usize> {
 
 /// A line that acts: its text, its shortcut at the right. Lit by the keyboard: the selected look;
 /// under the mouse: the hover look.
-fn menu_line(text: &str, shortcut: &'static str, line: usize) -> Build<SkiaShape> {
+fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize) -> Build<SkiaShape> {
+    let right = match checked {
+        Some(true) => "On",
+        Some(false) => "Off",
+        None => shortcut,
+    };
     SkiaShape::new()
         .corner_radius(6)
         .fill_x()
         .padding((12, 7))
         .stroke_width(1)
-        .accessibility_role(Aria::MENU_ITEM)
+        .accessibility_role(if checked.is_some() { Aria::MENU_ITEM_CHECKBOX } else { Aria::MENU_ITEM })
+        .accessibility_is_pressed(checked)
         .accessibility_can_interact(Some(true))
         .accessibility_label(text)
         .observe(move |me, app: &App| {
@@ -418,7 +444,7 @@ fn menu_line(text: &str, shortcut: &'static str, line: usize) -> Build<SkiaShape
         })
         .children((
             SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).accessibility_role(Aria::PRESENTATION),
-            SkiaLabel::new(shortcut).font_size(13).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::End).accessibility_role(Aria::PRESENTATION),
+            SkiaLabel::new(right).font_size(13).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::End).accessibility_role(Aria::PRESENTATION),
         ))
 }
 

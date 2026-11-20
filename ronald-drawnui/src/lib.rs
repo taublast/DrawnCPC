@@ -1,9 +1,12 @@
 //! DrawnCPC: the Amstrad CPC 6128 emulator ronald on DrawnUI for Rust: ronald-core runs the machine, this
-//! crate shows its screen and feeds it the keyboard. Sound comes later (the audio sink is silent).
+//! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
+mod drive_sound;
 mod keys;
 mod menu;
 mod screen;
+mod sound;
+mod tune;
 mod typing;
 #[cfg(test)]
 mod tests;
@@ -15,9 +18,12 @@ use drawnui::skia::{AlphaType, ColorType, Data, ImageInfo, images};
 use ronald_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 use ronald_core::system::SystemConfig;
 use ronald_core::system::memory::RomSlot;
-use ronald_core::{AudioSink, Driver, VideoSink};
+use drawnui_audio::Audio;
+use ronald_core::{Driver, VideoSink};
 use menu::{Action, MenuState};
 use screen::Screen;
+use sound::Sound;
+use tune::TuneState;
 use typing::{LineRecorder, Recent, Typer};
 
 // The CPC 6128 system ROMs. © Amstrad, who allow them to be shipped with emulators.
@@ -64,18 +70,6 @@ impl VideoSink for Video {
     }
 }
 
-/// No sound yet: no sample rate, so the PSG renders nothing.
-struct Silence;
-
-impl AudioSink for Silence {
-    fn get_sample_rate(&self) -> Option<f32> {
-        None
-    }
-    fn play_audio(&self) {}
-    fn pause_audio(&self) {}
-    fn add_sample(&self, _sample: f32) {}
-}
-
 pub struct Disk {
     pub image: Vec<u8>,
     pub path: PathBuf,
@@ -106,10 +100,16 @@ pub struct App {
     recent: Recent,
     led: Handle<SkiaShape>,
     led_lit: bool,
+    sound: Sound,
+    tune: TuneState,
+    /// The tuning panel's Play test: milliseconds since it started.
+    drive_test: Option<f32>,
 }
 
 impl App {
-    fn new(disk: Option<Disk>, recent_file: Option<PathBuf>) -> Self {
+    /// `data`: the folder the recent lines and the sound settings are kept in (`None`: nothing is
+    /// kept); `audio`: the sound output (`None`: silent).
+    fn new(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Self {
         let mut app = App {
             driver: Driver::with_config(config()),
             video: Video::default(),
@@ -121,9 +121,12 @@ impl App {
             menu: MenuState::default(),
             typer: Typer::default(),
             recorder: LineRecorder::default(),
-            recent: Recent::load(recent_file),
+            recent: Recent::load(data.as_ref().map(|d| d.join("recent.txt"))),
             led: Handle::default(),
             led_lit: false,
+            sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
+            tune: TuneState::default(),
+            drive_test: None,
         };
         app.insert_disk();
         app
@@ -194,15 +197,19 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
 
     app.pending_us = (app.pending_us + delta as f64 * 1_000_000.0).min(MAX_CATCH_UP_US);
+    let mut steps = (app.pending_us / STEP_US) as u32;
+    app.pending_us -= steps as f64 * STEP_US;
+    steps = app.sound.pace(steps);
     let mut disk_busy = None;
-    while app.pending_us >= STEP_US {
+    for _ in 0..steps {
         app.typer.step(&mut app.driver);
-        app.driver.step(STEP_US as usize, &mut app.video, &mut Silence);
-        app.pending_us -= STEP_US;
+        let mut sink = app.sound.sink();
+        app.driver.step(STEP_US as usize, &mut app.video, &mut sink);
         // Lit for a frame in which the controller ran a command: it flickers with the commands as
         // the real LED does. Taken every step, so a command never lights the next frame too.
         let active = app.driver.take_disk_activity();
         disk_busy = Some(disk_busy.unwrap_or(false) || active);
+        report_drive(app, active);
         for held in &mut app.held {
             held.age_us += STEP_US;
         }
@@ -215,6 +222,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
             !up
         });
     }
+    app.sound.stepped();
 
     if let Some(busy) = disk_busy
         && busy != app.led_lit
@@ -262,6 +270,22 @@ fn pick_disk(app: &mut App, cx: &mut Cx) {
     app.pending_us = 0.0;
 }
 
+/// What the drive does goes to its sound; the tuning panel's Play test stands in for three seconds.
+fn report_drive(app: &mut App, active: bool) {
+    let motor = app.driver.disk_motor_on();
+    let steps = app.driver.take_head_steps();
+    match app.drive_test {
+        Some(ms) => {
+            let ms = ms + STEP_US as f32 / 1000.0;
+            // A seek out over 40 tracks, reading, a seek back.
+            let steps = if ms == 300.0 || ms == 1600.0 { 40 } else { 0 };
+            app.sound.drive.report(true, (700.0..1500.0).contains(&ms), steps);
+            app.drive_test = (ms < 3000.0).then_some(ms);
+        }
+        None => app.sound.drive.report(motor, active, steps),
+    }
+}
+
 /// Runs what a menu line or its shortcut asks for; the keyboard is back on the CPC screen.
 pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
     // The browser has no file dialog and no exit: cx is used on the desktop only.
@@ -281,6 +305,18 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.typer.type_line(&line);
         }
         Action::ClearRecent => app.recent.clear(),
+        Action::ToggleChipSound => {
+            let on = !app.sound.chip_on;
+            app.sound.set_chip_on(on);
+        }
+        Action::ToggleDriveSound => {
+            let on = !app.sound.drive_on;
+            app.sound.set_drive_on(on);
+        }
+        Action::TuneDriveSound => {
+            let anchor = menu::sound_anchor(app);
+            tune::open(app, cx, anchor);
+        }
     }
 }
 
@@ -350,16 +386,22 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
     .consume_gestures(|_me, app: &mut App, _cx, g| menu::note_pointer(app, g))
 }
 
-/// The app, with `disk` in drive A; the recent command lines kept in `recent_file`.
-pub fn ui(disk: Option<Disk>, recent_file: Option<PathBuf>) -> Ui<App> {
-    Ui::new(App::new(disk, recent_file), build)
+/// The app, with `disk` in drive A; the recent lines and sound settings kept in `data`; sound
+/// through `audio` (`None`: silent).
+pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui<App> {
+    Ui::new(App::new(disk, data, audio), build)
         .font("Default", "assets/OpenSans-Regular.ttf")
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
         .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx))
         .on_key_up(|app: &mut App, event, cx| menu::key(app, event, cx))
-        .on_popup_window_closed(|app: &mut App, id, cx| menu::popup_closed(app, id, cx))
+        .on_popup_window_closed(|app: &mut App, id, cx| {
+            menu::popup_closed(app, id, cx);
+            tune::popup_closed(app, id, cx);
+        })
+        // Phones: no sound while the app is in the background.
+        .on_visibility_changed(|app: &mut App, visible, _cx| app.sound.set_paused(!visible))
         .on_window_focus(|app: &mut App, focused, _cx| {
             if !focused {
                 app.release_all();
@@ -382,7 +424,7 @@ fn disk_from_args() -> Option<Disk> {
 }
 
 pub fn run() {
-    drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args(), typing::recent_file())));
+    drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args(), typing::data_folder(), Audio::open().ok())));
 }
 
 /// Android: the activity starts the app here (build the library as a cdylib).

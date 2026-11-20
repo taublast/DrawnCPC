@@ -7,7 +7,7 @@ use drawnui::testing::Headless;
 
 #[test]
 fn a_click_on_the_screen_keeps_the_keyboard() {
-    let mut h = Headless::new(ronald_drawnui::ui(None, None), 1280, 800, 1.0);
+    let mut h = Headless::new(ronald_drawnui::ui(None, None, None), 1280, 800, 1.0);
     h.frame();
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
     for _ in 0..50 {
