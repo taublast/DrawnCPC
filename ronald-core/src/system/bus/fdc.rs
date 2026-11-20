@@ -1296,6 +1296,11 @@ impl Default for FloppyDiskController {
 }
 
 impl FloppyDiskController {
+    /// Whether a command is being processed (from its first byte until its result is read).
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
     pub fn new(num_drives: usize) -> Self {
         let mut drives = vec![
             Drive {

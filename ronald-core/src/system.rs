@@ -99,6 +99,10 @@ where
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }
+
+    pub fn disk_busy(&self) -> bool {
+        self.bus.disk_busy()
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>
