@@ -29,6 +29,8 @@ pub enum Action {
     Exit,
     /// Types the line into the CPC, then Enter.
     Type(String),
+    /// Types what starts the disk in drive A.
+    StartDisk,
     ClearRecent,
     ToggleJoystick,
     AssignJoystick,
@@ -70,9 +72,15 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             file.extend([Entry::Separator, line("Exit", "Alt+F4", Action::Exit)]);
             file
         }
-        // What a CPC user types most, in the order of a session: see the disk, start it (a BASIC
-        // program, or CP/M from a CP/M disk), read, clear.
-        1 => [("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))).collect(),
+        // Start disk first (it finds the right command), then what a CPC user types most, in the
+        // order of a session: see the disk, start it (a BASIC program, or CP/M from a CP/M disk),
+        // read, clear.
+        1 => {
+            let start = app.has_disk().then_some(Action::StartDisk);
+            let mut commands = vec![Entry::Line { text: "Start disk".into(), shortcut: "F2", action: start, checked: None }, Entry::Separator];
+            commands.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
+            commands
+        }
         2 => {
             let mut recent: Vec<Entry> = app.recent.items.iter().map(|item| line(item, "", Action::Type(item.clone()))).collect();
             if recent.is_empty() {
@@ -522,7 +530,7 @@ pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
 /// it back); Alt + a first letter opens that menu. On the bar: Left and Right go round the titles,
 /// Down, Enter or Space open one. In a menu: Up, Down, Home and End move round its lines, Left and
 /// Right open the menu before or after, Enter or Space run the line, Escape closes the menu and
-/// leaves the keyboard on its title. F3, F5 and F9 work with the menus closed. True = used.
+/// leaves the keyboard on its title. F2, F3, F5 and F9 work with the menus closed. True = used.
 pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     let modifiers = event.modifiers();
     let alt = matches!(event.key, "AltLeft" | "AltRight");
@@ -616,11 +624,12 @@ fn toggle_bar(app: &mut App, cx: &mut Cx, narrow: bool) {
     }
 }
 
-/// F3, F5 and F9, menus open or closed.
+/// F2, F3, F5 and F9, menus open or closed.
 fn shortcut(app: &mut App, cx: &mut Cx, key: &str) -> bool {
     let action = match key {
         #[cfg(not(target_os = "emscripten"))]
         "F3" => Action::InsertDisk,
+        "F2" => Action::StartDisk,
         "F5" => Action::Reset,
         "F9" => Action::ToggleJoystick,
         _ => return false,

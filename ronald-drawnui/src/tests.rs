@@ -104,6 +104,8 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
 #[test]
 fn keyboard_f10_arrows_and_enter_run_a_command() {
     let mut h = host(1280, 800);
+    // The CPC's text before any menu covers part of it.
+    let before = yellow(&mut h);
     assert!(key(&mut h, "F10"));
     assert_eq!(h.ui.state.menu.bar_title, Some(0));
     key(&mut h, "ArrowRight");
@@ -113,12 +115,12 @@ fn keyboard_f10_arrows_and_enter_run_a_command() {
     shot(&mut h, "keyboard");
     key(&mut h, "ArrowUp");
     assert_eq!((h.ui.state.menu.open, h.ui.state.menu.highlighted), (Some(1), Some(0)));
+    // Start disk is dimmed with no disk: the lines that act start at Cat.
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     assert_eq!(h.ui.state.menu.highlighted, Some(4));
-    let before = yellow(&mut h);
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -368,4 +370,20 @@ fn keys_type_the_character_the_pc_keyboard_shows() {
     run_ms(&mut h, 300.0);
     shot(&mut h, "border");
     assert_ne!(h.pixel(x, y), before, "the border did not change: the CPC did not get a colon");
+}
+
+/// RONALD_START_DISK=<dsk>: Start disk (F2) on a real image; DRAWNCPC_SHOTS shows what it started.
+#[test]
+fn start_disk_on_a_real_image() {
+    let Ok(path) = std::env::var("RONALD_START_DISK") else { return };
+    let disk = crate::Disk { image: std::fs::read(&path).unwrap(), path: path.into() };
+    let mut h = Headless::new(crate::ui(Some(disk), None, None), 1280, 800, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    run_ms(&mut h, 2000.0);
+    assert!(key(&mut h, "F2"));
+    run_ms(&mut h, 3000.0);
+    shot(&mut h, "start_typed");
+    run_ms(&mut h, 15000.0);
+    shot(&mut h, "start_running");
 }

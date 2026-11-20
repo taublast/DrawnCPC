@@ -62,6 +62,8 @@ pub fn key_of(c: char) -> Option<(&'static str, bool)> {
 /// up for two (the same letter twice needs the key up in between). About 80 ms a character.
 #[derive(Default)]
 pub struct Typer {
+    /// Steps to wait before typing (the CPC booting after a reset).
+    delay: u32,
     queue: VecDeque<(&'static str, bool)>,
     /// The key down now (or just let go), with its Shift, and the 20 ms steps it has had.
     current: Option<(&'static str, bool, bool)>,
@@ -81,8 +83,18 @@ impl Typer {
         self.queue.is_empty() && self.current.is_none()
     }
 
+    /// `line` then Enter, once `steps` emulator steps (20 ms each) have passed.
+    pub fn type_line_after(&mut self, line: &str, steps: u32) {
+        self.delay = steps;
+        self.type_line(line);
+    }
+
     /// One 20 ms emulator step.
     pub fn step(&mut self, driver: &mut Driver) {
+        if self.delay > 0 {
+            self.delay -= 1;
+            return;
+        }
         match self.current {
             None => {
                 if let Some((key, shift)) = self.queue.pop_front() {

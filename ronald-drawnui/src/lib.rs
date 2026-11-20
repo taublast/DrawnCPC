@@ -1,6 +1,7 @@
 //! DrawnCPC: the Amstrad CPC 6128 emulator ronald on DrawnUI for Rust: ronald-core runs the machine, this
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
+mod disk_start;
 mod drive_sound;
 mod joystick;
 mod keys;
@@ -40,6 +41,8 @@ const MAX_CATCH_UP_US: f64 = 100_000.0;
 /// A key stays down for at least this much emulated time: the CPC firmware scans the keyboard once
 /// per frame (and wants it twice for a new key), so a quicker tap would never be seen.
 const MIN_HOLD_US: f64 = 40_000.0;
+/// Emulator steps from a reset to BASIC's Ready, with room (the 6128 needs about 1.5 s).
+const BOOT_STEPS: u32 = 110;
 
 const BAR: u32 = 0xFF1A1D27;
 /// The drive LED, as on the 6128: a dim red glow while idle, bright red while the disk is read.
@@ -260,6 +263,17 @@ impl App {
         }
     }
 
+    pub(crate) fn has_disk(&self) -> bool {
+        self.disk.is_some()
+    }
+
+    /// Types what starts the disk in drive A (`disk_start`).
+    fn start_disk(&mut self) {
+        if let Some(line) = self.disk.as_ref().and_then(|d| disk_start::start_line(&d.image)) {
+            self.typer.type_line(&line);
+        }
+    }
+
     /// Power cycle: a fresh machine, the disk stays in the drive.
     fn reset(&mut self) {
         self.held.clear();
@@ -382,8 +396,14 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     let Some(path) = picked else { return };
     match std::fs::read(&path) {
         Ok(image) => {
+            // A disk just put in starts at once, as on a freshly switched on CPC: reset, then
+            // what starts it typed once BASIC is ready.
+            let start = disk_start::start_line(&image);
             app.disk = Some(Disk { image, path });
-            app.insert_disk();
+            app.reset();
+            if let Some(line) = start {
+                app.typer.type_line_after(&line, BOOT_STEPS);
+            }
             let text = app.disk_text();
             if let Some(mut label) = cx.get_mut(app.menu.status) {
                 label.set_text(text);
@@ -479,6 +499,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             }
             app.typer.type_line(&line);
         }
+        Action::StartDisk => app.start_disk(),
         Action::ClearRecent => app.recent.clear(),
         Action::ToggleChipSound => {
             let on = !app.sound.chip_on;
