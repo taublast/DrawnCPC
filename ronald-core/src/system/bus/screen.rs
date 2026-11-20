@@ -17,6 +17,11 @@ const BUFFER_LENGTH: usize = VISIBLE_LENGTH + ROW_LENGTH; // one spare row for t
 
 const PIXELS_PER_WRITE: usize = 16;
 
+/// Where a line is when HSYNC starts, as a monitor locks to it: the CPC's default HSYNC position
+/// (CRTC R2 = 46) falls here, so a program that moves HSYNC (to center a narrower screen) moves its
+/// picture as on the real monitor.
+const HSYNC_X: usize = 46 * PIXELS_PER_WRITE;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Screen {
@@ -83,6 +88,15 @@ impl Screen {
         }
     }
 
+    /// HSYNC starts: the line continues from where the monitor puts the start of HSYNC.
+    pub fn horizontal_sync(&mut self) {
+        if self.waiting_for_vsync || self.width_counter == HSYNC_X {
+            return;
+        }
+        self.gun_position = self.gun_position - self.width_counter + HSYNC_X;
+        self.width_counter = HSYNC_X;
+    }
+
     pub fn trigger_vsync(&mut self, video: &mut impl VideoSink) {
         // The last scan line's second write lands in the spare row; it belongs
         // at the start of the first visible row, which nothing else writes.
@@ -102,6 +116,35 @@ mod tests {
 
     impl VideoSink for NullVideo {
         fn draw_frame(&mut self, _buffer: &[u8]) {}
+    }
+
+    /// Draws `lines` lines of 64 characters with HSYNC starting at character `r2`, the first
+    /// character of each line white, and returns where the white pixels are in visible row 20.
+    fn white_in_row_20(r2: usize) -> Vec<usize> {
+        let mut screen = Screen::default();
+        screen.trigger_vsync(&mut NullVideo);
+        for _line in 0..60 {
+            for char in 0..64 {
+                if char == r2 {
+                    screen.horizontal_sync();
+                }
+                screen.write(&[if char == 0 { 11 } else { 20 }; 16]);
+            }
+        }
+        let row = &screen.buffer[20 * ROW_LENGTH..21 * ROW_LENGTH];
+        let white = HARDWARE_COLORS[11];
+        (0..SCREEN_BUFFER_WIDTH)
+            .filter(|x| row[x * 4..x * 4 + 4] == white)
+            .collect()
+    }
+
+    #[test]
+    fn the_picture_follows_hsync_as_on_a_monitor() {
+        let default = white_in_row_20(46);
+        assert_eq!(default.len(), 16);
+        // HSYNC 6 characters earlier: the picture moves 6 characters (96 pixels) right.
+        let early = white_in_row_20(40);
+        assert_eq!(early[0], default[0] + 96);
     }
 
     #[test]
