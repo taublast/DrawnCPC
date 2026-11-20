@@ -68,6 +68,9 @@ pub struct Typer {
     /// The key down now (or just let go), with its Shift, and the 20 ms steps it has had.
     current: Option<(&'static str, bool, bool)>,
     steps: u8,
+    /// Shift went down a step before its key: the firmware takes a Shift change only in a
+    /// keyboard scan of its own (pressed with the key, `$` can come out as `4`).
+    shift_down: bool,
 }
 
 impl Typer {
@@ -98,10 +101,13 @@ impl Typer {
         }
         match self.current {
             None => {
-                if let Some((key, shift)) = self.queue.pop_front() {
-                    if shift {
+                if let Some(&(key, shift)) = self.queue.front() {
+                    if shift && !self.shift_down {
                         driver.press_key("Shift");
+                        self.shift_down = true;
+                        return;
                     }
+                    self.queue.pop_front();
                     driver.press_key(key);
                     (self.current, self.steps) = (Some((key, shift, true)), 0);
                 }
@@ -115,6 +121,7 @@ impl Typer {
                     driver.release_key(key);
                     if shift {
                         driver.release_key("Shift");
+                        self.shift_down = false;
                     }
                     (self.current, self.steps) = (Some((key, shift, false)), 0);
                 } else {
