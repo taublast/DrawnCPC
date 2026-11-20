@@ -70,8 +70,9 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             file.extend([Entry::Separator, line("Exit", "Alt+F4", Action::Exit)]);
             file
         }
-        // What a CPC user types most, in the order of a session: see the disk, run, read, clear.
-        1 => [("Cat", "cat"), ("Run", "run"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))).collect(),
+        // What a CPC user types most, in the order of a session: see the disk, start it (a BASIC
+        // program, or CP/M from a CP/M disk), read, clear.
+        1 => [("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))).collect(),
         2 => {
             let mut recent: Vec<Entry> = app.recent.items.iter().map(|item| line(item, "", Action::Type(item.clone()))).collect();
             if recent.is_empty() {

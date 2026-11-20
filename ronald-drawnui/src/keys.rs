@@ -1,5 +1,6 @@
-//! PC keys to CPC keys by position (DOM `code` names to ronald-core key names): a key sits where
-//! it sits on the CPC 6128 keyboard, so games and the CPC's own Shift layout work as on the machine.
+//! PC keys to CPC keys by position (DOM `code` names to ronald-core key names), for the keys that
+//! type no character (Enter, the arrows, Ctrl, Escape, the numeric pad) and when the host sends
+//! no text. Keys that type a character go by that character (`typing::key_of`).
 
 pub fn cpc_key(code: &str) -> Option<&'static str> {
     Some(match code {

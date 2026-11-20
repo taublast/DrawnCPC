@@ -23,7 +23,7 @@ use drawnui_audio::Audio;
 use ronald_core::{Driver, VideoSink};
 use joystick::Joystick;
 use menu::{Action, MenuState};
-use screen::Screen;
+use screen::{KeyInput, Screen};
 use sound::Sound;
 use tune::TuneState;
 use typing::{LineRecorder, Recent, Typer};
@@ -85,12 +85,28 @@ struct Held {
     released: bool,
 }
 
+/// A key that typed a character: the CPC key that types the same character, and whether the CPC's
+/// Shift goes with it (`"` is Shift+2 on the CPC whatever the PC needs for it).
+struct Typed {
+    code: InputKey,
+    key: &'static str,
+    shift: bool,
+    /// Pressed on the CPC: it waits until the CPC's Shift is as the character needs.
+    pressed: bool,
+    /// Let go on the PC; kept while the CPC key is still down (its shortest hold).
+    up: bool,
+}
+
 pub struct App {
     driver: Driver,
     video: Video,
     pending_us: f64,
     /// CPC keys held now, to release them all when the screen loses the keyboard.
     held: Vec<Held>,
+    /// A Shift key is down on the PC.
+    host_shift: bool,
+    /// Keys held that type characters, newest last: the newest decides the CPC's Shift.
+    typed: Vec<Typed>,
     disk: Option<Disk>,
     focused_once: bool,
     screen: Handle<Screen>,
@@ -124,6 +140,8 @@ impl App {
             video: Video::default(),
             pending_us: 0.0,
             held: Vec::new(),
+            host_shift: false,
+            typed: Vec::new(),
             disk,
             focused_once: false,
             screen: Handle::default(),
@@ -175,6 +193,71 @@ impl App {
         for held in self.held.drain(..) {
             self.driver.release_key(held.key);
         }
+        self.typed.clear();
+        self.host_shift = false;
+    }
+
+    /// A CPC key goes down (or stays down if it was being let go).
+    fn press(&mut self, key: &'static str) {
+        match self.held.iter_mut().find(|h| h.key == key) {
+            Some(held) => held.released = false,
+            None => {
+                self.held.push(Held { key, age_us: 0.0, released: false });
+                self.driver.press_key(key);
+            }
+        }
+    }
+
+    /// A CPC key is let go: at once when it was down long enough to be seen, else after its
+    /// shortest hold.
+    fn release(&mut self, key: &'static str) {
+        let Some(i) = self.held.iter().position(|h| h.key == key) else { return };
+        if self.held[i].age_us >= MIN_HOLD_US {
+            self.held.remove(i);
+            self.driver.release_key(key);
+        } else {
+            self.held[i].released = true;
+        }
+    }
+
+    /// The CPC's Shift: what the newest key typing a character needs, else the PC's Shift. A
+    /// character's key goes down only once the CPC's Shift is as it needs and has been for a step
+    /// (Shift may still be in its shortest hold): `:` typed with the PC's Shift must not reach the
+    /// CPC as Shift+: (`*`).
+    fn sync_shift(&mut self) {
+        let held = &self.held;
+        self.typed.retain(|t| !(t.up && t.pressed) || held.iter().any(|h| h.key == t.key));
+        let want = self.typed.last().map_or(self.host_shift, |t| t.shift);
+        let down = self.held.iter().any(|h| h.key == "Shift" && !h.released);
+        if want && !down {
+            self.press("Shift");
+        } else if !want && down {
+            self.release("Shift");
+        }
+        // The firmware reads the keyboard once a frame: a Shift change must be seen in a scan of
+        // its own before the key, or Shift+: still reads `*`. Keys wait for the next step then.
+        if want != down {
+            return;
+        }
+        let shift_now = self.held.iter().any(|h| h.key == "Shift");
+        for i in 0..self.typed.len() {
+            let t = &self.typed[i];
+            if !t.pressed && t.shift == shift_now {
+                let (key, up) = (t.key, t.up);
+                self.typed[i].pressed = true;
+                self.press(key);
+                if up {
+                    self.release(key);
+                }
+            }
+        }
+    }
+
+    /// A key typed on the CPC: a line ended with Enter goes to Recent.
+    fn record(&mut self, key: &'static str, shift: bool) {
+        if let Some(line) = self.recorder.key(key, shift) {
+            self.recent.add(&line);
+        }
     }
 
     /// Power cycle: a fresh machine, the disk stays in the drive.
@@ -207,23 +290,15 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     if lost {
         app.release_all();
     }
-    for (code, down) in keys {
-        // A key the joystick uses moves the joystick; any other types on the CPC keyboard.
-        let Some(key) = app.joystick.map(code).or_else(|| keys::cpc_key(code)) else { continue };
-        match app.held.iter_mut().find(|h| h.key == key) {
-            Some(held) if down => held.released = false,
-            Some(held) => held.released = true,
-            None if down => {
-                app.held.push(Held { key, age_us: 0.0, released: false });
-                app.driver.press_key(key);
-                let shift = app.held.iter().any(|h| h.key == "Shift");
-                if let Some(line) = app.recorder.key(key, shift) {
-                    app.recent.add(&line);
-                }
-            }
-            None => {}
+    for (i, input) in keys.iter().enumerate() {
+        match *input {
+            KeyInput::Down(code) => key_down(app, code, keys.get(i + 1)),
+            KeyInput::Up(code) => key_up(app, code),
+            // Read with the key that typed it.
+            KeyInput::Text(_) => {}
         }
     }
+    app.sync_shift();
 
     app.pending_us = (app.pending_us + delta as f64 * 1_000_000.0).min(MAX_CATCH_UP_US);
     let mut steps = (app.pending_us / STEP_US) as u32;
@@ -250,6 +325,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
             }
             !up
         });
+        app.sync_shift();
     }
     app.sound.stepped();
 
@@ -314,6 +390,58 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
             }
         }
         Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
+    }
+}
+
+/// A PC key went down. The joystick's keys move the joystick. A key that types a character
+/// (`next` is its text) presses the CPC key typing the same character, with the CPC's Shift as
+/// that character needs: what the PC keyboard shows is what the CPC gets. Keys that type nothing
+/// (Enter, the arrows, Ctrl, Escape, the numeric pad: the CPC's f0-f9) go by position.
+fn key_down(app: &mut App, code: InputKey, next: Option<&KeyInput>) {
+    if let Some(key) = app.joystick.map(code) {
+        app.press(key);
+        return;
+    }
+    // The CPC's Shift follows once every key of this frame is known (`sync_shift`).
+    if matches!(code, "ShiftLeft" | "ShiftRight") {
+        app.host_shift = true;
+        return;
+    }
+    let typed = match next {
+        Some(KeyInput::Text(text)) if !code.starts_with("Numpad") => {
+            let mut chars = text.chars();
+            chars.next().filter(|_| chars.next().is_none()).and_then(typing::key_of)
+        }
+        _ => None,
+    };
+    if let Some((key, shift)) = typed {
+        app.typed.retain(|t| t.code != code);
+        app.typed.push(Typed { code, key, shift, pressed: false, up: false });
+        app.record(key, shift);
+    } else if let Some(key) = keys::cpc_key(code) {
+        app.press(key);
+        let shift = app.host_shift;
+        app.record(key, shift);
+    }
+}
+
+fn key_up(app: &mut App, code: InputKey) {
+    if let Some(key) = app.joystick.map(code) {
+        app.release(key);
+        return;
+    }
+    if matches!(code, "ShiftLeft" | "ShiftRight") {
+        app.host_shift = false;
+        return;
+    }
+    if let Some(t) = app.typed.iter_mut().find(|t| t.code == code && !t.up) {
+        t.up = true;
+        let (key, pressed) = (t.key, t.pressed);
+        if pressed {
+            app.release(key);
+        }
+    } else if let Some(key) = keys::cpc_key(code) {
+        app.release(key);
     }
 }
 

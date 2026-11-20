@@ -73,7 +73,7 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(1));
     shot(&mut h, "commands");
-    let cls = h.ui.state.menu.items[3];
+    let cls = h.ui.state.menu.items[4];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -116,7 +116,8 @@ fn keyboard_f10_arrows_and_enter_run_a_command() {
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
-    assert_eq!(h.ui.state.menu.highlighted, Some(3));
+    key(&mut h, "ArrowDown");
+    assert_eq!(h.ui.state.menu.highlighted, Some(4));
     let before = yellow(&mut h);
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
@@ -313,4 +314,58 @@ fn the_last_disk_comes_back_at_the_next_start() {
     std::fs::remove_file(&image).unwrap();
     assert!(App::new(None, Some(data.clone()), None).disk.is_none());
     let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Types `text` as a PC with a US layout does: each character's key down (Shift around it when the
+/// layout needs it), the character, the key up.
+fn type_pc(h: &mut Headless<App>, keys: &[(&'static str, bool, &str)]) {
+    for &(code, shift, text) in keys {
+        let mods = Modifiers { shift, ..Default::default() };
+        if shift {
+            // A person presses Shift a moment before the key: the CPC's Shift is already down.
+            h.ui.key(KeyKind::Down, "ShiftLeft", "", mods, false);
+            run_ms(h, 40.0);
+        }
+        h.ui.key(KeyKind::Down, code, "", mods, false);
+        if !text.is_empty() {
+            h.ui.key(KeyKind::Char, "", text, mods, false);
+        }
+        run_ms(h, 60.0);
+        h.ui.key(KeyKind::Up, code, "", mods, false);
+        if shift {
+            h.ui.key(KeyKind::Up, "ShiftLeft", "", Modifiers::default(), false);
+        }
+        run_ms(h, 60.0);
+    }
+}
+
+#[test]
+fn keys_type_the_character_the_pc_keyboard_shows() {
+    let mut h = host(1280, 800);
+    // `print "a:b"` on a US layout: " is Shift+Quote (Shift+2 on the CPC), : is Shift+Semicolon
+    // (a key of its own on the CPC, no Shift).
+    type_pc(&mut h, &[
+        ("KeyP", false, "p"), ("KeyR", false, "r"), ("KeyI", false, "i"), ("KeyN", false, "n"), ("KeyT", false, "t"),
+        ("Space", false, " "), ("Quote", true, "\""), ("KeyA", false, "a"), ("Semicolon", true, ":"), ("KeyB", false, "b"),
+        ("Quote", true, "\""), ("Enter", false, ""),
+    ]);
+    assert_eq!(h.ui.state.recent.items, ["print \"a:b\""]);
+    run_ms(&mut h, 300.0);
+    shot(&mut h, "typed");
+    // What the CPC really got: BORDER ASC(":")-50 is border 8 only if the CPC saw a colon (58); a
+    // star (42, Shift held too long) is an error and the border stays.
+    // A point in the CPC's border: just inside the top of its picture (drawn to fit, centered).
+    let r = h.rect(h.ui.state.screen);
+    let k = (r.width() / 768.0).min(r.height() / 560.0);
+    let (x, y) = (r.center_x() as i32, (r.top + (r.height() - 560.0 * k) / 2.0 + 8.0 * k) as i32);
+    let before = h.pixel(x, y);
+    type_pc(&mut h, &[
+        ("KeyB", false, "b"), ("KeyO", false, "o"), ("KeyR", false, "r"), ("KeyD", false, "d"), ("KeyE", false, "e"),
+        ("KeyR", false, "r"), ("Space", false, " "), ("KeyA", false, "a"), ("KeyS", false, "s"), ("KeyC", false, "c"),
+        ("Digit9", true, "("), ("Quote", true, "\""), ("Semicolon", true, ":"), ("Quote", true, "\""), ("Digit0", true, ")"),
+        ("Minus", false, "-"), ("Digit5", false, "5"), ("Digit0", false, "0"), ("Enter", false, ""),
+    ]);
+    run_ms(&mut h, 300.0);
+    shot(&mut h, "border");
+    assert_ne!(h.pixel(x, y), before, "the border did not change: the CPC did not get a colon");
 }

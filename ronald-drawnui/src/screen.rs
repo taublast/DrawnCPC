@@ -6,10 +6,18 @@ use drawnui::prelude::*;
 use drawnui::skia::{FilterMode, Image, MipmapMode, Paint, SamplingOptions};
 use ronald_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 
+/// A key event for the CPC, in the order the host sent them.
+pub enum KeyInput {
+    Down(InputKey),
+    Up(InputKey),
+    /// The character the key just pressed types on the PC's keyboard layout.
+    Text(String),
+}
+
 pub struct Screen {
     pub frame: Option<Image>,
-    /// Keys since the last emulator step: (DOM code, pressed).
-    pub keys: Vec<(InputKey, bool)>,
+    /// Keys since the last emulator step.
+    pub keys: Vec<KeyInput>,
     /// The screen lost the keyboard: every CPC key is released.
     pub focus_lost: bool,
 }
@@ -57,14 +65,18 @@ impl Control for Screen {
             // The app's: the function keys, Alt and Alt + a key (the menus).
             _ if is_function_key(event.key) || matches!(event.key, "AltLeft" | "AltRight") || event.modifiers().alt => false,
             KeyKind::Down if !event.repeat => {
-                self.keys.push((event.key, true));
+                self.keys.push(KeyInput::Down(event.key));
                 true
             }
             KeyKind::Up => {
-                self.keys.push((event.key, false));
+                self.keys.push(KeyInput::Up(event.key));
                 true
             }
-            // Auto-repeat is the CPC's own; typed text has no meaning for its matrix.
+            KeyKind::Char if !event.repeat => {
+                self.keys.push(KeyInput::Text(event.text.to_owned()));
+                true
+            }
+            // Auto-repeat is the CPC's own.
             _ => true,
         }
     }
