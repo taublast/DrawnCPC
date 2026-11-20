@@ -18,3 +18,5 @@ Found while building the first version; none of it blocks the main path.
 - Models: 464 / 664 choice (needs their ROMs; 6128 only now).
 - Phones: an on-screen CPC keyboard for Android / iOS.
 - Desktop hover on the toolbar buttons is coded but not seen by me (I do not move the mouse).
+- Recent lines are kept on the desktop only (the browser forgets them on reload).
+- Eject disk: ronald-core has no eject yet (Driver::load_disk only).

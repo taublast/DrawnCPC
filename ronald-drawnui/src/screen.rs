@@ -1,6 +1,6 @@
 //! The CPC screen: draws the emulator's last frame, scaled to fit, and takes the keyboard.
 //! While it has the focus every key goes to the CPC (Tab, Escape and Enter included), except the
-//! function keys, which stay the app's (F10 reaches the toolbar).
+//! function keys and Alt, which stay the app's (the menus).
 
 use drawnui::prelude::*;
 use drawnui::skia::{FilterMode, Image, MipmapMode, Paint, SamplingOptions};
@@ -54,7 +54,8 @@ impl Control for Screen {
 
     fn on_key(&mut self, _cx: &mut GestureCx, event: &KeyEvent) -> bool {
         match event.kind {
-            _ if is_function_key(event.key) => false,
+            // The app's: the function keys, Alt and Alt + a key (the menus).
+            _ if is_function_key(event.key) || matches!(event.key, "AltLeft" | "AltRight") || event.modifiers().alt => false,
             KeyKind::Down if !event.repeat => {
                 self.keys.push((event.key, true));
                 true

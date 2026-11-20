@@ -2,7 +2,11 @@
 //! crate shows its screen and feeds it the keyboard. Sound comes later (the audio sink is silent).
 
 mod keys;
+mod menu;
 mod screen;
+mod typing;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
 
@@ -12,7 +16,9 @@ use ronald_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 use ronald_core::system::SystemConfig;
 use ronald_core::system::memory::RomSlot;
 use ronald_core::{AudioSink, Driver, VideoSink};
+use menu::{Action, MenuState};
 use screen::Screen;
+use typing::{LineRecorder, Recent, Typer};
 
 // The CPC 6128 system ROMs. © Amstrad, who allow them to be shipped with emulators.
 const OS_ROM: &[u8] = include_bytes!("../roms/cpc6128_os.bin");
@@ -28,9 +34,6 @@ const MAX_CATCH_UP_US: f64 = 100_000.0;
 const MIN_HOLD_US: f64 = 40_000.0;
 
 const BAR: u32 = 0xFF1A1D27;
-const BUTTON: u32 = 0xFF2B3042;
-const BUTTON_HOVER: u32 = 0xFF39405A;
-const TEXT: u32 = 0xFFE7EAF3;
 const TEXT_DIM: u32 = 0xFF9AA1B5;
 const BAR_HEIGHT: f32 = 48.0;
 
@@ -92,13 +95,16 @@ pub struct App {
     disk: Option<Disk>,
     focused_once: bool,
     screen: Handle<Screen>,
-    disk_label: Handle<SkiaLabel>,
-    /// The first toolbar button, where F10 puts the keyboard.
-    first_button: Handle<SkiaButton>,
+    menu: MenuState,
+    /// Command lines typed into the CPC from the menus.
+    typer: Typer,
+    /// The line the user is typing, and the lines typed before.
+    recorder: LineRecorder,
+    recent: Recent,
 }
 
 impl App {
-    fn new(disk: Option<Disk>) -> Self {
+    fn new(disk: Option<Disk>, recent_file: Option<PathBuf>) -> Self {
         let mut app = App {
             driver: Driver::with_config(config()),
             video: Video::default(),
@@ -107,8 +113,10 @@ impl App {
             disk,
             focused_once: false,
             screen: Handle::default(),
-            disk_label: Handle::default(),
-            first_button: Handle::default(),
+            menu: MenuState::default(),
+            typer: Typer::default(),
+            recorder: LineRecorder::default(),
+            recent: Recent::load(recent_file),
         };
         app.insert_disk();
         app
@@ -149,6 +157,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         app.focused_once = true;
         cx.focus(Some(app.screen));
     }
+    let narrow = cx.canvas_size().width < menu::NARROW;
+    menu::set_narrow(app, cx, narrow);
     let (keys, lost) = match cx.get_mut(app.screen) {
         Some(mut screen) => {
             let screen = screen.control_mut();
@@ -167,6 +177,10 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
             None if down => {
                 app.held.push(Held { key, age_us: 0.0, released: false });
                 app.driver.press_key(key);
+                let shift = app.held.iter().any(|h| h.key == "Shift");
+                if let Some(line) = app.recorder.key(key, shift) {
+                    app.recent.add(&line);
+                }
             }
             None => {}
         }
@@ -174,6 +188,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
 
     app.pending_us = (app.pending_us + delta as f64 * 1_000_000.0).min(MAX_CATCH_UP_US);
     while app.pending_us >= STEP_US {
+        app.typer.step(&mut app.driver);
         app.driver.step(STEP_US as usize, &mut app.video, &mut Silence);
         app.pending_us -= STEP_US;
         for held in &mut app.held {
@@ -214,7 +229,7 @@ fn pick_disk(app: &mut App, cx: &mut Cx) {
                 app.disk = Some(Disk { image, path });
                 app.insert_disk();
                 let text = app.disk_text();
-                if let Some(mut label) = cx.get_mut(app.disk_label) {
+                if let Some(mut label) = cx.get_mut(app.menu.status) {
                     label.set_text(text);
                 }
             }
@@ -225,21 +240,23 @@ fn pick_disk(app: &mut App, cx: &mut Cx) {
     app.pending_us = 0.0;
 }
 
-/// A toolbar button: lighter under the mouse; the keyboard goes back to the CPC after it ran.
-fn tool_button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaButton> {
-    SkiaButton::new(text)
-        .font_size(13)
-        .text_color(Color::new(TEXT))
-        .background_color(Color::new(BUTTON))
-        .corner_radius(6)
-        .height_request(30)
-        .accessibility_hint(hint)
-        .tooltip(hint)
-        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(Color::new(if on { BUTTON_HOVER } else { BUTTON })))
-        .on_tapped(move |_me, app: &mut App, cx| {
-            run(app, cx);
-            cx.focus(Some(app.screen));
-        })
+/// Runs what a menu line or its shortcut asks for; the keyboard is back on the CPC screen.
+pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
+    match action {
+        #[cfg(not(target_os = "emscripten"))]
+        Action::InsertDisk => pick_disk(app, cx),
+        Action::Reset => app.reset(),
+        #[cfg(not(target_os = "emscripten"))]
+        Action::Exit => cx.close_app(),
+        Action::Type(line) => {
+            // A recent line used again moves to the top; the fixed commands stay out of the list.
+            if app.recent.items.iter().any(|item| *item == line) {
+                app.recent.add(&line);
+            }
+            app.typer.type_line(&line);
+        }
+        Action::ClearRecent => app.recent.clear(),
+    }
 }
 
 /// The three Amstrad stripes, red, green and blue, before the name.
@@ -248,34 +265,26 @@ fn stripes() -> Build<SkiaLayout> {
     SkiaRow::new().spacing(3).vertical_options(LayoutOptions::Center).children((stripe(0xFFE5383B), stripe(0xFF2DBE60), stripe(0xFF3A7BEA)))
 }
 
+/// The top bar: the menus at the left (titles on a wide window, a hamburger on a narrow one), the
+/// disk in drive A at the right.
 fn toolbar(app: &mut App) -> Build<SkiaLayout> {
-    let mut right = Vec::new();
-    #[cfg(not(target_os = "emscripten"))]
-    right.push(tool_button("Insert disk…", "Puts a .dsk disk image into drive A", pick_disk));
-    right.push(tool_button("Reset", "Restarts the CPC; the disk stays in the drive", |app, _cx| app.reset()));
-    let first = right.remove(0).assign(&mut app.first_button);
-    right.insert(0, first);
     SkiaLayer::new()
         .fill_x()
         .height_request(BAR_HEIGHT)
-        .padding((14, 0, 10, 0))
+        .padding((10, 0, 14, 0))
         .background_color(Color::new(BAR))
-        .accessibility_role(Aria::TOOLBAR)
-        .accessibility_label("Emulator")
         .children((
             SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
-                stripes(),
-                SkiaLabel::new("Amstrad CPC 6128").font_size(15).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center),
+                menu::hamburger(app),
+                stripes().margin((4, 0, 6, 0)),
+                menu::titles(app),
             )),
-            SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
-                SkiaLabel::new(app.disk_text())
-                    .font_size(13)
-                    .text_color(Color::new(TEXT_DIM))
-                    .vertical_options(LayoutOptions::Center)
-                    .margin((0, 0, 6, 0))
-                    .assign(&mut app.disk_label),
-                SkiaRow::new().spacing(8).children(right),
-            )),
+            SkiaLabel::new(app.disk_text())
+                .font_size(13)
+                .text_color(Color::new(TEXT_DIM))
+                .horizontal_options(LayoutOptions::End)
+                .vertical_options(LayoutOptions::Center)
+                .assign(&mut app.menu.status),
         ))
 }
 
@@ -291,35 +300,30 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
             .children(
                 Screen::new()
                     .fill()
-                    .margin(12)
-                    .accessibility_label("Amstrad CPC screen. Keys go to the CPC; F10 reaches the toolbar")
+                    .accessibility_label("Amstrad CPC screen. Keys go to the CPC; Alt or F10 opens the menu")
                     .assign(&mut app.screen),
             ),
         toolbar(app),
     ))
+    // Real mouse moves: the mouse takes the menus back from the keyboard.
+    .consume_gestures(|_me, app: &mut App, _cx, g| menu::note_pointer(app, g))
 }
 
-/// The app, with `disk` in drive A.
-pub fn ui(disk: Option<Disk>) -> Ui<App> {
-    Ui::new(App::new(disk), build)
-                .font("Default", "assets/OpenSans-Regular.ttf")
-                .background(Color::BLACK)
-                .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
-                .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
-                .on_key_down(|app: &mut App, event, cx| {
-                    // F10: the keyboard leaves the CPC for the toolbar (Tab moves on, Enter presses).
-                    if event.key == "F10" {
-                        cx.focus(None::<ControlId>);
-                        cx.set_accessibility_focus(app.first_button);
-                        return true;
-                    }
-                    false
-                })
-                .on_window_focus(|app: &mut App, focused, _cx| {
-                    if !focused {
-                        app.release_all();
-                    }
-                })
+/// The app, with `disk` in drive A; the recent command lines kept in `recent_file`.
+pub fn ui(disk: Option<Disk>, recent_file: Option<PathBuf>) -> Ui<App> {
+    Ui::new(App::new(disk, recent_file), build)
+        .font("Default", "assets/OpenSans-Regular.ttf")
+        .background(Color::BLACK)
+        .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
+        .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
+        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx))
+        .on_key_up(|app: &mut App, event, cx| menu::key(app, event, cx))
+        .on_popup_window_closed(|app: &mut App, id, cx| menu::popup_closed(app, id, cx))
+        .on_window_focus(|app: &mut App, focused, _cx| {
+            if !focused {
+                app.release_all();
+            }
+        })
 }
 
 /// A disk image given on the command line, for drive A.
@@ -337,7 +341,7 @@ fn disk_from_args() -> Option<Disk> {
 }
 
 pub fn run() {
-    drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args())));
+    drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args(), typing::recent_file())));
 }
 
 /// Android: the activity starts the app here (build the library as a cdylib).

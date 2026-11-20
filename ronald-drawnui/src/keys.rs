@@ -59,7 +59,8 @@ pub fn cpc_key(code: &str) -> Option<&'static str> {
         "Slash" => "Slash",
         "Space" => "Space",
         "ControlLeft" | "ControlRight" => "Control",
-        "AltLeft" | "AltRight" => "Copy",
+        // COPY sits on End: Alt belongs to the menus (Alt alone opens the bar, Alt + a letter a menu).
+        "End" => "Copy",
         "ArrowUp" => "ArrowUp",
         "ArrowDown" => "ArrowDown",
         "ArrowLeft" => "ArrowLeft",
