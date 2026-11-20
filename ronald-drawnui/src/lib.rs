@@ -1,4 +1,4 @@
-//! Ronald, the Amstrad CPC 6128 emulator, on DrawnUI for Rust: ronald-core runs the machine, this
+//! DrawnCPC: the Amstrad CPC 6128 emulator ronald on DrawnUI for Rust: ronald-core runs the machine, this
 //! crate shows its screen and feeds it the keyboard. Sound comes later (the audio sink is silent).
 
 mod keys;
@@ -337,7 +337,7 @@ fn disk_from_args() -> Option<Disk> {
 }
 
 pub fn run() {
-    drawnui::run_sized("Ronald · Amstrad CPC", 1000.0, 760.0, || Box::new(ui(disk_from_args())));
+    drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args())));
 }
 
 /// Android: the activity starts the app here (build the library as a cdylib).
