@@ -100,8 +100,8 @@ where
         self.disk_drives
     }
 
-    pub fn disk_busy(&self) -> bool {
-        self.bus.disk_busy()
+    pub fn take_disk_activity(&mut self) -> bool {
+        self.bus.take_disk_activity()
     }
 }
 

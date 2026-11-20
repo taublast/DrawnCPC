@@ -1275,6 +1275,10 @@ pub struct FloppyDiskController {
     drives: Vec<Drive>,
     motors_on: bool,
     busy: bool,
+    /// Set when a command starts, cleared by `take_activity`: commands shorter than the
+    /// frontend's polling interval are not missed.
+    #[serde(skip)]
+    activity: bool,
     phase: Phase,
     command_buffer: Vec<u8>,
     data_buffer: VecDeque<u8>,
@@ -1296,9 +1300,10 @@ impl Default for FloppyDiskController {
 }
 
 impl FloppyDiskController {
-    /// Whether a command is being processed (from its first byte until its result is read).
-    pub fn busy(&self) -> bool {
-        self.busy
+    /// Whether a command was processed since the last call (one is processed from its first
+    /// byte until its result is read).
+    pub fn take_activity(&mut self) -> bool {
+        std::mem::take(&mut self.activity) || self.busy
     }
 
     pub fn new(num_drives: usize) -> Self {
@@ -1321,6 +1326,7 @@ impl FloppyDiskController {
             drives,
             motors_on: false,
             busy: false,
+            activity: false,
             phase: Phase::Command,
             command_buffer: Vec::new(),
             data_buffer: VecDeque::new(),
@@ -1431,6 +1437,7 @@ impl FloppyDiskController {
                 match &self.phase {
                     Phase::Command => {
                         self.busy = true;
+                        self.activity = true;
 
                         if self.command_buffer.is_empty()
                             || self.command_buffer.len()
