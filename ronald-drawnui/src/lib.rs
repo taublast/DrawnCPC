@@ -105,10 +105,10 @@ pub struct App {
     sound: Sound,
     tune: TuneState,
     joystick: Joystick,
-    /// Insert disk was asked for: its file dialog opens on the next frame, once the menu that
-    /// asked has left the screen (a dialog opened in the menu's handler would have the menu over
-    /// it for as long as it is open).
-    pick_disk_pending: bool,
+    /// The Insert disk dialog, open on a thread of its own: the app keeps running while it is
+    /// open (the menu that asked closes, the CPC goes on), and its answer comes here.
+    #[cfg(not(target_os = "emscripten"))]
+    disk_dialog: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     /// Where the disk last put in drive A is noted, to put it back at the next start.
     last_disk_file: Option<PathBuf>,
     /// The tuning panel's Play test: milliseconds since it started.
@@ -137,7 +137,8 @@ impl App {
             tune: TuneState::default(),
             joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
             last_disk_file: data.as_ref().map(|d| d.join("last-disk.txt")),
-            pick_disk_pending: false,
+            #[cfg(not(target_os = "emscripten"))]
+            disk_dialog: None,
             drive_test: None,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
@@ -193,9 +194,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         cx.focus(Some(app.screen));
     }
     #[cfg(not(target_os = "emscripten"))]
-    if std::mem::take(&mut app.pick_disk_pending) {
-        pick_disk(app, cx);
-    }
+    disk_dialog_answer(app, cx);
     let narrow = cx.canvas_size().width < menu::NARROW;
     menu::set_narrow(app, cx, narrow);
     let (keys, lost) = match cx.get_mut(app.screen) {
@@ -280,24 +279,42 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
 }
 
+/// Opens the Insert disk dialog on its own thread; one at a time.
 #[cfg(not(target_os = "emscripten"))]
-fn pick_disk(app: &mut App, cx: &mut Cx) {
-    let picked = rfd::FileDialog::new().set_title("Insert a disk into drive A").add_filter("CPC disk image", &["dsk"]).pick_file();
-    if let Some(path) = picked {
-        match std::fs::read(&path) {
-            Ok(image) => {
-                app.disk = Some(Disk { image, path });
-                app.insert_disk();
-                let text = app.disk_text();
-                if let Some(mut label) = cx.get_mut(app.menu.status) {
-                    label.set_text(text);
-                }
-            }
-            Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
-        }
+fn open_disk_dialog(app: &mut App) {
+    if app.disk_dialog.is_some() {
+        return;
     }
-    // The emulator stood still while the dialog was open: no catch-up burst.
-    app.pending_us = 0.0;
+    let (answer, answers) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let picked = rfd::FileDialog::new().set_title("Insert a disk into drive A").add_filter("CPC disk image", &["dsk"]).pick_file();
+        let _ = answer.send(picked);
+    });
+    app.disk_dialog = Some(answers);
+}
+
+/// The dialog answered: the picked disk goes into drive A.
+#[cfg(not(target_os = "emscripten"))]
+fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
+    let Some(answers) = &app.disk_dialog else { return };
+    let picked = match answers.try_recv() {
+        Ok(picked) => picked,
+        Err(std::sync::mpsc::TryRecvError::Empty) => return,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+    };
+    app.disk_dialog = None;
+    let Some(path) = picked else { return };
+    match std::fs::read(&path) {
+        Ok(image) => {
+            app.disk = Some(Disk { image, path });
+            app.insert_disk();
+            let text = app.disk_text();
+            if let Some(mut label) = cx.get_mut(app.menu.status) {
+                label.set_text(text);
+            }
+        }
+        Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
+    }
 }
 
 /// What the drive does goes to its sound; the tuning panel's Play test stands in for three seconds.
@@ -323,7 +340,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
     let _ = &cx;
     match action {
         #[cfg(not(target_os = "emscripten"))]
-        Action::InsertDisk => app.pick_disk_pending = true,
+        Action::InsertDisk => open_disk_dialog(app),
         Action::Reset => app.reset(),
         #[cfg(not(target_os = "emscripten"))]
         Action::Exit => cx.close_app(),
