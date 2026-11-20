@@ -103,6 +103,14 @@ where
     pub fn take_disk_activity(&mut self) -> bool {
         self.bus.take_disk_activity()
     }
+
+    pub fn disk_motor_on(&self) -> bool {
+        self.bus.disk_motor_on()
+    }
+
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.bus.take_head_steps()
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>

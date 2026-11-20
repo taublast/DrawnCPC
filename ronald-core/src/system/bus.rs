@@ -52,6 +52,14 @@ pub trait Bus: Default {
     fn take_disk_activity(&mut self) -> bool {
         false
     }
+    /// Whether the disk drive motors are switched on.
+    fn disk_motor_on(&self) -> bool {
+        false
+    }
+    /// The disk drive head steps since the last call.
+    fn take_head_steps(&mut self) -> u32 {
+        0
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -163,6 +171,14 @@ where
 
     fn take_disk_activity(&mut self) -> bool {
         self.fdc.take_activity()
+    }
+
+    fn disk_motor_on(&self) -> bool {
+        self.fdc.motors_on()
+    }
+
+    fn take_head_steps(&mut self) -> u32 {
+        self.fdc.take_head_steps()
     }
 }
 

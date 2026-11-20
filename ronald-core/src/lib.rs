@@ -102,6 +102,17 @@ impl Driver {
         self.system.take_disk_activity()
     }
 
+    /// Whether the disk drive motors are switched on, e.g. for a drive sound.
+    pub fn disk_motor_on(&self) -> bool {
+        self.system.disk_motor_on()
+    }
+
+    /// The disk drive head steps since the last call (a seek over 10 tracks is 10 steps), e.g.
+    /// for a drive sound polled once per frame.
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.system.take_head_steps()
+    }
+
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         // TODO: Return result -> Err if slot unsuitable
         self.system.load_disk(drive, rom, path)

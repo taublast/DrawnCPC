@@ -19,6 +19,9 @@ struct Drive {
     busy: bool,
     track: usize,
     disk: Option<Disk>,
+    /// Head steps since `take_head_steps`, for a drive sound.
+    #[serde(skip)]
+    steps: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1306,17 +1309,32 @@ impl FloppyDiskController {
         std::mem::take(&mut self.activity) || self.busy
     }
 
+    /// Whether the drive motors are switched on.
+    pub fn motors_on(&self) -> bool {
+        self.motors_on
+    }
+
+    /// The head steps of all drives since the last call.
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.drives
+            .iter_mut()
+            .map(|drive| std::mem::take(&mut drive.steps))
+            .sum()
+    }
+
     pub fn new(num_drives: usize) -> Self {
         let mut drives = vec![
             Drive {
                 busy: false,
                 track: 0,
                 disk: None,
+                steps: 0,
             },
             Drive {
                 busy: false,
                 track: 0,
                 disk: None,
+                steps: 0,
             },
         ];
         drives.truncate(num_drives);
@@ -2245,7 +2263,9 @@ impl FloppyDiskController {
                 };
 
                 drive.busy = true;
-                drive.track = drive.track.saturating_sub(77);
+                let track = drive.track.saturating_sub(77);
+                drive.steps += (drive.track - track) as u32;
+                drive.track = track;
 
                 let mut interrupt_code = InterruptCode::NormalTermination;
                 let seek_end = true;
@@ -2396,7 +2416,9 @@ impl FloppyDiskController {
                 };
 
                 drive.busy = true;
-                drive.track = new_cylinder_number as usize; // TODO: what happens if NCN is out of bounds?
+                let track = new_cylinder_number as usize; // TODO: what happens if NCN is out of bounds?
+                drive.steps += drive.track.abs_diff(track) as u32;
+                drive.track = track;
 
                 let interrupt_code = InterruptCode::NormalTermination;
                 let seek_end = true;
@@ -4691,6 +4713,29 @@ mod tests {
         .collect::<Vec<_>>();
 
         assert_eq!(result, expected_result);
+    }
+
+    #[test]
+    fn test_seek_and_recalibrate_count_head_steps() {
+        let mut host = FdcHost::default();
+        host.fdc.drives[0].disk = Some(DiskBuilder::new().add_track(0).build());
+
+        let command = Command::Seek {
+            head: 0,
+            unit_select: 0,
+            new_cylinder_number: 10,
+        };
+        host.write_command(&command);
+        host.write_command(&Command::SenseInterruptStatus);
+        host.read_result(2);
+        assert_eq!(host.fdc.take_head_steps(), 10);
+        assert_eq!(host.fdc.take_head_steps(), 0);
+
+        let command = Command::Recalibrate { unit_select: 0 };
+        host.write_command(&command);
+        host.write_command(&Command::SenseInterruptStatus);
+        host.read_result(2);
+        assert_eq!(host.fdc.take_head_steps(), 10);
     }
 
     #[test]
