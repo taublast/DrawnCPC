@@ -386,4 +386,15 @@ fn start_disk_on_a_real_image() {
     shot(&mut h, "start_typed");
     run_ms(&mut h, 15000.0);
     shot(&mut h, "start_running");
+    // RONALD_THEN_KEY=<code>: a key pressed then (a menu choice), and what follows.
+    if let Ok(codes) = std::env::var("RONALD_THEN_KEY") {
+        for code in codes.split(',') {
+            let code: &'static str = drawnui::KEY_CODES.iter().copied().find(|k| *k == code).unwrap();
+            key(&mut h, code);
+            run_ms(&mut h, 6000.0);
+        }
+        // Games load between their menus: time to arrive.
+        run_ms(&mut h, 20000.0);
+        shot(&mut h, "start_then");
+    }
 }
