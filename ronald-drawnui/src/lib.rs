@@ -363,7 +363,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new()
         .fill_x()
         .height_request(BAR_HEIGHT)
-        .padding((10, 0, 14, 0))
+        .padding((10, 0, 6, 0))
         .background_color(Color::new(BAR))
         .children((
             SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
@@ -371,7 +371,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 stripes().margin((4, 0, 6, 0)),
                 menu::titles(app),
             )),
-            SkiaRow::new().spacing(10).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+            drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 SkiaLabel::new(app.disk_text())
                     .font_size(13)
                     .text_color(Color::new(TEXT_DIM))
@@ -387,8 +387,31 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center)
                     .tooltip("Disk drive activity")
                     .assign(&mut app.led),
-            )),
+            ))),
         ))
+}
+
+/// The drive's status and LED at the top right: on the desktop a click puts a disk in, as File >
+/// Insert disk does; lighter under the mouse.
+fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
+    let shape = SkiaShape::new()
+        .corner_radius(6)
+        .padding((8, 5))
+        .horizontal_options(LayoutOptions::End)
+        .vertical_options(LayoutOptions::Center)
+        .children(content);
+    #[cfg(not(target_os = "emscripten"))]
+    let shape = shape
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("Insert disk into drive A")
+        .tooltip("Insert disk… (F3)")
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::InsertDisk);
+        });
+    shape
 }
 
 /// The lit LED's red glow.
