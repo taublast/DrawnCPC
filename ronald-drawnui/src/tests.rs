@@ -295,3 +295,22 @@ fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
     assert!(h.ui.state.joystick.popup.is_some(), "Escape while assigning closed the panel");
     assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
 }
+
+#[test]
+fn the_last_disk_comes_back_at_the_next_start() {
+    let data = std::env::temp_dir().join(format!("drawncpc-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    let image = data.join("mine.dsk");
+    std::fs::write(&image, b"not a real disk").unwrap();
+    // Put in once (as the command line or Insert disk does)...
+    let first = App::new(Some(crate::Disk { image: std::fs::read(&image).unwrap(), path: image.clone() }), Some(data.clone()), None);
+    drop(first);
+    // ...and the next start, given no disk, has it in drive A.
+    let next = App::new(None, Some(data.clone()), None);
+    assert_eq!(next.disk.as_ref().map(|d| d.path.clone()), Some(image.clone()));
+    // A disk that is gone leaves the drive empty.
+    std::fs::remove_file(&image).unwrap();
+    assert!(App::new(None, Some(data.clone()), None).disk.is_none());
+    let _ = std::fs::remove_dir_all(&data);
+}

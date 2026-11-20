@@ -839,7 +839,7 @@ dependencies = [
 [[package]]
 name = "drawnui-audio"
 version = "0.1.0"
-source = "git+file:///C:/Dev/Cases/GitHub/DrawnUi.Rust?rev=b2004c6#b2004c62f4f012b79b1c8d7d54952965a8097975"
+source = "git+file:///C:/Dev/Cases/GitHub/DrawnUi.Rust?rev=f55a26c#f55a26c0bf99c21738cc4a2806223f4a1b3d3a93"
 dependencies = [
  "cpal",
 ]

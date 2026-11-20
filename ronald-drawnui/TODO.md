@@ -31,4 +31,5 @@ Found while building the first version; none of it blocks the main path.
   NOT READY paths and data register reads, gate array and PSG port modes, some Z80 operand forms,
   instruction decoding). Interrupt modes 0/2 were one (Boulder Dash crash, fixed on
   core/interrupt-modes). Fix each the moment a program hits it (crash.log names it), or audit them.
-- drawnui-audio is pinned to DrawnUi.Rust commit b2004c6 (git file:// dependency) while drawnui-rust changes its API (stream/generator take a Layout). Move to the new commit once it is committed.
+- drawnui-audio is pinned to a DrawnUi.Rust commit (git file:// dependency, now f55a26c, no file decoders): move the pin when the add-on changes.
+- A disk image the core refuses (damaged file) still shows its name in the top bar: the core reports no load result yet.

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use drawnui_audio::{Audio, AudioGenerator, AudioStream};
+use drawnui_audio::{Audio, AudioGenerator, AudioStream, Layout};
 use ronald_core::AudioSink;
 
 use crate::drive_sound::{DriveState, DriveSynth};
@@ -32,10 +32,10 @@ impl Sound {
         let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, drive_on: true, file, queued_after: 0.0 };
         if let Some(audio) = &sound.audio {
             let rate = audio.sample_rate() as f32;
-            let chip = audio.stream(1, 100);
+            let chip = audio.stream(Layout::Mono, 100);
             chip.set_volume(CHIP_VOLUME);
             let mut synth = DriveSynth::new(drive, rate);
-            sound.drive_voice = Some(audio.generator(1, move |buffer| synth.fill(buffer)));
+            sound.drive_voice = Some(audio.generator(Layout::Mono, move |buffer| synth.fill(buffer)));
             (sound.rate, sound.chip) = (Some(rate), Some(chip));
         }
         if let Some(text) = sound.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {

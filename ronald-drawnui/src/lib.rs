@@ -105,6 +105,8 @@ pub struct App {
     sound: Sound,
     tune: TuneState,
     joystick: Joystick,
+    /// Where the disk last put in drive A is noted, to put it back at the next start.
+    last_disk_file: Option<PathBuf>,
     /// The tuning panel's Play test: milliseconds since it started.
     drive_test: Option<f32>,
 }
@@ -130,8 +132,16 @@ impl App {
             sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
             tune: TuneState::default(),
             joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
+            last_disk_file: data.as_ref().map(|d| d.join("last-disk.txt")),
             drive_test: None,
         };
+        // No disk asked for on the command line: the one in drive A last time, if it is still there.
+        if app.disk.is_none() {
+            app.disk = app.last_disk_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|path| {
+                let path = PathBuf::from(path.trim());
+                std::fs::read(&path).ok().map(|image| Disk { image, path })
+            });
+        }
         app.insert_disk();
         app
     }
@@ -139,6 +149,12 @@ impl App {
     fn insert_disk(&mut self) {
         if let Some(disk) = &self.disk {
             self.driver.load_disk(0, disk.image.clone(), disk.path.clone());
+            if let Some(file) = &self.last_disk_file {
+                if let Some(folder) = file.parent() {
+                    let _ = std::fs::create_dir_all(folder);
+                }
+                let _ = std::fs::write(file, disk.path.to_string_lossy().as_bytes());
+            }
         }
     }
 
