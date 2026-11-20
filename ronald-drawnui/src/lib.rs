@@ -105,6 +105,10 @@ pub struct App {
     sound: Sound,
     tune: TuneState,
     joystick: Joystick,
+    /// Insert disk was asked for: its file dialog opens on the next frame, once the menu that
+    /// asked has left the screen (a dialog opened in the menu's handler would have the menu over
+    /// it for as long as it is open).
+    pick_disk_pending: bool,
     /// Where the disk last put in drive A is noted, to put it back at the next start.
     last_disk_file: Option<PathBuf>,
     /// The tuning panel's Play test: milliseconds since it started.
@@ -133,6 +137,7 @@ impl App {
             tune: TuneState::default(),
             joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
             last_disk_file: data.as_ref().map(|d| d.join("last-disk.txt")),
+            pick_disk_pending: false,
             drive_test: None,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
@@ -186,6 +191,10 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     if !app.focused_once {
         app.focused_once = true;
         cx.focus(Some(app.screen));
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    if std::mem::take(&mut app.pick_disk_pending) {
+        pick_disk(app, cx);
     }
     let narrow = cx.canvas_size().width < menu::NARROW;
     menu::set_narrow(app, cx, narrow);
@@ -314,7 +323,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
     let _ = &cx;
     match action {
         #[cfg(not(target_os = "emscripten"))]
-        Action::InsertDisk => pick_disk(app, cx),
+        Action::InsertDisk => app.pick_disk_pending = true,
         Action::Reset => app.reset(),
         #[cfg(not(target_os = "emscripten"))]
         Action::Exit => cx.close_app(),
