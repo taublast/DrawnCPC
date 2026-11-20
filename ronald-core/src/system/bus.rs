@@ -96,9 +96,11 @@ where
             _ if port & 0x4000 == 0 => self.crtc.read_byte(port),
             _ if port & 0x0800 == 0 => self.ppi.read_byte(&self.crtc, &self.psg, &self.tape, port),
             0xfb7e | 0xfb7f => self.fdc.read_byte(port),
+            // Nothing drives the data bus: it reads all ones, as on the CPC (programs probing
+            // for expansion hardware read such ports).
             _ => {
-                log::error!("Unhandled read from port {port:#06X}");
-                unimplemented!();
+                log::debug!("Read from unconnected port {port:#06X}");
+                0xff
             }
         }
     }
@@ -171,5 +173,20 @@ where
             crtc: self.crtc.debug_view(),
             fdc: self.fdc.debug_view(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::bus::crtc::AnyCrtController;
+    use crate::system::bus::gate_array::AnyGateArray;
+
+    #[test]
+    fn a_port_nothing_answers_reads_all_ones() {
+        let mut bus = StandardBus::<AnyCrtController, AnyGateArray>::default();
+        // A14 and A11 set, not the FDC's ports: no device of the CPC answers.
+        assert_eq!(bus.read_byte(0xf8ff), 0xff);
+        assert_eq!(bus.read_byte(0xfbee), 0xff);
     }
 }
