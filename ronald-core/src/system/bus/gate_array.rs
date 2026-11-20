@@ -101,6 +101,10 @@ impl Amstrad40007 {
             screen.trigger_vsync(video);
         }
 
+        if !self.hsync_active && crtc.read_horizontal_sync() {
+            screen.horizontal_sync();
+        }
+
         if crtc.read_horizontal_sync() || crtc.read_vertical_sync() {
             // TODO: use modified hsync/vsync durations (see http://www.cpcwiki.eu/index.php?title=CRTC#HSYNC_and_VSYNC)
             screen.write(&[20; 16]); // black
