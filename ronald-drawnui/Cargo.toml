@@ -1,0 +1,30 @@
+[package]
+name = "ronald-drawnui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+ronald-core = { path = "../ronald-core" }
+# The engine; Skia comes with it (drawnui-skia-safe), used as drawnui::skia. Do not add skia-safe.
+drawnui = "1.0"
+
+# The native file dialog (Insert disk). The browser build has none yet.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+rfd = "0.17"
+
+[build-dependencies]
+embed-resource = "3"
+
+# The emulator loop is heavy: debug builds optimized too (as ronald's own workspace does).
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+
+# Its own workspace: ronald's workspace (egui frontend) stays untouched.
+[workspace]
