@@ -84,6 +84,7 @@ impl Typer {
     }
 
     /// `line` then Enter, once `steps` emulator steps (20 ms each) have passed.
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
     pub fn type_line_after(&mut self, line: &str, steps: u32) {
         self.delay = steps;
         self.type_line(line);

@@ -42,6 +42,8 @@ const MAX_CATCH_UP_US: f64 = 100_000.0;
 /// per frame (and wants it twice for a new key), so a quicker tap would never be seen.
 const MIN_HOLD_US: f64 = 40_000.0;
 /// Emulator steps from a reset to BASIC's Ready, with room (the 6128 needs about 1.5 s).
+/// The browser has no Insert disk yet, so no autostart there.
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 const BOOT_STEPS: u32 = 110;
 
 const BAR: u32 = 0xFF1A1D27;
