@@ -4714,11 +4714,15 @@ mod tests {
             new_cylinder_number: 10,
         };
         host.write_command(&command);
+        host.write_command(&Command::SenseInterruptStatus);
+        host.read_result(2);
         assert_eq!(host.fdc.take_head_steps(), 10);
         assert_eq!(host.fdc.take_head_steps(), 0);
 
         let command = Command::Recalibrate { unit_select: 0 };
         host.write_command(&command);
+        host.write_command(&Command::SenseInterruptStatus);
+        host.read_result(2);
         assert_eq!(host.fdc.take_head_steps(), 10);
     }
 
