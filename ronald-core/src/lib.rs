@@ -96,6 +96,12 @@ impl Driver {
         self.system.disk_drives()
     }
 
+    /// Whether the floppy disk controller is processing a command right now, e.g. for a drive
+    /// activity indicator.
+    pub fn disk_busy(&self) -> bool {
+        self.system.disk_busy()
+    }
+
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         // TODO: Return result -> Err if slot unsuitable
         self.system.load_disk(drive, rom, path)
