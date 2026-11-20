@@ -37,6 +37,11 @@ pub enum Action {
     ToggleChipSound,
     ToggleDriveSound,
     TuneDriveSound,
+    ToggleFreeze,
+    Peek,
+    Poke,
+    Disassemble,
+    Listing,
 }
 
 #[derive(Clone)]
@@ -53,10 +58,12 @@ fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
 }
 
 /// The titles of the bar and the letter that opens each with Alt.
-const TITLES: [(&str, &str); 5] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR"), ("Joystick", "KeyJ"), ("Sound", "KeyS")];
-/// The Joystick and Sound titles.
+/// Settings, then the monitor last, as WinAPE's Settings before Debug.
+const TITLES: [(&str, &str); 6] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR"), ("Joystick", "KeyJ"), ("Sound", "KeyS"), ("Tools", "KeyT")];
+/// The Joystick, Sound and Tools titles.
 pub const JOYSTICK_MENU: usize = 3;
 pub const SOUND_MENU: usize = 4;
+pub const TOOLS_MENU: usize = 5;
 /// `open` for the hamburger menu.
 pub(crate) const HAMBURGER: usize = usize::MAX;
 
@@ -97,6 +104,15 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             Entry::Separator,
             line("Assign keys…", "", Action::AssignJoystick),
         ],
+        // Stop the CPC first, then look (memory before changing it), then the code and the program.
+        TOOLS_MENU => vec![
+            Entry::Line { text: "Freeze".into(), shortcut: "F8", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
+            Entry::Separator,
+            line("Peek…", "", Action::Peek),
+            line("Poke…", "", Action::Poke),
+            line("Disassemble…", "", Action::Disassemble),
+            line("Listing…", "", Action::Listing),
+        ],
         // The two sounds, then fine-tuning the drive.
         _ => vec![
             Entry::Line { text: "CPC sound".into(), shortcut: "", action: Some(Action::ToggleChipSound), checked: Some(app.sound.chip_on) },
@@ -122,7 +138,7 @@ fn all_entries(app: &App) -> Vec<Entry> {
 
 #[derive(Default)]
 pub struct MenuState {
-    pub titles: [Handle<SkiaShape>; 5],
+    pub titles: [Handle<SkiaShape>; 6],
     pub hamburger: Handle<SkiaShape>,
     /// The row of titles, the hamburger and the disk status: one set shows, by the window's width.
     pub bar: Handle<SkiaLayout>,
@@ -530,7 +546,7 @@ pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
 /// it back); Alt + a first letter opens that menu. On the bar: Left and Right go round the titles,
 /// Down, Enter or Space open one. In a menu: Up, Down, Home and End move round its lines, Left and
 /// Right open the menu before or after, Enter or Space run the line, Escape closes the menu and
-/// leaves the keyboard on its title. F2, F3, F5 and F9 work with the menus closed. True = used.
+/// leaves the keyboard on its title. F2, F3, F5, F8 and F9 work with the menus closed. True = used.
 pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     let modifiers = event.modifiers();
     let alt = matches!(event.key, "AltLeft" | "AltRight");
@@ -624,13 +640,14 @@ fn toggle_bar(app: &mut App, cx: &mut Cx, narrow: bool) {
     }
 }
 
-/// F2, F3, F5 and F9, menus open or closed.
+/// F2, F3, F5, F8 and F9, menus open or closed.
 fn shortcut(app: &mut App, cx: &mut Cx, key: &str) -> bool {
     let action = match key {
         #[cfg(not(target_os = "emscripten"))]
         "F3" => Action::InsertDisk,
         "F2" => Action::StartDisk,
         "F5" => Action::Reset,
+        "F8" => Action::ToggleFreeze,
         "F9" => Action::ToggleJoystick,
         _ => return false,
     };

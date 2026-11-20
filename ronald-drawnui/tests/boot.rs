@@ -26,6 +26,7 @@ fn boots_and_lists_the_disk() {
     h.frame();
     // The desktop host reads the registered font itself; headless it is handed in.
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
     h.frame_after(20.0);
     run_ms(&mut h, 3000.0);
     // The screen is black before the CPC drew; the boot screen is blue (ink 1 on the default palette).

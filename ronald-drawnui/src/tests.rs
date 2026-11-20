@@ -8,21 +8,22 @@ use drawnui::testing::Headless;
 use crate::App;
 use crate::menu::HAMBURGER;
 
-fn host(width: i32, height: i32) -> Headless<App> {
+pub(crate) fn host(width: i32, height: i32) -> Headless<App> {
     let mut h = Headless::new(crate::ui(None, None, None), width, height, 1.0);
     h.frame();
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
     run_ms(&mut h, 2000.0);
     h
 }
 
-fn run_ms(h: &mut Headless<App>, ms: f64) {
+pub(crate) fn run_ms(h: &mut Headless<App>, ms: f64) {
     for _ in 0..(ms / 20.0) as usize {
         h.frame_after(20.0);
     }
 }
 
-fn click(h: &mut Headless<App>, id: impl Into<ControlId>) {
+pub(crate) fn click(h: &mut Headless<App>, id: impl Into<ControlId>) {
     let r = h.rect(id.into());
     assert!(!r.is_empty(), "nothing to click: not laid out");
     let t = h.time_ms();
@@ -32,17 +33,17 @@ fn click(h: &mut Headless<App>, id: impl Into<ControlId>) {
 }
 
 /// DRAWNCPC_SHOTS=<folder>: saves `name`.png there, to look at the menus.
-fn shot(h: &mut Headless<App>, name: &str) {
+pub(crate) fn shot(h: &mut Headless<App>, name: &str) {
     if let Ok(folder) = std::env::var("DRAWNCPC_SHOTS") {
         h.save_png(&format!("{folder}/{name}.png"));
     }
 }
 
-fn shown(h: &Headless<App>, id: impl Into<ControlId>) -> bool {
+pub(crate) fn shown(h: &Headless<App>, id: impl Into<ControlId>) -> bool {
     h.ui.tree.base(id).is_some_and(|b| b.p.is_visible)
 }
 
-fn key(h: &mut Headless<App>, code: &str) -> bool {
+pub(crate) fn key(h: &mut Headless<App>, code: &str) -> bool {
     let used = h.key_down(code, Modifiers::default());
     h.key_up(code, Modifiers::default());
     run_ms(h, 100.0);
@@ -190,6 +191,7 @@ fn sound_host() -> Headless<App> {
     let mut h = Headless::new(crate::ui(None, None, Some(audio)), 1280, 800, 1.0);
     h.frame();
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
     run_ms(&mut h, 2000.0);
     h
 }
@@ -380,6 +382,7 @@ fn start_disk_on_a_real_image() {
     let mut h = Headless::new(crate::ui(Some(disk), None, None), 1280, 800, 1.0);
     h.frame();
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
     run_ms(&mut h, 2000.0);
     assert!(key(&mut h, "F2"));
     run_ms(&mut h, 3000.0);

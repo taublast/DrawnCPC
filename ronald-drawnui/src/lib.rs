@@ -1,6 +1,7 @@
 //! DrawnCPC: the Amstrad CPC 6128 emulator ronald on DrawnUI for Rust: ronald-core runs the machine, this
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
+mod basic;
 mod disk_start;
 mod drive_sound;
 mod joystick;
@@ -8,6 +9,7 @@ mod keys;
 mod menu;
 mod screen;
 mod sound;
+mod tools;
 mod tune;
 mod typing;
 #[cfg(test)]
@@ -134,6 +136,10 @@ pub struct App {
     last_disk_file: Option<PathBuf>,
     /// The tuning panel's Play test: milliseconds since it started.
     drive_test: Option<f32>,
+    /// Freeze and the monitor panels.
+    tools: tools::Tools,
+    /// The window is in the background (phones): no sound.
+    hidden: bool,
 }
 
 impl App {
@@ -163,6 +169,8 @@ impl App {
             #[cfg(not(target_os = "emscripten"))]
             disk_dialog: None,
             drive_test: None,
+            tools: tools::Tools::default(),
+            hidden: false,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
         if app.disk.is_none() {
@@ -265,6 +273,11 @@ impl App {
         }
     }
 
+    /// No sound while the CPC is frozen or the app is in the background.
+    fn apply_paused(&self) {
+        self.sound.set_paused(self.tools.frozen || self.hidden);
+    }
+
     pub(crate) fn has_disk(&self) -> bool {
         self.disk.is_some()
     }
@@ -306,6 +319,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     if lost {
         app.release_all();
     }
+    // Frozen: the CPC takes no keys and does not run.
+    let keys = if app.tools.frozen { Vec::new() } else { keys };
     for (i, input) in keys.iter().enumerate() {
         match *input {
             KeyInput::Down(code) => key_down(app, code, keys.get(i + 1)),
@@ -316,10 +331,13 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     app.sync_shift();
 
-    app.pending_us = (app.pending_us + delta as f64 * 1_000_000.0).min(MAX_CATCH_UP_US);
+    let run_us = if app.tools.frozen { 0.0 } else { delta as f64 * 1_000_000.0 };
+    app.pending_us = (app.pending_us + run_us).min(MAX_CATCH_UP_US);
     let mut steps = (app.pending_us / STEP_US) as u32;
     app.pending_us -= steps as f64 * STEP_US;
-    steps = app.sound.pace(steps);
+    if !app.tools.frozen {
+        steps = app.sound.pace(steps);
+    }
     let mut disk_busy = None;
     for _ in 0..steps {
         app.typer.step(&mut app.driver);
@@ -343,7 +361,10 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         });
         app.sync_shift();
     }
-    app.sound.stepped();
+    if !app.tools.frozen {
+        app.sound.stepped();
+    }
+    tools::tick(app, cx);
 
     if let Some(busy) = disk_busy
         && busy != app.led_lit
@@ -525,6 +546,17 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             let anchor = menu::panel_anchor(app, menu::JOYSTICK_MENU);
             joystick::open(app, cx, anchor);
         }
+        Action::ToggleFreeze => {
+            let frozen = !app.tools.frozen;
+            tools::set_frozen(app, cx, frozen);
+        }
+        Action::Peek => tools::open(app, cx, tools::View::Memory),
+        Action::Poke => {
+            tools::open(app, cx, tools::View::Memory);
+            tools::focus_poke(cx);
+        }
+        Action::Disassemble => tools::open(app, cx, tools::View::Code),
+        Action::Listing => tools::open(app, cx, tools::View::Listing),
     }
 }
 
@@ -611,6 +643,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
                     .accessibility_label("Amstrad CPC screen. Keys go to the CPC; Alt or F10 opens the menu")
                     .assign(&mut app.screen),
             ),
+        tools::badge(app).margin((0.0, BAR_HEIGHT + 12.0, 0.0, 0.0)),
         toolbar(app),
     ))
     // Real mouse moves: the mouse takes the menus back from the keyboard.
@@ -622,6 +655,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui<App> {
     Ui::new(App::new(disk, data, audio), build)
         .font("Default", "assets/OpenSans-Regular.ttf")
+        .font(tools::MONO, "assets/JetBrainsMono-Regular.ttf")
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
@@ -631,9 +665,13 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);
             joystick::popup_closed(app, id, cx);
+            tools::popup_closed(app, id, cx);
         })
         // Phones: no sound while the app is in the background.
-        .on_visibility_changed(|app: &mut App, visible, _cx| app.sound.set_paused(!visible))
+        .on_visibility_changed(|app: &mut App, visible, _cx| {
+            app.hidden = !visible;
+            app.apply_paused();
+        })
         .on_window_focus(|app: &mut App, focused, _cx| {
             if !focused {
                 app.release_all();

@@ -33,3 +33,10 @@ Found while building the first version; none of it blocks the main path.
   core/interrupt-modes). Fix each the moment a program hits it (crash.log names it), or audit them.
 - drawnui-audio is pinned to a DrawnUi.Rust commit (git file:// dependency, now f55a26c, no file decoders): move the pin when the add-on changes.
 - A disk image the core refuses (damaged file) still shows its name in the top bar: the core reports no load result yet.
+- Tools: the disassembly has no bytes column (the core reads code as the CPU sees it, ROM
+  included; Driver::peek reads RAM only). Wheel up steps back 2 bytes a notch (Z80 instructions
+  have no fixed length), so the first line can land mid-instruction until the next notch.
+- Tools: Escape in a panel's field first leaves the field (DrawnUI editor rule), a second Escape
+  closes the panel.
+- Tools: Listing is checked against the 6128 BASIC ROM; a 464 ROM needs its own keyword table
+  check when the 464 comes.
