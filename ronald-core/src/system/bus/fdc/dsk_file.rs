@@ -68,6 +68,22 @@ impl Disk {
         let mut tracks = Vec::new();
         for track in 0..num_tracks {
             for side in 0..num_sides {
+                // An extended image lists a track it does not hold (unformatted) with size 0:
+                // it stays in place as a track without sectors.
+                let index = num_sides as usize * track as usize + side as usize;
+                if extended && contents.at(0x34 + index)? == 0 {
+                    tracks.push(Track {
+                        track,
+                        side,
+                        sector_size: 0,
+                        num_sectors: 0,
+                        gap3_length: 0,
+                        filler_byte: 0,
+                        sector_infos: Vec::new(),
+                        sectors: Vec::new(),
+                    });
+                    continue;
+                }
                 let track_start = if extended {
                     let mut offset_sum = 0x100usize;
                     for i in 0..(num_sides as usize * track as usize + side as usize) {
@@ -247,7 +263,11 @@ mod tests {
         image.extend([0x11; 0x200]);
         image.extend([0x22; 0x100]);
 
+        // A second track listed with size 0: not in the image (unformatted).
+        image[0x30] = 2;
         let disk = Disk::load(image, PathBuf::from("protected.dsk")).unwrap();
+        assert_eq!(disk.tracks.len(), 2);
+        assert!(disk.tracks[1].sectors.is_empty());
         let sectors = &disk.tracks[0].sectors;
         assert_eq!((sectors[0].len(), sectors[1].len()), (0x200, 0x100));
         assert!(sectors[1].iter().all(|b| *b == 0x22));
