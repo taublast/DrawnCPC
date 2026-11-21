@@ -589,7 +589,6 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
         .corner_radius(6)
         .fill_x()
         .padding((12, 7))
-        .stroke_width(1)
         .accessibility_role(Aria::MENU_ITEM)
         .accessibility_can_interact(Some(true))
         .accessibility_label("Copy")
