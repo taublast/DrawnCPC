@@ -1428,6 +1428,18 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
         Some(f) => vec![names.iter().find(|n| *n == f).cloned().ok_or("the ZIP file does not hold the disk the source names")?],
         None => names.iter().filter(|n| n.to_lowercase().ends_with(".dsk")).cloned().collect(),
     };
+    if disks.is_empty() && file.is_none() {
+        // ZIPs in the ZIP (a program in its versions): the disks inside them.
+        let inner: Vec<(String, Vec<u8>)> = names
+            .iter()
+            .filter(|n| n.to_lowercase().ends_with(".zip"))
+            .filter_map(|n| disks_from(&zip::read(bytes, n)?, None).ok())
+            .flatten()
+            .collect();
+        if !inner.is_empty() {
+            return Ok(inner);
+        }
+    }
     if disks.is_empty() {
         // Loose CPC files (AMSDOS headers in them): onto a data disk, as their author had them.
         let files: Vec<(String, Vec<u8>)> = names
@@ -1896,6 +1908,48 @@ mod tests {
         run_ms(&mut h, 300.0);
         assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("DISKB.DSK".into()));
         assert!(h.ui.state.software.page.is_none(), "the CPC shows again");
+    }
+
+    #[test]
+    fn the_disks_of_zips_inside_a_zip_are_offered() {
+        let outer = {
+            let inner = include_bytes!("../tests/fixtures/two-disks.zip");
+            // A stored ZIP holding the two-disk ZIP.
+            let mut zip = Vec::new();
+            let name = b"INNER.ZIP";
+            let crc = crc32(inner);
+            zip.extend(b"PK
+         ");
+            zip.extend(crc.to_le_bytes());
+            zip.extend((inner.len() as u32).to_le_bytes());
+            zip.extend((inner.len() as u32).to_le_bytes());
+            zip.extend((name.len() as u16).to_le_bytes());
+            zip.extend([0, 0]);
+            zip.extend(name);
+            zip.extend(inner);
+            let central = zip.len();
+            zip.extend(b"PK 
+         ");
+            zip.extend(crc.to_le_bytes());
+            zip.extend((inner.len() as u32).to_le_bytes());
+            zip.extend((inner.len() as u32).to_le_bytes());
+            zip.extend((name.len() as u16).to_le_bytes());
+            zip.extend([0u8; 12]);
+            zip.extend(0u32.to_le_bytes());
+            zip.extend(name);
+            let size = zip.len() - central;
+            zip.extend(b"PK      ");
+            zip.extend((size as u32).to_le_bytes());
+            zip.extend((central as u32).to_le_bytes());
+            zip.extend([0, 0]);
+            zip
+        };
+        let names: Vec<String> = disks_from(&outer, None).unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["DISKA.DSK", "DISKB.DSK"]);
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0u32, |crc, b| (0..8).fold(crc ^ *b as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }))
     }
 
     #[test]
