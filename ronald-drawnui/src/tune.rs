@@ -122,6 +122,7 @@ fn button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'static) -> 
         .background_color(Color::new(BUTTON))
         .corner_radius(6)
         .height_request(30)
+        .padding((12, 0))
         .accessibility_hint(hint)
         .tooltip(hint)
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(Color::new(if on { BUTTON_HOVER } else { BUTTON })))

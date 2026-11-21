@@ -963,8 +963,8 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     // Title, then the buttons at once (they stay put), then what arrives later below them: the
     // status, CPC-Power's disks, the description.
     let mut details: Vec<Detached> = vec![
-        SkiaLabel::new(entry.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into(),
-        SkiaLabel::new(meta(&entry)).font_size(14).text_color(Color::new(MUTED)).into(),
+        tools::page_text(entry.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into(),
+        tools::page_text(meta(&entry)).font_size(14).text_color(Color::new(MUTED)).into(),
         chip(&entry.kind).horizontal_options(LayoutOptions::Start).into(),
     ];
     let mut buttons: Vec<Detached> = Vec::new();
@@ -976,10 +976,10 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
         buttons.push(button(text, "Opens the title's page in the browser", move |_app: &mut App, cx| cx.open_url(page_url.clone())).into());
     }
     details.push(SkiaRow::new().spacing(10).margin((0, 6, 0, 0)).children(buttons).into());
-    details.push(SkiaLabel::new("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.software.status).into());
+    details.push(tools::page_text("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.software.status).into());
     // CPC-Power: its disks, and the site's download check once one is picked.
     details.push(SkiaStack::new().spacing(8).fill_x().assign(&mut app.software.extra).into());
-    details.push(SkiaLabel::new(entry.description.clone()).font_size(14).line_height(1.3).text_color(Color::new(TEXT)).fill_x().assign(&mut app.software.description).into());
+    details.push(tools::page_text(entry.description.clone()).font_size(14).line_height(1.3).text_color(Color::new(TEXT)).fill_x().assign(&mut app.software.description).into());
     if !entry.license.is_empty() {
         details.push(caption(&format!("License: {}", entry.license)).into());
     }
@@ -987,7 +987,7 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     let (s0, e0) = app.software.item.unwrap_or((0, 0));
     let others = versions(app, s0, e0);
     if !others.is_empty() {
-        details.push(SkiaLabel::new("Other versions").font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING).into());
+        details.push(tools::page_text("Other versions").font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING).into());
         for (s, e) in others {
             let source = &app.software.sources[s];
             let entry = &source.entries[e];
@@ -998,7 +998,7 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
                     .fill_x()
                     .children((
                         button("Open", "Shows this version", move |app: &mut App, cx| show_item(app, cx, s, e)).accessibility_label(format!("Open {text}")),
-                        SkiaLabel::new(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(1),
+                        tools::page_text(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(1),
                     ))
                     .into(),
             );
@@ -1085,7 +1085,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
             cx.add_child(extra, caption("CPC-Power has no disk image of this title (only tape or none)."));
         }
         if !dumps.is_empty() {
-            cx.add_child(extra, SkiaLabel::new("Disks").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
+            cx.add_child(extra, tools::page_text("Disks").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
         }
         for dump in dumps {
             let name = dump.name.clone();
@@ -1094,7 +1094,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                 SkiaRow::new().spacing(8).fill_x().children((
                     button("Play", "Downloads this disk through CPC-Power's check and starts it", move |app: &mut App, cx| start_check(app, cx, num, dump.clone()))
                         .accessibility_label(format!("Play {name}")),
-                    SkiaLabel::new(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(2),
+                    tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(2),
                 )),
             );
         }
@@ -1355,11 +1355,11 @@ fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
         _ => source.name.clone(),
     };
     let mut text: Vec<Detached> = vec![
-        SkiaLabel::new(title).font_size(14).text_color(Color::new(TEXT)).into(),
+        tools::page_text(title).font_size(14).text_color(Color::new(TEXT)).into(),
         caption(&state_text(source)).into(),
     ];
     if let Some(url) = &source.url {
-        text.push(SkiaLabel::new(url.clone()).font_family(tools::MONO).font_size(12).text_color(Color::new(MUTED)).into());
+        text.push(tools::page_text(url.clone()).font_family(tools::MONO).font_size(12).text_color(Color::new(MUTED)).into());
     }
     let mut row: Vec<Detached> = vec![SkiaStack::new().spacing(4).vertical_options(LayoutOptions::Center).children(text).into()];
     if source.url.is_some() {
@@ -1401,7 +1401,7 @@ fn sources_page(app: &mut App) -> Build<SkiaScroll> {
                 button("Add", "Adds the source and loads its list", add_source),
             ))
             .into(),
-        SkiaLabel::new("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note).into(),
+        tools::page_text("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note).into(),
     ])
 }
 
@@ -1628,6 +1628,25 @@ mod tests {
         assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("traxtor.dsk".into()));
         assert!(h.ui.state.software.page.is_none(), "the CPC shows again");
         shot(&mut h, "software_played");
+    }
+
+    /// A disk image with spaces after "Track-Info" (as the Internet Archive's Ikari Warriors has)
+    /// reads. DRAWNCPC_DSK=<a real image> checks that one too.
+    #[test]
+    fn a_disk_with_spaces_in_its_track_headers_reads() {
+        let mut image = b"MV - CPCEMU Disk-File             ".to_vec();
+        image.resize(0x30, 0);
+        image.extend([1, 1, 0x00, 0x03]); // 1 track, 1 side, 0x300 bytes a track
+        image.resize(0x100, 0);
+        image.extend(b"Track-Info   ");
+        image.resize(0x100 + 0x14, 0);
+        image.extend([2, 1, 0x4e, 0xe5]); // 512-byte sectors, 1 sector
+        image.extend([0, 0, 0xc1, 2, 0, 0, 0, 0]); // C H R N, status
+        image.resize(0x400, 0xe5);
+        assert!(disk_from(&image, None).is_ok());
+        if let Ok(path) = std::env::var("DRAWNCPC_DSK") {
+            assert!(disk_from(&std::fs::read(path).unwrap(), None).is_ok());
+        }
     }
 
     #[test]

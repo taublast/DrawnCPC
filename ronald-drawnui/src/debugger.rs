@@ -298,7 +298,7 @@ fn breakpoint_row(id: BreakpointId, text: String, on: bool) -> Build<SkiaLayout>
         })
         .width_request(52)
         .accessibility_label(format!("{text}: {}", if on { "on" } else { "off" })),
-        SkiaLabel::new(text.clone())
+        tools::page_text(text.clone())
             .font_family(MONO)
             .font_size(13)
             .text_color(Color::new(if on { TEXT } else { MUTED }))
@@ -443,6 +443,7 @@ fn flag_buttons(app: &mut App) -> Build<SkiaLayout> {
                 .stroke_width(1)
                 .corner_radius(6)
                 .height_request(30)
+                .padding((4, 0))
                 .width_request(60)
                 .accessibility_role(Aria::SWITCH)
                 .accessibility_label(format!("{long} flag"))
@@ -544,7 +545,7 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
 }
 
 fn section(title: &str) -> Build<SkiaLabel> {
-    SkiaLabel::new(title).font_size(15).text_color(Color::new(TEXT)).margin((0, 8, 0, 0)).accessibility_role(Aria::HEADING)
+    tools::page_text(title).font_size(15).text_color(Color::new(TEXT)).margin((0, 8, 0, 0)).accessibility_role(Aria::HEADING)
 }
 
 fn row(children: Vec<Detached>) -> Build<SkiaLayout> {
@@ -569,9 +570,9 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
             .into(),
         );
     }
-    rows.push(SkiaLabel::new(app.debugger.status_shown.clone()).font_size(13).text_color(Color::new(tools::ACCENT)).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.debugger.status).into());
+    rows.push(tools::page_text(app.debugger.status_shown.clone()).font_size(13).text_color(Color::new(tools::ACCENT)).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.debugger.status).into());
     rows.push(
-        SkiaLabel::new(app.debugger.values_shown.clone())
+        tools::page_text(app.debugger.values_shown.clone())
             .font_family(MONO)
             .font_size(14)
             .line_height(1.3)

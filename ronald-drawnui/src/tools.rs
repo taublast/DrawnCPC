@@ -441,7 +441,13 @@ pub(crate) fn field(text: String, label: &str, width: f32) -> Build<SkiaEditor> 
 }
 
 pub(crate) fn caption(text: &str) -> Build<SkiaLabel> {
-    SkiaLabel::new(text).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION)
+    page_text(text).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center)
+}
+
+/// Text of a page: read by screen readers and selectable with the mouse (drag, double click,
+/// Ctrl+A, Ctrl+C) or a long press.
+pub(crate) fn page_text(text: impl Into<String>) -> Build<SkiaLabel> {
+    SkiaLabel::new(text).accessibility_text_selectable(true)
 }
 
 /// The address field of the memory and code views: the view follows what is typed.
@@ -531,7 +537,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         _ => body_text(app).unwrap_or_default(),
     };
     app.tools.shown = text.clone();
-    let body = SkiaLabel::new(text)
+    let body = page_text(text)
         .font_family(MONO)
         .font_size(14)
         .line_height(1.25)
@@ -540,7 +546,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         .accessibility_label(title)
         .assign(&mut app.tools.body);
     let mut rows: Vec<Detached> = vec![Detached::from(SkiaRow::new().spacing(12).fill_x().children((
-        SkiaLabel::new(hint).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center),
+        page_text(hint).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center),
         button(freeze_text(app.tools.frozen), "Stops the CPC where it is, or lets it go on", |app: &mut App, cx| {
             let frozen = !app.tools.frozen;
             set_frozen(app, cx, frozen);
@@ -575,7 +581,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
                 .enumerate()
                 .map(|(i, handle)| {
                     let text = app.tools.code_lines.get(i).map(|(_, t)| t.clone()).unwrap_or_default();
-                    SkiaLabel::new(text)
+                    page_text(text)
                         .font_family(MONO)
                         .font_size(14)
                         .padding((4, 2))
@@ -611,7 +617,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
             rows.push(Detached::from(body));
         }
     }
-    rows.push(Detached::from(SkiaLabel::new("").font_size(13).text_color(Color::new(ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note)));
+    rows.push(Detached::from(page_text("").font_size(13).text_color(Color::new(ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note)));
     SkiaScroll::new()
         .fill()
         .background_color(Color::new(PAGE))
@@ -716,6 +722,16 @@ mod tests {
         assert!(h.ui.state.tools.view == Some(View::Code));
         assert!(h.ui.state.tools.shown.lines().next().is_some_and(|l| l.contains('▶')), "{}", h.ui.state.tools.shown);
         shot(&mut h, "tools_code");
+        // Its lines are selectable text, and a click on one still sets a breakpoint there.
+        let row = h.ui.state.tools.code_rows[0];
+        assert!(h.ui.tree.base(row).unwrap().p.accessibility_text_selectable);
+        click(&mut h, row);
+        run_ms(&mut h, 100.0);
+        assert_eq!(crate::debugger::pc_breakpoints(&mut h.ui.state).len(), 1, "a click on a line did not set a breakpoint");
+        run_ms(&mut h, 600.0);
+        click(&mut h, row);
+        run_ms(&mut h, 100.0);
+        assert!(crate::debugger::pc_breakpoints(&mut h.ui.state).is_empty(), "a second click did not clear it");
 
         act(&mut h, 0);
         assert!(!shown(&h, h.ui.state.tools.badge));

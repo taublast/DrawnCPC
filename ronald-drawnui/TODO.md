@@ -56,3 +56,4 @@ Found while building the first version; none of it blocks the main path.
 - Software: in the browser, downloads work only from sites that allow it (CORS; GitHub does,
   usebox.net and sean.co.uk do not): those titles say so and offer the author's page.
 - Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.
+- Selectable text: two fast clicks on a disassembly line are a double click (selects a word), so the second click does not toggle the breakpoint; single clicks a moment apart do. Check whether drawnui should still deliver the tap there.
