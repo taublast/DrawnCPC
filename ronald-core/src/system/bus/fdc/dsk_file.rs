@@ -94,9 +94,11 @@ impl Disk {
                     track_size as usize * (num_sides as usize * track as usize + side as usize)
                         + 0x100
                 };
+                // "Track-Info" then CR LF in the format; some images (TOSEC dumps among them)
+                // have spaces there: only the name is compared.
                 match contents
-                    .range(track_start, track_start + 0x0c)?
-                    .cmp(&header[..])
+                    .range(track_start, track_start + 0x0a)?
+                    .cmp(&header[..0x0a])
                 {
                     std::cmp::Ordering::Equal => {
                         let track = contents.at(track_start + 0x10)?; // TODO: verify this is the same as the shadowed value?
