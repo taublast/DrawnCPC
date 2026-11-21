@@ -960,16 +960,13 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     let page_url = entry.page.clone();
     let is_cpc_power = matches!(entry.remote, Remote::CpcPower(_));
     app.software.extra_shown = None;
+    // Title, then the buttons at once (they stay put), then what arrives later below them: the
+    // status, CPC-Power's disks, the description.
     let mut details: Vec<Detached> = vec![
         SkiaLabel::new(entry.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into(),
         SkiaLabel::new(meta(&entry)).font_size(14).text_color(Color::new(MUTED)).into(),
         chip(&entry.kind).horizontal_options(LayoutOptions::Start).into(),
-        SkiaLabel::new(entry.description.clone()).font_size(14).line_height(1.3).text_color(Color::new(TEXT)).fill_x().assign(&mut app.software.description).into(),
     ];
-    if !entry.license.is_empty() {
-        details.push(caption(&format!("License: {}", entry.license)).into());
-    }
-    details.push(caption(&format!("From: {source_name}")).into());
     let mut buttons: Vec<Detached> = Vec::new();
     if !is_cpc_power {
         buttons.push(button("Play", "Downloads the disk, puts it in drive A and starts it", play).width_request(110).assign(&mut app.software.play_button).into());
@@ -982,6 +979,11 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     details.push(SkiaLabel::new("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.software.status).into());
     // CPC-Power: its disks, and the site's download check once one is picked.
     details.push(SkiaStack::new().spacing(8).fill_x().assign(&mut app.software.extra).into());
+    details.push(SkiaLabel::new(entry.description.clone()).font_size(14).line_height(1.3).text_color(Color::new(TEXT)).fill_x().assign(&mut app.software.description).into());
+    if !entry.license.is_empty() {
+        details.push(caption(&format!("License: {}", entry.license)).into());
+    }
+    details.push(caption(&format!("From: {source_name}")).into());
     let (s0, e0) = app.software.item.unwrap_or((0, 0));
     let others = versions(app, s0, e0);
     if !others.is_empty() {
