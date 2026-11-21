@@ -168,9 +168,11 @@ pub struct Software {
     // CPC-Power's download check.
     #[cfg(not(target_os = "emscripten"))]
     check: Option<std::sync::mpsc::Receiver<remote::Check>>,
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
     cookie: String,
     letters: String,
     pictures: Option<(Vec<u8>, Vec<u8>)>,
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
     dump: Option<Dump>,
     /// The title the details page shows: its source and index.
     pub item: Option<(usize, usize)>,
