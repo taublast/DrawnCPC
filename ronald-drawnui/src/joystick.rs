@@ -1,5 +1,5 @@
 //! The CPC joystick on the keyboard: each direction and fire button on a PC key the user picks
-//! (arrows and Right Shift by default). While it is on, those keys move the joystick instead of
+//! (arrows, Left Ctrl and Right Ctrl by default). While it is on, those keys move the joystick instead of
 //! typing; switched off, the arrows are the CPC's cursor keys again. Kept in the app data folder.
 
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ const ACTIONS: [(&str, &str, InputKey); 6] = [
     ("Down", "JoystickDown", "ArrowDown"),
     ("Left", "JoystickLeft", "ArrowLeft"),
     ("Right", "JoystickRight", "ArrowRight"),
-    ("Fire 1", "JoystickFire1", "ShiftRight"),
+    ("Fire 1", "JoystickFire1", "ControlLeft"),
     ("Fire 2", "JoystickFire2", "ControlRight"),
 ];
 
@@ -219,7 +219,7 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
             SkiaLabel::new("Click a key, then press the one you want. Escape keeps the old one.").font_size(12).text_color(Color::new(MUTED)).fill_x(),
             SkiaStack::new().spacing(6).fill_x().children(rows),
             SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).margin((0, 6, 0, 0)).children((
-                panel_button("Defaults", "Puts the arrows, Right Shift and Right Ctrl back", |app: &mut App, cx| {
+                panel_button("Defaults", "Puts the arrows, Left Ctrl and Right Ctrl back", |app: &mut App, cx| {
                     for (i, (_, _, key)) in ACTIONS.iter().enumerate() {
                         app.joystick.keys[i] = Some(key);
                     }
@@ -285,13 +285,13 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let mut j = Joystick::load(Some(file.clone()));
         assert_eq!(j.map("ArrowUp"), Some("JoystickUp"));
-        assert_eq!(j.map("ShiftRight"), Some("JoystickFire1"));
+        assert_eq!(j.map("ControlLeft"), Some("JoystickFire1"));
         // Fire 1 moves to Space; Up gives the arrow away to Fire 2.
         j.assign(4, "Space");
         j.assign(5, "ArrowUp");
         assert_eq!(j.map("Space"), Some("JoystickFire1"));
         assert_eq!(j.map("ArrowUp"), Some("JoystickFire2"));
-        assert_eq!(j.map("ShiftRight"), None);
+        assert_eq!(j.map("ControlLeft"), None);
         j.set_on(false);
         assert_eq!(j.map("Space"), None);
         let again = Joystick::load(Some(file.clone()));

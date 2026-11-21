@@ -292,7 +292,7 @@ fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
     let _ = t;
     run_ms(&mut h, 40.0);
     assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
-    assert_eq!(h.ui.state.joystick.map("ShiftRight"), None);
+    assert_eq!(h.ui.state.joystick.map("ControlLeft"), None);
     // The button shows the new key and no longer waits for one.
     let button = h.ui.tree.find::<SkiaButton>(fire).unwrap();
     assert_eq!(button.p.text, crate::joystick::key_label("Space"));
