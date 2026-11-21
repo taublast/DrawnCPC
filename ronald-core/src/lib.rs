@@ -104,7 +104,9 @@ impl Driver {
 
     /// Writes `value` to RAM at `address` (a debugger's POKE).
     pub fn poke(&mut self, address: u16, value: u8) {
-        self.system.poke(address, value)
+        self.system.poke(address, value);
+        // The next debug view shows the new byte.
+        self.cached_debug_view = None;
     }
 
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
