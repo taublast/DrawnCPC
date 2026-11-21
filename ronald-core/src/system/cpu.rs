@@ -62,6 +62,14 @@ impl RegisterFile {
         self.master_clock = master_clock;
     }
 
+    /// The refresh register counts every opcode fetch in its low 7 bits; bit 7 stays as loaded.
+    /// Not a debug event: it changes on every instruction.
+    fn count_refresh(&mut self, fetches: u8) {
+        let r = self.data[9] & 0xff;
+        let r = (r & 0x80) | ((r + fetches as u16) & 0x7f);
+        self.data[9] = (self.data[9] & 0xff00) | r;
+    }
+
     fn read_byte(&self, register: &Register8) -> u8 {
         let value = match register {
             Register8::A => self.data[0] >> 8,
@@ -865,6 +873,8 @@ where
             match self.interrupt_mode {
                 InterruptMode::Mode1 => {
                     log::trace!("Handling interrupt");
+                    // The acknowledge is an opcode fetch too.
+                    self.registers.count_refresh(1);
                     self.emit_debug_event(
                         CpuDebugEvent::CallFetched { interrupt: true },
                         self.master_clock,
@@ -902,6 +912,8 @@ where
         self.registers.step(self.master_clock);
 
         if self.halted {
+            // HALT runs NOPs: one fetch each.
+            self.registers.count_refresh(1);
             if self.handle_interrupt(memory) {
                 return (4, true, None);
             }
@@ -920,6 +932,7 @@ where
         let pc = self.registers.read_word(&Register16::PC);
 
         let (instruction, next_address) = self.decoder.decode(memory, pc as usize);
+        self.registers.count_refresh(self.decoder.opcode_fetches());
 
         log::trace!("{:#06X}: {}", pc, instruction);
 
@@ -2262,6 +2275,25 @@ mod tests {
         memory: Ram,
         bus: BlackHole,
         master_clock: MasterClock,
+    }
+
+    #[test]
+    fn the_refresh_register_counts_opcode_fetches() {
+        // NOP, NOP, RLC A (CB), LD IX,0 (DD), LD A,R (ED): 1 + 1 + 2 + 2 + 2 fetches, LD A,R
+        // reading R after its own two.
+        let program = [0x00, 0x00, 0xcb, 0x07, 0xdd, 0x21, 0x00, 0x00, 0xed, 0x5f];
+        let mut memory = Ram::from_bytes(0x10000, &program, 0x100);
+        let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0x100);
+        let mut bus = BlackHole::new();
+        let master_clock = MasterClock::default();
+        for _ in 0..5 {
+            cpu.fetch_and_execute(&mut memory, &mut bus, master_clock.current());
+        }
+        assert_eq!(cpu.registers.read_byte(&Register8::A), 8);
+        // Bit 7 stays: R loaded with &FF counts &80, &81 ...
+        cpu.registers.write_byte(&Register8::R, 0xff);
+        cpu.registers.count_refresh(2);
+        assert_eq!(cpu.registers.read_byte(&Register8::R), 0x81);
     }
 
     impl ZexHarness {
