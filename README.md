@@ -9,8 +9,10 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 
 ## What it does
 
-* **Runs CPC software from disk images (DSK).** Start disk (F2) types the command that starts a disk,
-  as WinAPE's autorun does.
+* **Runs CPC software from disk images (DSK).** Start disk (F2, or the green Play in the bar) types the
+  command that starts a disk, as WinAPE's autorun does. A disk of music with no program of its own
+  starts the program that plays it (Soundtrakker 128 for its songs, The Soundtrakker Player for
+  compiled tunes), then goes back in the drive for it to read.
 * **Finds software for you.** File → From Internet… is a catalogue of thousands of CPC titles, with
   search, a filter per source, and the same title from several places grouped into one card:
   * the Internet Archive's CPC library,

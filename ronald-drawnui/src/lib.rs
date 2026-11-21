@@ -5,6 +5,7 @@ mod basic;
 mod debugger;
 mod disk_start;
 mod drive_sound;
+mod helpers;
 mod hexedit;
 mod joystick;
 mod keys;
@@ -84,6 +85,7 @@ impl VideoSink for Video {
     }
 }
 
+#[derive(Clone)]
 pub struct Disk {
     pub image: Vec<u8>,
     pub path: PathBuf,
@@ -120,6 +122,11 @@ pub struct App {
     /// Keys held that type characters, newest last: the newest decides the CPC's Shift.
     typed: Vec<Typed>,
     disk: Option<Disk>,
+    /// The disk in drive A is music by its source's list (From Internet sets it for the next disk).
+    disk_music: bool,
+    next_disk_music: bool,
+    /// A music disk waiting for the program that plays it to load (`helpers`).
+    helper_swap: Option<helpers::Swap>,
     focused_once: bool,
     screen: Handle<Screen>,
     menu: MenuState,
@@ -165,6 +172,9 @@ impl App {
             host_shift: false,
             typed: Vec::new(),
             disk,
+            disk_music: false,
+            next_disk_music: false,
+            helper_swap: None,
             focused_once: false,
             screen: Handle::default(),
             menu: MenuState::default(),
@@ -297,10 +307,34 @@ impl App {
     }
 
     /// Types what starts the disk in drive A (`disk_start`).
-    fn start_disk(&mut self) {
-        if let Some(line) = self.disk.as_ref().and_then(|d| disk_start::start_line(&d.image)) {
-            self.typer.type_line(&line);
+    /// Switches the joystick off; true when it was on.
+    fn joystick_off(&mut self) -> bool {
+        if !self.joystick.on {
+            return false;
         }
+        self.release_all();
+        self.joystick.set_on(false);
+        true
+    }
+
+    fn motor_on(&self) -> bool {
+        self.driver.disk_motor_on()
+    }
+
+    fn shell(&self) -> ControlId {
+        self.shell.into()
+    }
+
+    fn software_cache(&self) -> Option<PathBuf> {
+        self.software.disks_folder_root()
+    }
+
+    /// `disk` into drive A with the CPC running on (a disk swap); `music`: its source lists it so.
+    fn insert_only(&mut self, cx: &mut Cx, disk: Disk, music: bool) {
+        self.disk = Some(disk);
+        self.disk_music = music;
+        self.insert_disk();
+        show_disk(self, cx);
     }
 
     /// Power cycle: a fresh machine, the disk stays in the drive.
@@ -387,6 +421,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     tools::tick(app, cx);
     software::tick(app, cx);
+    helpers::tick(app, cx);
 
     if let Some(busy) = disk_busy
         && busy != app.led_lit
@@ -448,15 +483,36 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
 /// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
 /// it typed once BASIC is ready.
 pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
-    let start = disk_start::start_line(&disk.image);
     app.disk = Some(disk);
+    app.disk_music = std::mem::take(&mut app.next_disk_music);
+    app.helper_swap = None;
     app.reset();
-    if let Some(line) = start {
-        app.typer.type_line_after(&line, BOOT_STEPS);
-    }
+    show_disk(app, cx);
+    start_disk(app, cx, true);
+}
+
+fn show_disk(app: &App, cx: &mut Cx) {
     let text = app.disk_text();
     if let Some(mut label) = cx.get_mut(app.menu.status) {
         label.set_text(text);
+    }
+}
+
+/// Start disk (F2, the toolbar's Play, From Internet's Play): the command that starts the disk in
+/// drive A, typed once the CPC has booted (`after_boot`) or now; a disk of music with no program
+/// starts the program that plays it (`helpers`).
+pub(crate) fn start_disk(app: &mut App, cx: &mut Cx, after_boot: bool) {
+    let Some(disk) = app.disk.clone() else { return };
+    if let Some(helper) = helpers::helper_for(&disk.image, app.disk_music) {
+        helpers::run(app, cx, helper, disk);
+        return;
+    }
+    if let Some(line) = disk_start::start_line(&disk.image) {
+        if after_boot {
+            app.typer.type_line_after(&line, BOOT_STEPS);
+        } else {
+            app.typer.type_line(&line);
+        }
     }
 }
 
@@ -546,7 +602,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             }
             app.typer.type_line(&line);
         }
-        Action::StartDisk => app.start_disk(),
+        Action::StartDisk => start_disk(app, cx, false),
         Action::ClearRecent => app.recent.clear(),
         Action::ToggleChipSound => {
             let on = !app.sound.chip_on;
@@ -607,6 +663,8 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 app_icon().margin((2, 0, 6, 0)),
                 menu::titles(app),
             )),
+            SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+            play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 SkiaLabel::new(app.disk_text())
                     .font_size(13)
@@ -624,7 +682,35 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                     .tooltip("Disk drive activity")
                     .assign(&mut app.led),
             ))),
+            )),
         ))
+}
+
+const PLAY_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z'/></svg>";
+const PLAY_GREEN: u32 = 0xFF3D_C46A;
+
+/// Start disk in the bar, left of the drive: a green Play, dimmed while the drive is empty.
+fn play_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("Start disk")
+        .tooltip("Start disk (F2)")
+        .observe(|me, app: &App| {
+            let has_disk = app.disk.is_some();
+            me.set_opacity(if has_disk { 1.0 } else { 0.35 });
+            me.set_accessibility_can_interact(Some(has_disk));
+        })
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::StartDisk);
+            cx.focus(Some(app.screen));
+        })
+        .children(SkiaSvg::from_string(PLAY_ICON).width_request(16).height_request(16).tint_color(Color::new(PLAY_GREEN)))
 }
 
 /// The drive's status and LED at the top right: on the desktop a click puts a disk in, as File >

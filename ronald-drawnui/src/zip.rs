@@ -173,9 +173,51 @@ fn explode(data: &[u8], size: usize, flags: u16) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A ZIP of `files` stored as they are, for tests.
+#[cfg(test)]
+pub fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let crc32 = |bytes: &[u8]| !bytes.iter().fold(!0u32, |crc, b| (0..8).fold(crc ^ *b as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }));
+    let (mut zip, mut central) = (Vec::new(), Vec::new());
+    for (name, bytes) in files {
+        let (crc, size, at) = (crc32(bytes), bytes.len() as u32, zip.len() as u32);
+        zip.extend(b"PK\x03\x04\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        zip.extend(crc.to_le_bytes());
+        zip.extend(size.to_le_bytes());
+        zip.extend(size.to_le_bytes());
+        zip.extend((name.len() as u16).to_le_bytes());
+        zip.extend([0, 0]);
+        zip.extend(name.as_bytes());
+        zip.extend(*bytes);
+        central.extend(b"PK\x01\x02\x14\x00\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        central.extend(crc.to_le_bytes());
+        central.extend(size.to_le_bytes());
+        central.extend(size.to_le_bytes());
+        central.extend((name.len() as u16).to_le_bytes());
+        central.extend([0u8; 12]);
+        central.extend(at.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let (start, length) = (zip.len() as u32, central.len() as u32);
+    zip.extend(central);
+    zip.extend(b"PK\x05\x06\x00\x00\x00\x00");
+    zip.extend((files.len() as u16).to_le_bytes());
+    zip.extend((files.len() as u16).to_le_bytes());
+    zip.extend(length.to_le_bytes());
+    zip.extend(start.to_le_bytes());
+    zip.extend([0, 0]);
+    zip
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_zip_reads_back() {
+        let zip = stored(&[("A.TXT", b"one"), ("B.BIN", &[0, 1, 2])]);
+        assert_eq!(names(&zip).unwrap(), ["A.TXT", "B.BIN"]);
+        assert_eq!(read(&zip, "B.BIN").unwrap(), [0, 1, 2]);
+    }
 
     #[test]
     fn reads_stored_and_deflated_files() {

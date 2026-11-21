@@ -268,6 +268,11 @@ fn source_list(url: &str) -> String {
 }
 
 impl Software {
+    /// Where downloaded disks are kept (desktop).
+    pub(crate) fn disks_folder_root(&self) -> Option<PathBuf> {
+        self.cache.clone()
+    }
+
     /// The internet sources and the ones the user added (their addresses kept in `data`), each
     /// with the list kept from last time; the new lists are fetched when the screen opens.
     pub fn load(data: Option<PathBuf>) -> Self {
@@ -1550,6 +1555,8 @@ fn play_choice(app: &mut App, cx: &mut Cx, path: PathBuf) {
 
 /// The disk into drive A and started; the CPC shows again.
 fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
+    // A music title with no program of its own starts the program that plays it (Start disk).
+    app.next_disk_music = shown_entry(app).is_some_and(|(_, _, e)| e.kind.to_lowercase().contains("music"));
     crate::put_in_drive(app, cx, Disk { image, path });
     cx.pop_to_root(app.shell);
 }
@@ -1912,44 +1919,9 @@ mod tests {
 
     #[test]
     fn the_disks_of_zips_inside_a_zip_are_offered() {
-        let outer = {
-            let inner = include_bytes!("../tests/fixtures/two-disks.zip");
-            // A stored ZIP holding the two-disk ZIP.
-            let mut zip = Vec::new();
-            let name = b"INNER.ZIP";
-            let crc = crc32(inner);
-            zip.extend(b"PK
-         ");
-            zip.extend(crc.to_le_bytes());
-            zip.extend((inner.len() as u32).to_le_bytes());
-            zip.extend((inner.len() as u32).to_le_bytes());
-            zip.extend((name.len() as u16).to_le_bytes());
-            zip.extend([0, 0]);
-            zip.extend(name);
-            zip.extend(inner);
-            let central = zip.len();
-            zip.extend(b"PK 
-         ");
-            zip.extend(crc.to_le_bytes());
-            zip.extend((inner.len() as u32).to_le_bytes());
-            zip.extend((inner.len() as u32).to_le_bytes());
-            zip.extend((name.len() as u16).to_le_bytes());
-            zip.extend([0u8; 12]);
-            zip.extend(0u32.to_le_bytes());
-            zip.extend(name);
-            let size = zip.len() - central;
-            zip.extend(b"PK      ");
-            zip.extend((size as u32).to_le_bytes());
-            zip.extend((central as u32).to_le_bytes());
-            zip.extend([0, 0]);
-            zip
-        };
+        let outer = zip::stored(&[("INNER.ZIP", include_bytes!("../tests/fixtures/two-disks.zip"))]);
         let names: Vec<String> = disks_from(&outer, None).unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["DISKA.DSK", "DISKB.DSK"]);
-    }
-
-    fn crc32(bytes: &[u8]) -> u32 {
-        !bytes.iter().fold(!0u32, |crc, b| (0..8).fold(crc ^ *b as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }))
     }
 
     #[test]

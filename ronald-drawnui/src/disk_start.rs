@@ -21,6 +21,12 @@ pub fn start_line(image: &[u8]) -> Option<String> {
     })
 }
 
+/// The files on the disk in `image` (name, extension), or `None` when it has no AMSDOS directory.
+pub fn files(image: &[u8]) -> Option<Vec<(String, String)>> {
+    let disk = Disk::load(image.to_vec(), PathBuf::new()).ok()?;
+    Some(directory(&disk)?.into_iter().map(|f| (f.name, f.ext)).collect())
+}
+
 /// A file of the directory: name and extension, spaces trimmed.
 #[derive(Debug, PartialEq)]
 struct File {
