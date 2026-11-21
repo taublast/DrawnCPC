@@ -58,9 +58,8 @@ impl Control for Screen {
 
     fn on_key(&mut self, _cx: &mut GestureCx, event: &KeyEvent) -> bool {
         match event.kind {
-            // Every key is the CPC's (the app has no shortcut), but the system's own: F1 (help) and
-            // Alt+F4 (close the window).
-            _ if event.key == "F1" || event.key == "F4" && event.modifiers().alt => false,
+            // Every key is the CPC's (the app has no shortcut), but Alt+F4: it closes the window.
+            _ if event.key == "F4" && event.modifiers().alt => false,
             KeyKind::Down if !event.repeat => {
                 self.keys.push(KeyInput::Down(event.key));
                 true

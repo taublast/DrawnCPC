@@ -130,11 +130,10 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     run_ms(&mut h, 1500.0);
     assert!(yellow(&mut h) < before / 10, "Cls from the keyboard did not clear the screen");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
-    // No shortcut of the app's own: F2 to F10 are the CPC's f2 to f9 and f0, Alt opens nothing.
+    // No shortcut of the app's own: F1 to F10 are the CPC's f1 to f9 and f0, Alt opens nothing.
     key(&mut h, "AltLeft");
     assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "Alt opened the menus");
-    assert!(!key(&mut h, "F1"), "F1 is the system's help, not the CPC's");
-    for code in ["F2", "F5", "F8", "F9", "F10"] {
+    for code in ["F1", "F2", "F5", "F8", "F9", "F10"] {
         assert!(key(&mut h, code), "{code} did not reach the CPC");
         assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "{code} opened the menus");
     }

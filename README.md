@@ -33,8 +33,8 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 * **Commands from the menu.** Run, Cat, List and Cls are typed for you, and the commands you typed are
   kept in Recent.
 * **Every key is the CPC's.** The app has no keyboard shortcut of its own; its menus open with the
-  mouse. F2 to F9 are the CPC's f2 to f9 and F10 its f0 (its function keys, also on the numeric pad);
-  F1 stays the system's help and Alt+F4 closes the window.
+  mouse. F1 to F9 are the CPC's f1 to f9 and F10 its f0 (its function keys, also on the numeric pad);
+  Alt+F4 closes the window.
 * **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Sound → Tune drive sound…).
 
 ## Tools

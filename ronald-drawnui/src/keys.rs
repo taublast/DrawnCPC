@@ -67,8 +67,9 @@ pub fn cpc_key(code: &str) -> Option<&'static str> {
         "ArrowLeft" => "ArrowLeft",
         "ArrowRight" => "ArrowRight",
         // The CPC's function keys f0-f9 are its numeric pad.
-        // The CPC's function keys f0 to f9 sit on its numeric pad; the PC's F2 to F9 are them too,
-        // F10 is f0 (F1 stays the system's help).
+        // The CPC's function keys f0 to f9 sit on its numeric pad; the PC's F1 to F9 are them too,
+        // and F10 is f0.
+        "F1" => "Numpad1",
         "F2" => "Numpad2",
         "F3" => "Numpad3",
         "F4" => "Numpad4",
