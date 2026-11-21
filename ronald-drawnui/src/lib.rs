@@ -125,6 +125,8 @@ pub struct App {
     /// The disk in drive A is music by its source's list (From Internet sets it for the next disk).
     disk_music: bool,
     next_disk_music: bool,
+    /// The disks that came from titles listed as music, kept in the data folder (`music-disks.txt`).
+    music_disks: helpers::MusicDisks,
     /// A music disk waiting for the program that plays it to load (`helpers`).
     helper_swap: Option<helpers::Swap>,
     focused_once: bool,
@@ -174,6 +176,7 @@ impl App {
             disk,
             disk_music: false,
             next_disk_music: false,
+            music_disks: helpers::MusicDisks::load(data.as_ref().map(|d| d.join("music-disks.txt"))),
             helper_swap: None,
             focused_once: false,
             screen: Handle::default(),
@@ -483,8 +486,12 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
 /// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
 /// it typed once BASIC is ready.
 pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+    let music = std::mem::take(&mut app.next_disk_music);
+    if music {
+        app.music_disks.add(&disk.path);
+    }
+    app.disk_music = app.music_disks.has(&disk.path);
     app.disk = Some(disk);
-    app.disk_music = std::mem::take(&mut app.next_disk_music);
     app.helper_swap = None;
     app.reset();
     show_disk(app, cx);

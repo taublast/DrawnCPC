@@ -8,6 +8,38 @@ use drawnui::prelude::*;
 
 use crate::{App, Disk};
 
+/// The disks that came from titles their source lists as music: Start disk knows them again after
+/// a restart, from Recent or from Insert disk.
+#[derive(Default)]
+pub struct MusicDisks {
+    paths: Vec<String>,
+    file: Option<PathBuf>,
+}
+
+impl MusicDisks {
+    pub fn load(file: Option<PathBuf>) -> Self {
+        let paths = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().map(str::to_owned).collect()).unwrap_or_default();
+        MusicDisks { paths, file }
+    }
+
+    pub fn has(&self, path: &std::path::Path) -> bool {
+        self.paths.iter().any(|p| std::path::Path::new(p) == path)
+    }
+
+    pub fn add(&mut self, path: &std::path::Path) {
+        if self.has(path) {
+            return;
+        }
+        self.paths.push(path.to_string_lossy().into_owned());
+        if let Some(file) = &self.file {
+            if let Some(folder) = file.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::write(file, self.paths.join("\n"));
+        }
+    }
+}
+
 /// A program that plays what a disk holds, and where it comes from.
 pub struct Helper {
     pub name: &'static str,
@@ -170,5 +202,18 @@ mod tests {
         run_ms(&mut h, 45000.0);
         assert!(h.ui.state.helper_swap.is_none(), "the songs never went in");
         assert_eq!(in_drive(&h).as_deref(), Some("tol.dsk"), "the songs are back in drive A");
+    }
+
+    #[test]
+    fn a_disk_from_a_music_title_stays_music_after_a_restart() {
+        let data = std::env::temp_dir().join(format!("drawncpc-music-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let path = std::path::PathBuf::from("tunes.dsk");
+        let mut disks = MusicDisks::load(Some(data.join("music-disks.txt")));
+        assert!(!disks.has(&path));
+        disks.add(&path);
+        let again = MusicDisks::load(Some(data.join("music-disks.txt")));
+        assert!(again.has(&path), "forgotten after a restart");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

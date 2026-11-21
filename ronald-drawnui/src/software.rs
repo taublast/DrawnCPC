@@ -1446,7 +1446,8 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
         }
     }
     if disks.is_empty() {
-        // Loose CPC files (AMSDOS headers in them): onto a data disk, as their author had them.
+        // Loose CPC files: onto a data disk, as their author had them. CPC files carry an AMSDOS
+        // header; with none, they are files for a PC (.YM tunes for STSound and the like).
         let files: Vec<(String, Vec<u8>)> = names
             .iter()
             .filter(|n| !n.ends_with('/') && !n.to_lowercase().ends_with(".diz"))
@@ -1455,6 +1456,9 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
             .ok_or("a file in the ZIP cannot be unpacked")?;
         if files.is_empty() {
             return Err("the ZIP file holds no CPC file");
+        }
+        if !files.iter().any(|(_, bytes)| amsdos_header(bytes)) {
+            return Err("its files are not CPC files but files for a PC program (such as .YM tunes for STSound)");
         }
         let image = crate::disk_start::data_disk(&files).ok_or("its files do not fit on one disk")?;
         return Ok(vec![("files.dsk".into(), image)]);
@@ -1467,6 +1471,11 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
             Ok((name, readable(image)?))
         })
         .collect()
+}
+
+/// `bytes` start with an AMSDOS header: its checksum (the sum of its first 67 bytes) matches.
+fn amsdos_header(bytes: &[u8]) -> bool {
+    bytes.len() >= 128 && bytes[..67].iter().map(|b| *b as u16).fold(0u16, u16::wrapping_add) == u16::from_le_bytes([bytes[67], bytes[68]])
 }
 
 /// Where the disks of a title whose ZIP holds several are kept: a folder of its own.
@@ -1929,6 +1938,8 @@ mod tests {
         let zip = include_bytes!("../tests/fixtures/loose-files.zip");
         let disks = disks_from(zip, None).unwrap();
         assert_eq!(disks.len(), 1, "its files go on one disk");
+        // Files without an AMSDOS header are a PC's (.YM tunes): no disk is made of them.
+        assert!(disks_from(include_bytes!("../tests/fixtures/pc-tunes.zip"), None).is_err_and(|why| why.contains("not CPC files")));
         assert_eq!(crate::disk_start::start_line(&disks[0].1).as_deref(), Some("run\"GAME.BAS"));
         assert_eq!(disks_from(include_bytes!("../tests/fixtures/two-disks.zip"), None).map(|d| d.len()), Ok(2));
         // GENESIS_ZIPS=<folder of ZIPs from genesis8bit.fr>: what each gives.
