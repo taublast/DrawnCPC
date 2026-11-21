@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::PathBuf};
 use constants::KeyDefinition;
 use debug::{Snapshottable, breakpoint::BreakpointManager, view::SystemDebugView};
 use system::bus::{StandardBus, crtc::AnyCrtController, gate_array::AnyGateArray};
-use system::cpu::ZilogZ80;
+use system::cpu::{Register8, Register16, ZilogZ80};
 use system::instruction::AlgorithmicDecoder;
 use system::memory::AnyMemory;
 use system::{AmstradCpc, SystemConfig};
@@ -94,6 +94,24 @@ impl Driver {
 
     pub fn disk_drives(&self) -> DiskDrives {
         self.system.disk_drives()
+    }
+
+    /// Sets an 8-bit register of the Z80 (a debugger's register edit; F holds the flags).
+    pub fn set_register8(&mut self, register: Register8, value: u8) {
+        self.system.set_register8(register, value);
+        self.cached_debug_view = None;
+    }
+
+    /// Sets a 16-bit register pair of the Z80, PC and SP included.
+    pub fn set_register16(&mut self, register: Register16, value: u16) {
+        self.system.set_register16(register, value);
+        self.cached_debug_view = None;
+    }
+
+    /// Sets AF', BC', DE' or HL', the Z80's shadow set.
+    pub fn set_shadow_register16(&mut self, register: Register16, value: u16) {
+        self.system.set_shadow_register16(register, value);
+        self.cached_debug_view = None;
     }
 
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {

@@ -99,6 +99,18 @@ where
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }
+
+    pub fn set_register8(&mut self, register: cpu::Register8, value: u8) {
+        self.cpu.set_register8(register, value);
+    }
+
+    pub fn set_register16(&mut self, register: cpu::Register16, value: u16) {
+        self.cpu.set_register16(register, value);
+    }
+
+    pub fn set_shadow_register16(&mut self, register: cpu::Register16, value: u16) {
+        self.cpu.set_shadow_register16(register, value);
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>

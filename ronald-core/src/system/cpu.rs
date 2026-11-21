@@ -696,6 +696,15 @@ pub trait Cpu: Default {
         master_clock: MasterClockTick,
     ) -> (u8, bool, Option<DecodedInstruction>);
     fn request_interrupt(&mut self);
+
+    /// Sets an 8-bit register (a debugger's register edit).
+    fn set_register8(&mut self, register: Register8, value: u8);
+
+    /// Sets a 16-bit register pair, PC and SP included (a debugger's register edit).
+    fn set_register16(&mut self, register: Register16, value: u16);
+
+    /// Sets a pair of the shadow set: AF', BC', DE' or HL' (a debugger's register edit).
+    fn set_shadow_register16(&mut self, register: Register16, value: u16);
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2178,6 +2187,20 @@ where
     fn request_interrupt(&mut self) {
         self.irq_received = true;
     }
+
+    fn set_register8(&mut self, register: Register8, value: u8) {
+        self.registers.write_byte(&register, value);
+    }
+
+    fn set_register16(&mut self, register: Register16, value: u16) {
+        self.registers.write_word(&register, value);
+    }
+
+    fn set_shadow_register16(&mut self, register: Register16, value: u16) {
+        self.registers.swap_word(&register);
+        self.registers.write_word(&register, value);
+        self.registers.swap_word(&register);
+    }
 }
 
 impl<D> Snapshottable for ZilogZ80<D>
@@ -2262,6 +2285,22 @@ mod tests {
         memory: Ram,
         bus: BlackHole,
         master_clock: MasterClock,
+    }
+
+    #[test]
+    fn a_debugger_sets_registers_and_the_shadow_set() {
+        let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0);
+        cpu.set_register8(Register8::A, 0x12);
+        cpu.set_register16(Register16::HL, 0x4000);
+        cpu.set_register16(Register16::PC, 0x8000);
+        cpu.set_shadow_register16(Register16::BC, 0x7f89);
+        assert_eq!(cpu.registers.read_byte(&Register8::A), 0x12);
+        assert_eq!(cpu.registers.read_word(&Register16::HL), 0x4000);
+        assert_eq!(cpu.registers.read_word(&Register16::PC), 0x8000);
+        // The main BC untouched, the shadow one set.
+        assert_eq!(cpu.registers.read_word(&Register16::BC), 0);
+        cpu.registers.swap_word(&Register16::BC);
+        assert_eq!(cpu.registers.read_word(&Register16::BC), 0x7f89);
     }
 
     impl ZexHarness {
