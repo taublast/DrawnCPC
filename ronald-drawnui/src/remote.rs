@@ -112,8 +112,9 @@ pub fn archive_details(id: &str, json: &[u8]) -> Option<(String, Option<String>,
 
 pub const CPC_POWER: &str = "https://www.cpc-power.com/";
 
-pub fn cpc_power_search_url(query: &str) -> String {
-    format!("{CPC_POWER}index.php?page=database&lemot={}", percent(query))
+/// Its database exported: every title as a line of CSV, in a text box of the page.
+pub fn cpc_power_export_url() -> String {
+    format!("{CPC_POWER}index.php?page=database&lettre=all&lemot=&r1=1&r2=1&r3=1&exporter=1")
 }
 
 pub fn cpc_power_detail_url(num: u32) -> String {
@@ -143,28 +144,30 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
     Some(&text[from..to])
 }
 
-/// A search page: each result's number, title, year, publisher and kind.
-pub fn cpc_power_results(html: &str) -> Vec<Entry> {
-    html.split("<div class='listingcart'>")
+/// The titles of the database export: "ID;TITLE;YEAR;EDITOR;CATEGORY1;..." lines, the category
+/// written "GAME -> Kind" (in French on the site).
+pub fn cpc_power_export(html: &str) -> Vec<Entry> {
+    let Some(csv) = between(html, "name=\"liste_exportation\">", "</textarea>") else { return Vec::new() };
+    decode_entities(csv)
+        .lines()
         .skip(1)
-        .filter_map(|card| {
-            let num: u32 = between(card, "page=detail&amp;num=", "\"")?.parse().ok()?;
-            let heading = html_text(between(card, "<h2 class='listebdd'>", "</h2>").unwrap_or(""));
-            let (year, author) = match heading.split_once('©') {
-                Some((y, p)) => (y.trim().parse().ok(), p.trim().to_owned()),
-                None => (heading.trim().parse().ok(), String::new()),
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.trim_end_matches('\r').split(';').collect();
+            let num: u32 = fields.first()?.trim().parse().ok()?;
+            let title = fields.get(1)?.trim().to_owned();
+            let year = fields.get(2).and_then(|y| y.trim().parse::<u32>().ok()).filter(|y| *y > 1980);
+            // "_Public_Domain_", "_PROTOTYPE_": the site's own labels, as words.
+            let author = fields.get(3).map(|a| a.trim().trim_matches('_').replace('_', " ")).unwrap_or_default();
+            let kind = match fields.get(4).map(|c| c.split(" -> ").next().unwrap_or("").trim()) {
+                Some("JEU") => "Game",
+                Some("UTILITAIRE") => "Utility",
+                Some("DEMO") => "Demo",
+                Some("COMPILATION") => "Compilation",
+                Some("EDUCATIF") => "Educational",
+                Some("DIVERS") => "Misc",
+                _ => "",
             };
-            let title_block = between(card, "<div class='listingcarttitre'>", "</div>").unwrap_or("");
-            let title = html_text(title_block.split("<br").next().unwrap_or(""));
-            // Its category: the title attribute written "GAME -> Kind".
-            let kind = card
-                .split("title=\"")
-                .skip(1)
-                .filter_map(|t| t.split('"').next())
-                .find_map(|t| t.rsplit_once("->"))
-                .map(|(_, k)| decode_entities(k.trim()))
-                .unwrap_or_default();
-            Some(cpc_power_entry(num, title, year, author, kind))
+            Some(cpc_power_entry(num, title, year, author, kind.to_owned()))
         })
         .collect()
 }
@@ -745,12 +748,14 @@ mod tests {
 
     #[test]
     fn cpc_power_pages_read() {
-        // As its search page writes a result.
-        let search = "<div class='listingcart'><a href=\"index.php?page=detail&amp;num=460\" title=\"Voir la fiche\"><a class='noeffect' href=\"x\" title=\"JEU -> R&eacute;flexion\"\"></a><h2 class='listebdd'>1985 &copy; Mirrorsoft</h2><div class='listingcarttitre'><a href=\"index.php?page=detail&amp;num=460\"> <font class=\"surligne\">Boulder</font> Dash<br /><span>Digger<br /></span></a></div></div>";
-        let list = cpc_power_results(search);
-        assert_eq!(list.len(), 1);
+        // As its database export writes the list.
+        let export = "<textarea class=\"texteareadmin\" name=\"liste_exportation\">ID;TITLE;YEAR;EDITOR;CATEGORY1;CATEGORY2;CATEGORY3;CATEGORY4;CATEGORY5;TYPEINS\r\n460;Boulder Dash;1985;Mirrorsoft;JEU -> R&eacute;flexion;-;-;-;-;NO\r\n10483;#PIRATE v7.6;19??;_Public_Domain_;COMPILATION -> Non Officielle;-;-;-;-;NO\r\n</textarea>";
+        let list = cpc_power_export(export);
+        assert_eq!(list.len(), 2);
         let e = &list[0];
-        assert_eq!((e.title.as_str(), e.year, e.author.as_str(), e.kind.as_str()), ("Boulder Dash", Some(1985), "Mirrorsoft", "Réflexion"));
+        assert_eq!((e.title.as_str(), e.year, e.author.as_str(), e.kind.as_str()), ("Boulder Dash", Some(1985), "Mirrorsoft", "Game"));
+        assert_eq!(e.remote, Remote::CpcPower(460));
+        assert_eq!((list[1].year, list[1].author.as_str(), list[1].kind.as_str()), (None, "Public Domain", "Compilation"));
         let detail = "<b>- DESCRIPTION -</b><br />Vous incarnez un b&eacute;ret vert.<br />- DIVERS -<br />x";
         assert_eq!(cpc_power_description(detail), "Vous incarnez un béret vert.");
         let dumps = "<a href=\"#\" onClick=\"popup_download_part(1009,10,0);return false;\"><img /></a> Green Beret (UK) (1986) [Original].dsk<br /> <a onClick=\"popup_download_part(1009,20,0);return false;\"><img /></a> Green Beret (Face A).cdt<br />";
@@ -762,15 +767,14 @@ mod tests {
 
 #[cfg(test)]
 mod real_pages {
-    /// RONALD_REMOTE_PAGES=<folder with cpcsearch.html, cpcd.html, cpcdumps.html, iam.json, ia1.json
+    /// RONALD_REMOTE_PAGES=<folder with cpcexport.html, cpcd.html, cpcdumps.html, iam.json, ia1.json
     /// saved from the sites>: what the parsers read from the real pages (a check by eye).
     #[test]
     fn real_pages() {
         let Ok(folder) = std::env::var("RONALD_REMOTE_PAGES") else { return };
         let read = |name: &str| std::fs::read(format!("{folder}/{name}")).unwrap();
-        for e in super::cpc_power_results(&super::latin1(&read("cpcsearch.html"))) {
-            eprintln!("RESULT {:?} | {:?} | {:?} | {:?} | {:?}", e.remote, e.title, e.year, e.author, e.kind);
-        }
+        let list = super::cpc_power_export(&super::latin1(&read("cpcexport.html")));
+        eprintln!("EXPORT {} titles: {:?}", list.len(), list.iter().take(5).map(|e| (&e.title, e.year, &e.author, &e.kind)).collect::<Vec<_>>());
         eprintln!("DESCRIPTION {:?}", super::cpc_power_description(&super::latin1(&read("cpcd.html"))));
         eprintln!("DUMPS {:?}", super::cpc_power_dumps(1009, &super::latin1(&read("cpcdumps.html"))));
         eprintln!("ARCHIVE {:?}", super::archive_list(&read("ia1.json")).map(|(n, l)| (n, l.into_iter().map(|e| (e.title, e.year, e.author)).collect::<Vec<_>>())));
@@ -790,7 +794,7 @@ mod live {
         let (total, list) = super::archive_list(&get(&super::archive_search_url(1))).unwrap();
         eprintln!("LIVE archive: {total} titles, first page {} ({:?} ...)", list.len(), list.iter().take(3).map(|e| &e.title).collect::<Vec<_>>());
         std::thread::sleep(std::time::Duration::from_secs(3));
-        let found = super::cpc_power_results(&super::latin1(&get(&super::cpc_power_search_url("gryzor"))));
-        eprintln!("LIVE cpc-power gryzor: {:?}", found.iter().map(|e| (&e.title, e.year, &e.author)).collect::<Vec<_>>());
+        let list = super::cpc_power_export(&super::latin1(&get(&super::cpc_power_export_url())));
+        eprintln!("LIVE cpc-power: {} titles", list.len());
     }
 }

@@ -187,7 +187,6 @@ pub struct Software {
     filter_shown: Option<Option<usize>>,
     limit: usize,
     count: Handle<SkiaLabel>,
-    searching: Handle<SkiaLabel>,
     archive_asked: bool,
     // The details page: the parts that fill in when a title's details arrive.
     description: Handle<SkiaLabel>,
@@ -220,6 +219,9 @@ pub struct Software {
     /// Pouet: asked once a run; the date of the dump the kept list comes from; a new dump unpacked
     /// off the frame's thread lands here.
     pouet_asked: bool,
+    /// CPC-Power: asked once a run, and only when the kept list is from an earlier day.
+    cpc_power_asked: bool,
+    cpc_power_day: u64,
     pouet_date: String,
     pouet_parsed: std::sync::Arc<std::sync::Mutex<Option<PouetKept>>>,
     genesis_fresh: Vec<(String, String)>,
@@ -274,8 +276,17 @@ fn genesis_entries(pages: &[(String, String)]) -> Vec<Entry> {
         .collect()
 }
 
-fn cpc_power_list(query: &str) -> String {
-    format!("cpc-power-{:016x}.json", fnv(&query.trim().to_lowercase()))
+/// CPC-Power's list (its database export), and the day it was fetched: once a day at most.
+const CPC_POWER_LIST: &str = "cpc-power.json";
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct CpcPowerKept {
+    day: u64,
+    titles: Vec<(u32, String, Option<u32>, String, String)>,
+}
+
+fn today() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400)
 }
 
 fn source_list(url: &str) -> String {
@@ -302,7 +313,13 @@ impl Software {
         sources.push(Source { kind: Kind::Archive, url: None, name: "Internet Archive".into(), entries: archive, state });
         // Its pages cannot be read by a browser page (no cross-origin answers): desktop only.
         #[cfg(not(target_os = "emscripten"))]
-        sources.push(Source { kind: Kind::CpcPower, url: None, name: "CPC-Power".into(), entries: Vec::new(), state: State::Ready });
+        let cpc_power_day = {
+            let kept: CpcPowerKept = kept(CPC_POWER_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let entries: Vec<Entry> = kept.titles.into_iter().map(|(num, title, year, author, kind)| remote::cpc_power_entry(num, title, year, author, kind)).collect();
+            let state = if entries.is_empty() { State::Loading } else { State::Ready };
+            sources.push(Source { kind: Kind::CpcPower, url: None, name: "CPC-Power".into(), entries, state });
+            kept.day
+        };
         // Its pages answer no browser page either: desktop only.
         #[cfg(not(target_os = "emscripten"))]
         {
@@ -333,7 +350,9 @@ impl Software {
             }
         }
         let pictures_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("thumbs")) };
-        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, pouet_date, ..Default::default() }
+        #[cfg(target_os = "emscripten")]
+        let cpc_power_day = 0;
+        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, pouet_date, cpc_power_day, ..Default::default() }
     }
 
     fn save(&self) {
@@ -378,6 +397,12 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
     }
     if source_index(app, Kind::Pouet).is_some() && !std::mem::replace(&mut app.software.pouet_asked, true) {
         pouet_check(cx);
+    }
+    if let Some(i) = source_index(app, Kind::CpcPower)
+        && !std::mem::replace(&mut app.software.cpc_power_asked, true)
+        && (app.software.cpc_power_day != today() || app.software.sources[i].entries.is_empty())
+    {
+        cpc_power_list(cx);
     }
 }
 
@@ -541,58 +566,39 @@ fn archive_page(cx: &mut Cx, page: usize) {
     });
 }
 
-/// Enter in the search field: CPC-Power is searched for the words (its list is too big to load).
-fn search_cpc_power(app: &mut App, cx: &mut Cx) {
-    let query = app.software.query.trim().to_owned();
-    let Some(i) = source_index(app, Kind::CpcPower) else { return };
-    if query.is_empty() {
-        return;
-    }
-    let kept = list_file(app, &cpc_power_list(&query))
-        .and_then(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice::<Vec<(u32, String, Option<u32>, String, String)>>(&b).ok());
-    match kept {
-        Some(list) => {
-            app.software.sources[i].entries = list.into_iter().map(|(num, title, year, author, kind)| remote::cpc_power_entry(num, title, year, author, kind)).collect();
-            app.software.sources[i].state = State::Ready;
-        }
-        None => app.software.sources[i].state = State::Loading,
-    }
-    app.software.generation += 1;
-    if let Some(mut label) = cx.get_mut(app.software.searching) {
-        label.set_text(format!("Searching CPC-Power for “{query}”…"));
-        label.set_is_visible(true);
-    }
-    cx.fetch_bytes(&remote::cpc_power_search_url(&query), move |cx, bytes| {
-        cx.postpone_before_draw(move |app: &mut App, cx| {
+/// CPC-Power's whole list (its database export, 1.6 MB), kept for the day.
+fn cpc_power_list(cx: &mut Cx) {
+    cx.fetch_bytes(&remote::cpc_power_export_url(), |cx, bytes| {
+        cx.postpone_before_draw(move |app: &mut App, _cx| {
             let Some(i) = source_index(app, Kind::CpcPower) else { return };
-            let found = remote::cpc_power_results(&remote::latin1(&bytes));
-            let text = if bytes.is_empty() { "CPC-Power did not answer.".to_owned() } else { format!("CPC-Power: {} titles for “{query}”.", found.len()) };
-            if !bytes.is_empty() {
-                let kept: Vec<(u32, &str, Option<u32>, &str, &str)> = found
-                    .iter()
-                    .filter_map(|e| match e.remote {
-                        Remote::CpcPower(num) => Some((num, e.title.as_str(), e.year, e.author.as_str(), e.kind.as_str())),
-                        _ => None,
-                    })
-                    .collect();
-                if let Ok(json) = serde_json::to_vec(&kept) {
-                    keep_list(list_file(app, &cpc_power_list(&query)), &json);
+            let found = remote::cpc_power_export(&remote::latin1(&bytes));
+            if found.is_empty() {
+                // No answer: the kept list stays; with none, the source says so.
+                if app.software.sources[i].entries.is_empty() {
+                    app.software.sources[i].state = State::Failed("no answer from cpc-power.com".into());
+                    app.software.generation += 1;
                 }
-                let source = &mut app.software.sources[i];
-                source.state = State::Ready;
-                source.entries = found;
-                app.software.generation += 1;
-            } else if app.software.sources[i].entries.is_empty() {
-                app.software.sources[i].state = State::Failed("no answer from cpc-power.com".into());
-                app.software.generation += 1;
+                return;
             }
-            if let Some(mut label) = cx.get_mut(app.software.searching) {
-                label.set_text(text);
+            let titles: Vec<(u32, &str, Option<u32>, &str, &str)> = found
+                .iter()
+                .filter_map(|e| match e.remote {
+                    Remote::CpcPower(num) => Some((num, e.title.as_str(), e.year, e.author.as_str(), e.kind.as_str())),
+                    _ => None,
+                })
+                .collect();
+            if let Ok(json) = serde_json::to_vec(&serde_json::json!({ "day": today(), "titles": titles })) {
+                keep_list(list_file(app, CPC_POWER_LIST), &json);
             }
+            app.software.cpc_power_day = today();
+            let source = &mut app.software.sources[i];
+            source.entries = found;
+            source.state = State::Ready;
+            app.software.generation += 1;
         });
     });
 }
+
 
 fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
     let file = list_file(app, &source_list(url));
@@ -1090,15 +1096,14 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             .spacing(10)
             .fill_x()
             .children((
-                field(app.software.query.clone(), "Search the software; Enter searches CPC-Power too", 320.0)
+                field(app.software.query.clone(), "Search the software", 320.0)
                     .assign(&mut app.software.search)
                     .placeholder_text("Search titles, authors, kinds")
                     .on_text_changed(|_me, app: &mut App, _cx, text| {
                         app.software.query = text.to_owned();
                         app.software.limit = PAGE_SIZE;
                     })
-                    .on_text_submitted(|_me, app: &mut App, cx, _| search_cpc_power(app, cx)),
-                button("Search", "Searches every source, CPC-Power too", search_cpc_power),
+                    ,
                 button("Sources…", "The places the list comes from; add your own", |app: &mut App, cx| cx.go_to(app.shell, "software-sources", true)).horizontal_options(LayoutOptions::End),
             ))
             .into(),
@@ -1107,7 +1112,6 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             .spacing(12)
             .children((
                 caption("").assign(&mut app.software.count),
-                caption("").is_visible(false).assign(&mut app.software.searching),
                 caption("").assign(&mut app.software.progress),
             ))
             .into(),
@@ -1121,7 +1125,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             SkiaShape::new().fill_x().height_request(1).background_color(Color::new(EDGE)).accessibility_role(Aria::PRESENTATION),
         ));
     let rows: Vec<Detached> = vec![
-        caption("Nothing matches. Try another word (Enter searches CPC-Power too), or another source.").is_visible(false).assign(&mut app.software.nothing).into(),
+        caption("Nothing matches. Try another word, or another source.").is_visible(false).assign(&mut app.software.nothing).into(),
         // Cards for the rows on screen only, bound to the titles there as the list scrolls
         // (as the FiltersCamera gallery): uniform cards, every row measured as the first.
         SkiaLayout::new()
@@ -1693,9 +1697,6 @@ fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
 }
 
 fn state_text(source: &Source) -> String {
-    if source.kind == Kind::CpcPower && matches!(source.state, State::Ready) && source.entries.is_empty() {
-        return "type a word and press Enter in the search to look in its 20,000+ programs".into();
-    }
     match &source.state {
         State::Loading => "loading…".into(),
         State::Ready => format!("{} titles", source.entries.len()),
@@ -1707,7 +1708,7 @@ fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
     let source = &app.software.sources[i];
     let title = match source.kind {
         Kind::Archive => format!("{} (built in: archive.org, its CPC software library)", source.name),
-        Kind::CpcPower => format!("{} (built in: cpc-power.com, searched by word)", source.name),
+        Kind::CpcPower => format!("{} (built in: cpc-power.com, its database of 20,000 programs)", source.name),
         Kind::Pouet => format!("{} (built in: pouet.net, the demoscene's prods for the CPC: demos, intros, diskmags, music disks)", source.name),
         Kind::Genesis => format!("{} (built in: genesis8bit.fr: free and ex-commercial games, demos, disk zines, music, utilities)", source.name),
         _ => source.name.clone(),
@@ -1787,7 +1788,7 @@ mod tests {
 
     /// DrawnUI numbers the asset loads from 2^20 on, in the order they are asked for: the
     /// Internet Archive's list is the first when the screen opens, Genesis8bit's first page the
-    /// second; what a test asks for after comes from `FIRST_LOAD + 3` on.
+    /// second; what a test asks for after comes from `FIRST_LOAD + 4` on.
     const FIRST_LOAD: u32 = 1 << 20;
     const GENESIS_LOAD: u32 = FIRST_LOAD + 1;
 
@@ -1857,7 +1858,7 @@ mod tests {
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         assert_eq!(h.ui.state.software.sources[s].entries[e].details, Details::Loading, "its details asked for");
         let meta = br#"{"metadata":{"description":"<p>Rockford digs for diamonds.</p>"},"files":[{"name":"Boulder_Dash_III_1986_Prism_Leisure.dsk"},{"name":"Boulder_Dash_III_1986_Prism_Leisure_screenshot.png"}]}"#;
-        h.ui.asset(FIRST_LOAD + 3, meta.to_vec());
+        h.ui.asset(FIRST_LOAD + 4, meta.to_vec());
         run_ms(&mut h, 100.0);
         let entry = &h.ui.state.software.sources[s].entries[e];
         assert_eq!(entry.details, Details::Ready);
@@ -1906,7 +1907,7 @@ mod tests {
         assert!(h.ui.state.software.waiting.get(url).is_some_and(|w| !w.is_empty()), "the card waits for its picture");
         // The picture arrives (the second asset load): kept, and the card shows the kept file.
         let png = std::fs::read("assets/app-icon.png").unwrap();
-        h.ui.asset(FIRST_LOAD + 3, png.clone());
+        h.ui.asset(FIRST_LOAD + 4, png.clone());
         run_ms(&mut h, 100.0);
         let kept = picture_file(&folder, url);
         assert_eq!(std::fs::read(&kept).unwrap(), png);
@@ -1976,13 +1977,13 @@ mod tests {
         let card = h.ui.tree.children(h.ui.state.software.grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 300.0);
-        h.ui.asset(FIRST_LOAD + 3, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
+        h.ui.asset(FIRST_LOAD + 4, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
         run_ms(&mut h, 100.0);
         h.ui.state.software.cache = None;
         let play = h.ui.state.software.play_button;
         click(&mut h, play);
         assert!(h.ui.state.software.busy, "Play did not ask for the download");
-        h.ui.asset(FIRST_LOAD + 4, std::fs::read(path).unwrap());
+        h.ui.asset(FIRST_LOAD + 5, std::fs::read(path).unwrap());
         run_ms(&mut h, 15000.0);
         assert!(!h.ui.state.software.busy);
         assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("traxtor.dsk".into()));
@@ -2034,7 +2035,7 @@ mod tests {
         click(&mut h, play);
         assert!(h.ui.state.software.busy, "Play did not ask for the ZIP");
         // The second page of the list is the next load; the ZIP the one after.
-        h.ui.asset(GENESIS_LOAD + 3, include_bytes!("../tests/fixtures/two-disks.zip").to_vec());
+        h.ui.asset(GENESIS_LOAD + 4, include_bytes!("../tests/fixtures/two-disks.zip").to_vec());
         run_ms(&mut h, 300.0);
         let names: Vec<&str> = h.ui.state.software.choices.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["DISKA.DSK", "DISKB.DSK"], "both disks offered, in order");
@@ -2075,7 +2076,7 @@ mod tests {
         let names: Vec<String> = (0..28).map(|i| format!("Z{i:02}.YM")).collect();
         let mut files: Vec<(&str, &[u8])> = vec![("B_SIDE.YM", tune), ("A_SIDE.YM", tune), ("FILE_ID.DIZ", b"x")];
         files.extend(names.iter().map(|n| (n.as_str(), &tune[..])));
-        h.ui.asset(GENESIS_LOAD + 3, zip::stored(&files));
+        h.ui.asset(GENESIS_LOAD + 4, zip::stored(&files));
         run_ms(&mut h, 500.0);
         assert_eq!(h.ui.state.tools.route, "music");
         let (name, current, playing, count) = crate::music::now(&h.ui.state);
@@ -2111,7 +2112,7 @@ mod tests {
         let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
         gz.extend(miniz_oxide::deflate::compress_to_vec(json, 6));
         gz.extend([0u8; 8]);
-        h.ui.asset(FIRST_LOAD + 3, gz);
+        h.ui.asset(FIRST_LOAD + 4, gz);
         for _ in 0..50 {
             run_ms(&mut h, 20.0);
             if !h.ui.state.software.sources[pouet].entries.is_empty() {

@@ -16,7 +16,7 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 * **Finds software for you.** File → From Internet… is a catalogue of thousands of CPC titles, with
   search, a filter per source, and the same title from several places grouped into one card:
   * the Internet Archive's CPC library,
-  * CPC-Power (searched by word),
+  * CPC-Power, its database of 20,000 programs (its export, fetched once a day),
   * Genesis8bit's free and ex-commercial games, demos, disk zines, music, graphics and utilities,
   * pouet.net, the demoscene's prods for the CPC (demos, intros, diskmags, music disks), from its
     weekly data dump,
