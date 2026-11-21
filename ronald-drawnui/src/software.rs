@@ -162,6 +162,7 @@ pub struct Software {
     missing: std::collections::HashSet<String>,
     pub page: Option<Page>,
     pub query: String,
+    search: Handle<SkiaEditor>,
     grid: Handle<SkiaLayout>,
     /// Shown when nothing matches (the recycled grid holds cards only).
     nothing: Handle<SkiaLabel>,
@@ -764,12 +765,14 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 .into()
         })
         .collect();
-    let rows: Vec<Detached> = vec![
+    // The search, the sources and the count stay at the top while the cards scroll under them.
+    let bar: Vec<Detached> = vec![
         SkiaRow::new()
             .spacing(10)
             .fill_x()
             .children((
                 field(app.software.query.clone(), "Search the software; Enter searches CPC-Power too", 320.0)
+                    .assign(&mut app.software.search)
                     .placeholder_text("Search titles, authors, kinds")
                     .on_text_changed(|_me, app: &mut App, _cx, text| {
                         app.software.query = text.to_owned();
@@ -788,6 +791,16 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 caption("").is_visible(false).assign(&mut app.software.searching),
             ))
             .into(),
+    ];
+    let header = SkiaStack::new()
+        .spacing(0)
+        .fill_x()
+        .background_color(Color::new(tools::PAGE))
+        .children((
+            SkiaStack::new().spacing(12).padding((24, 16, 24, 12)).fill_x().maximum_width_request(1100).children(bar),
+            SkiaShape::new().fill_x().height_request(1).background_color(Color::new(EDGE)).accessibility_role(Aria::PRESENTATION),
+        ));
+    let rows: Vec<Detached> = vec![
         caption("Nothing matches. Try another word (Enter searches CPC-Power too), or another source.").is_visible(false).assign(&mut app.software.nothing).into(),
         // Cards for the rows on screen only, bound to the titles there as the list scrolls
         // (as the FiltersCamera gallery): uniform cards, every row measured as the first.
@@ -817,7 +830,9 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 app.software.limit += PAGE_SIZE;
             }
         })
-        .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(1100).children(rows))
+        .header(header)
+        .header_sticky(true)
+        .content(SkiaStack::new().spacing(14).padding((24, 14, 24, 20)).fill_x().maximum_width_request(1100).children(rows))
 }
 
 fn item_page(app: &mut App) -> Build<SkiaScroll> {
@@ -1427,6 +1442,10 @@ mod tests {
             run_ms(&mut h, 50.0);
         }
         assert!(items(&h) > 60, "more titles near the end: {}", items(&h));
+        // Scrolled far down, the search is still at the top, where it was.
+        let search = h.ui.state.software.search;
+        let at = h.rect(search);
+        assert!(at.top < 200.0 && !at.is_empty(), "the search bar stays at the top: {at:?}");
         let after = CARDS_MADE.with(|c| c.get());
         assert!(after < items(&h), "the cards are recycled: {after} made for {} titles", items(&h));
         eprintln!("CARDS made {made} at first, {after} after scrolling through {} titles", items(&h));
