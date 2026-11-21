@@ -3,6 +3,12 @@ use serde::{Deserialize, Serialize};
 use crate::AudioSink;
 use crate::system::bus::keyboard::Keyboard;
 
+/// The bits each of the 14 sound registers holds: fine tone 8, coarse tone 4, noise 5, mixer 8,
+/// amplitude 5, envelope period 8 + 8, envelope shape 4.
+const REGISTER_BITS: [u8; 14] = [
+    0xff, 0x0f, 0xff, 0x0f, 0xff, 0x0f, 0x1f, 0xff, 0x1f, 0x1f, 0x1f, 0xff, 0xff, 0x0f,
+];
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SoundGenerator {
@@ -19,12 +25,18 @@ impl SoundGenerator {
     pub fn perform_function(&mut self, keyboard: &Keyboard, function: u8) {
         match function {
             0 => (), // inactive
-            1 => match self.selected_register {
-                0x0e => {
-                    self.buffer = keyboard.scan_active_line();
-                }
-                _ => unimplemented!(),
-            },
+            1 => {
+                self.buffer = match self.selected_register {
+                    0x0e => keyboard.scan_active_line(),
+                    // The registers read back as stored, in the AY-3-8912's own widths.
+                    r @ 0x00..=0x0d => self.registers[r] & REGISTER_BITS[r],
+                    // Port B (no pins on the 8912) and no register selected: nothing drives the bus.
+                    _ => 0xff,
+                };
+            }
+            // The I/O ports (14, 15) are not sound registers, and a selection of 16 or more selects
+            // nothing: such writes change no sound.
+            2 if self.selected_register >= 0x0e => {}
             2 => {
                 log::trace!(
                     "Writing to PSG register {:#04X}: {:#04X}",
@@ -142,5 +154,36 @@ impl SoundGenerator {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod register_access_tests {
+    use super::*;
+
+    #[test]
+    fn ports_and_unselected_registers_neither_panic_nor_change_the_sound() {
+        let keyboard = Keyboard::default();
+        let mut sound = SoundGenerator::default();
+        let write = |sound: &mut SoundGenerator, register: u8, value: u8| {
+            sound.write_byte(register);
+            sound.perform_function(&keyboard, 3);
+            sound.write_byte(value);
+            sound.perform_function(&keyboard, 2);
+        };
+        write(&mut sound, 0x01, 0xff);
+        write(&mut sound, 0x0e, 0x12);
+        write(&mut sound, 0x0f, 0x34);
+        write(&mut sound, 0x20, 0x56);
+        // Register 1 holds 4 bits; port B and register 32 read the empty bus.
+        let read = |sound: &mut SoundGenerator, register: u8| {
+            sound.write_byte(register);
+            sound.perform_function(&keyboard, 3);
+            sound.perform_function(&keyboard, 1);
+            sound.read_byte()
+        };
+        assert_eq!(read(&mut sound, 0x01), 0x0f);
+        assert_eq!(read(&mut sound, 0x0f), 0xff);
+        assert_eq!(read(&mut sound, 0x20), 0xff);
     }
 }
