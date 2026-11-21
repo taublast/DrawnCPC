@@ -850,6 +850,12 @@ impl fmt::Display for Instruction {
 
 pub trait Decoder: Default {
     fn decode(&mut self, memory: &impl MemRead, address: usize) -> (Instruction, usize);
+
+    /// The opcode fetches (M1 cycles) of the instruction decoded last: two after a CB, ED, DD or
+    /// FD prefix, one otherwise. The CPU counts them in its refresh register R.
+    fn opcode_fetches(&self) -> u8 {
+        1
+    }
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -878,6 +884,8 @@ pub struct AlgorithmicDecoder {
     next_address: usize,
     mode: DecoderMode,
     patched: bool,
+    #[serde(skip)]
+    opcode_fetches: u8,
 }
 
 impl Decoder for AlgorithmicDecoder {
@@ -887,7 +895,7 @@ impl Decoder for AlgorithmicDecoder {
         let opcode = memory.read_byte(self.next_address);
         self.next_address += 1;
 
-        match opcode {
+        let decoded = match opcode {
             0xcb => (self.decode_cb_instruction(memory), self.next_address),
             0xed => (self.decode_ed_instruction(memory), self.next_address),
             0xdd => (
@@ -899,7 +907,19 @@ impl Decoder for AlgorithmicDecoder {
                 self.next_address,
             ),
             _ => (self.decode_instruction(memory, opcode), self.next_address),
-        }
+        };
+        // A DD or FD that prefixes nothing runs alone, as one fetch.
+        let lone_prefix = matches!(decoded.0, Instruction::Defb(_));
+        self.opcode_fetches = match opcode {
+            0xcb | 0xed => 2,
+            0xdd | 0xfd if !lone_prefix => 2,
+            _ => 1,
+        };
+        decoded
+    }
+
+    fn opcode_fetches(&self) -> u8 {
+        self.opcode_fetches
     }
 }
 
