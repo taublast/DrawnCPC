@@ -1,6 +1,8 @@
 //! What starts a disk, as WinAPE's autorun guesses it: the AMSDOS directory read from the image,
-//! then a file named DISC or DISK, else the only BASIC file, else the only file with no extension,
-//! else the only binary; a notes or read-me program does not count when there is another one. A disk with no files boots with |cpm (CP/M, or a game that starts from
+//! then a file named DISC or DISK, else a program named "-NAME" (a group's loader, listed first),
+//! else the only BASIC file, else the only file with no extension, else the only binary, else the
+//! first program in alphabetical order; a notes or read-me program counts last. A disk with no
+//! program gets CAT so the user can pick. A disk with no files boots with |cpm (CP/M, or a game that starts from
 //! its first sector); one with several candidates gets CAT so the user can pick.
 
 use std::path::PathBuf;
@@ -63,10 +65,20 @@ fn pick(files: &[File]) -> Pick {
         }
     };
     let named = files.iter().find(|f| f.name == "DISC" || f.name == "DISK");
+    // Programs: BASIC, binary, or no extension. A group's loader is often named "-NAME" so CAT
+    // lists it first; else the first program in CAT's (alphabetical) order. Notes programs last.
+    let programs = || {
+        let mut list: Vec<&File> = files.iter().filter(|f| matches!(f.ext.as_str(), "" | "BAS" | "BIN")).collect();
+        list.sort_by_key(|f| (reads_me(f), f.name.clone(), f.ext.clone()));
+        list
+    };
+    let dashed = || programs().into_iter().find(|f| f.name.starts_with('-') && !reads_me(f));
     let file = named
+        .or_else(dashed)
         .or_else(|| only(&|f| f.ext == "BAS"))
         .or_else(|| only(&|f| f.ext.is_empty()))
-        .or_else(|| only(&|f| f.ext == "BIN"));
+        .or_else(|| only(&|f| f.ext == "BIN"))
+        .or_else(|| programs().into_iter().next());
     match file {
         // A name without extension is run with a dot after it, or AMSDOS tries .BAS and .BIN.
         Some(f) if f.ext.is_empty() => Pick::File(format!("{}.", f.name)),
@@ -192,7 +204,9 @@ mod tests {
     fn a_notes_program_beside_the_main_one_is_not_started() {
         assert_eq!(pick(&files(&[("-232425", ""), ("-NOTE", "")])), Pick::File("-232425.".into()));
         assert_eq!(pick(&files(&[("GAME", "BAS"), ("README", "BAS")])), Pick::File("GAME.BAS".into()));
-        assert_eq!(pick(&files(&[("PART1", ""), ("PART2", "")])), Pick::Unsure, "two programs: CAT");
+        assert_eq!(pick(&files(&[("PART2", ""), ("PART1", "")])), Pick::File("PART1.".into()), "two programs: the first in CAT's order");
+        assert_eq!(pick(&files(&[("LOADER", "BAS"), ("-DEMO", "")])), Pick::File("-DEMO.".into()), "a -NAME loader first");
+        assert_eq!(pick(&files(&[("SONG1", "128"), ("NOTES", "TXT")])), Pick::Unsure, "no program: CAT");
         assert_eq!(pick(&files(&[("-NOTE", "")])), Pick::File("-NOTE.".into()), "the only file starts, notes or not");
     }
 
@@ -203,7 +217,7 @@ mod tests {
         assert_eq!(pick(&demo), Pick::File("-202122.".into()));
         assert_eq!(pick(&files(&[("BOULDER", "BAS"), ("BOULD", "BIN"), ("BOUL", "BIN")])), Pick::File("BOULDER.BAS".into()));
         assert_eq!(pick(&files(&[("GAME", "BIN"), ("DISC", "BAS"), ("INTRO", "BAS")])), Pick::File("DISC.BAS".into()));
-        assert_eq!(pick(&files(&[("ONE", "BAS"), ("TWO", "BAS")])), Pick::Unsure);
+        assert_eq!(pick(&files(&[("TWO", "BAS"), ("ONE", "BAS")])), Pick::File("ONE.BAS".into()), "several: the first in CAT's order");
         assert_eq!(pick(&[]), Pick::Cpm);
     }
 
