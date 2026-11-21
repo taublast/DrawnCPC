@@ -1,6 +1,6 @@
 //! What starts a disk, as WinAPE's autorun guesses it: the AMSDOS directory read from the image,
 //! then a file named DISC or DISK, else the only BASIC file, else the only file with no extension,
-//! else the only binary. A disk with no files boots with |cpm (CP/M, or a game that starts from
+//! else the only binary; a notes or read-me program does not count when there is another one. A disk with no files boots with |cpm (CP/M, or a game that starts from
 //! its first sector); one with several candidates gets CAT so the user can pick.
 
 use std::path::PathBuf;
@@ -41,13 +41,26 @@ enum Pick {
     Unsure,
 }
 
+/// A file named as notes or a read-me (NOTE, README, INFO, DOC, LISEZMOI…), punctuation aside.
+fn reads_me(file: &File) -> bool {
+    let name: String = file.name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
+    ["NOTE", "README", "READ", "INFO", "DOC", "MANUAL", "HELP", "NOTICE", "LISEZ", "TEXT"].iter().any(|word| name.starts_with(word))
+}
+
 fn pick(files: &[File]) -> Pick {
     if files.is_empty() {
         return Pick::Cpm;
     }
+    // The one file of a kind; a program that shows notes or a read-me does not count when the
+    // disk has another (the 232425 maxidemo: -232425 and -NOTE, both programs).
     let only = |matches: &dyn Fn(&File) -> bool| {
         let found: Vec<&File> = files.iter().filter(|f| matches(f)).collect();
-        (found.len() == 1).then(|| found[0])
+        let main: Vec<&File> = found.iter().copied().filter(|f| !reads_me(f)).collect();
+        match (found.len(), main.len()) {
+            (1, _) => Some(found[0]),
+            (_, 1) => Some(main[0]),
+            _ => None,
+        }
     };
     let named = files.iter().find(|f| f.name == "DISC" || f.name == "DISK");
     let file = named
@@ -173,6 +186,14 @@ mod tests {
 
     fn files(list: &[(&str, &str)]) -> Vec<File> {
         list.iter().map(|(n, e)| File { name: n.to_string(), ext: e.to_string() }).collect()
+    }
+
+    #[test]
+    fn a_notes_program_beside_the_main_one_is_not_started() {
+        assert_eq!(pick(&files(&[("-232425", ""), ("-NOTE", "")])), Pick::File("-232425.".into()));
+        assert_eq!(pick(&files(&[("GAME", "BAS"), ("README", "BAS")])), Pick::File("GAME.BAS".into()));
+        assert_eq!(pick(&files(&[("PART1", ""), ("PART2", "")])), Pick::Unsure, "two programs: CAT");
+        assert_eq!(pick(&files(&[("-NOTE", "")])), Pick::File("-NOTE.".into()), "the only file starts, notes or not");
     }
 
     #[test]
