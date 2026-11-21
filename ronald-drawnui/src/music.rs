@@ -100,6 +100,11 @@ pub fn now(app: &App) -> (String, Option<usize>, bool, usize) {
 }
 
 #[cfg(test)]
+pub fn play_icon(app: &App) -> Handle<SkiaSvg> {
+    app.music.play_icon
+}
+
+#[cfg(test)]
 pub fn row(app: &App, i: usize) -> Handle<SkiaShape> {
     app.music.rows[i]
 }
@@ -260,13 +265,21 @@ pub fn page(app: &mut App) -> Build<SkiaScroll> {
         handles.push(handle);
     }
     app.music.rows = handles;
-    SkiaScroll::new().fill().background_color(Color::new(tools::PAGE)).content(
-        SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(760).children((
+    // The collection, the tune playing and its controls stay at the top; the tunes scroll under them.
+    let header = SkiaStack::new().fill_x().background_color(Color::new(tools::PAGE)).children((
+        SkiaStack::new().spacing(14).padding((24, 20, 24, 12)).fill_x().maximum_width_request(760).children((
             tools::page_text(app.music.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
             tools::caption(&format!("{count} tunes · played by ST-Sound, Arnaud Carré's YM player")),
             now,
             tools::page_text("Tunes").font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING),
-            SkiaStack::new().spacing(4).fill_x().accessibility_role(Aria::LIST).accessibility_label("Tunes").children(rows),
         )),
-    )
+        SkiaShape::new().fill_x().height_request(1).background_color(Color::new(EDGE)).accessibility_role(Aria::PRESENTATION),
+    ));
+    SkiaScroll::new()
+        .fill()
+        .background_color(Color::new(tools::PAGE))
+        .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
+        .header(header)
+        .header_sticky(true)
+        .content(SkiaStack::new().spacing(4).padding((24, 12, 24, 20)).fill_x().maximum_width_request(760).accessibility_role(Aria::LIST).accessibility_label("Tunes").children(rows))
 }

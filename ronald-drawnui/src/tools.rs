@@ -377,7 +377,7 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
 }
 
 fn freeze_text(frozen: bool) -> &'static str {
-    if frozen { "Resume (F8)" } else { "Freeze (F8)" }
+    if frozen { "Resume" } else { "Freeze" }
 }
 
 /// The memory or code view moves to `address`, its field with it.

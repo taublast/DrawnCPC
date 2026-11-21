@@ -43,6 +43,14 @@ pub(crate) fn shown(h: &Headless<App>, id: impl Into<ControlId>) -> bool {
     h.ui.tree.base(id).is_some_and(|b| b.p.is_visible)
 }
 
+/// Opens menu `title` with the mouse and clicks its line `text`.
+pub(crate) fn menu_line(h: &mut Headless<App>, title: usize, text: &str) {
+    click(h, h.ui.state.menu.titles[title]);
+    let line = h.ui.state.menu.action_lines().iter().position(|t| t == text).unwrap_or_else(|| panic!("no line {text}"));
+    click(h, h.ui.state.menu.items[line]);
+    run_ms(h, 100.0);
+}
+
 pub(crate) fn key(h: &mut Headless<App>, code: &str) -> bool {
     let used = h.key_down(code, Modifiers::default());
     h.key_up(code, Modifiers::default());
@@ -103,19 +111,14 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
 }
 
 #[test]
-fn keyboard_f10_arrows_and_enter_run_a_command() {
+fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     let mut h = host(1280, 800);
     // The CPC's text before any menu covers part of it.
     let before = yellow(&mut h);
-    assert!(key(&mut h, "F10"));
-    assert_eq!(h.ui.state.menu.bar_title, Some(0));
-    key(&mut h, "ArrowRight");
-    assert_eq!(h.ui.state.menu.bar_title, Some(1));
-    key(&mut h, "Enter");
+    let commands = h.ui.state.menu.titles[1];
+    click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    key(&mut h, "ArrowUp");
-    assert_eq!((h.ui.state.menu.open, h.ui.state.menu.highlighted), (Some(1), Some(0)));
     // Start disk is dimmed with no disk: the lines that act start at Cat.
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
@@ -127,15 +130,23 @@ fn keyboard_f10_arrows_and_enter_run_a_command() {
     run_ms(&mut h, 1500.0);
     assert!(yellow(&mut h) < before / 10, "Cls from the keyboard did not clear the screen");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+    // No shortcut of the app's own: F2 to F10 are the CPC's f2 to f9 and f0, Alt opens nothing.
+    key(&mut h, "AltLeft");
+    assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "Alt opened the menus");
+    assert!(!key(&mut h, "F1"), "F1 is the system's help, not the CPC's");
+    for code in ["F2", "F5", "F8", "F9", "F10"] {
+        assert!(key(&mut h, code), "{code} did not reach the CPC");
+        assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "{code} opened the menus");
+    }
+    assert!(h.ui.state.joystick.on, "F9 switched the joystick");
 }
 
 #[test]
 fn escape_leaves_the_menus_and_the_cpc_gets_its_keys_again() {
     let mut h = host(1280, 800);
-    key(&mut h, "F10");
-    key(&mut h, "Enter");
+    let commands = h.ui.state.menu.titles[1];
+    click(&mut h, commands);
     assert!(h.ui.state.menu.open.is_some());
-    key(&mut h, "Escape");
     key(&mut h, "Escape");
     assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None));
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
@@ -259,11 +270,9 @@ fn escape_closes_a_menu_opened_with_the_mouse() {
     let file = h.ui.state.menu.titles[0];
     click(&mut h, file);
     assert_eq!(h.ui.state.menu.open, Some(0));
-    // Escape closes one level: the menu, the keyboard on its title; then the bar.
+    // Escape closes the menus; the next key is the CPC's.
     key(&mut h, "Escape");
-    assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, Some(0)), "Escape went to the CPC, the menu stayed open");
-    key(&mut h, "Escape");
-    assert_eq!(h.ui.state.menu.bar_title, None);
+    assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "Escape went to the CPC, the menu stayed open");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
 
@@ -272,10 +281,11 @@ fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
     let mut h = host(1280, 800);
     assert!(h.ui.state.joystick.on);
     assert_eq!(h.ui.state.joystick.map("ArrowLeft"), Some("JoystickLeft"));
-    // F9 switches it off: the arrows are cursor keys again.
-    key(&mut h, "F9");
+    // Use joystick switches it off: the arrows are cursor keys again.
+    menu_line(&mut h, crate::menu::JOYSTICK_MENU, "Use joystick");
     assert!(!h.ui.state.joystick.on);
-    key(&mut h, "F9");
+    menu_line(&mut h, crate::menu::JOYSTICK_MENU, "Use joystick");
+    assert!(h.ui.state.joystick.on);
     // Assign keys: click Fire 1, press Space.
     let joystick = h.ui.state.menu.titles[crate::menu::JOYSTICK_MENU];
     click(&mut h, joystick);
@@ -388,7 +398,7 @@ fn start_disk_on_a_real_image() {
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
     h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
     run_ms(&mut h, 2000.0);
-    assert!(key(&mut h, "F2"));
+    menu_line(&mut h, 1, "Start disk");
     run_ms(&mut h, 3000.0);
     shot(&mut h, "start_typed");
     run_ms(&mut h, 15000.0);

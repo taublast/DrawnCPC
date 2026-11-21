@@ -528,22 +528,6 @@ pub fn stopped(app: &mut App, cx: &mut Cx) {
     tools::badge_text(app, cx);
 }
 
-/// F7 step into, Shift+F7 step out, F6 step over (Borland's trace / step keys; F8 is Freeze).
-pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
-    if event.kind != KeyKind::Down || event.repeat {
-        return false;
-    }
-    let shift = event.modifiers().shift;
-    let what = match event.key {
-        "F7" if shift => Step::Out,
-        "F7" => Step::Into,
-        "F6" if !shift => Step::Over,
-        _ => return false,
-    };
-    step(app, cx, what);
-    true
-}
-
 fn section(title: &str) -> Build<SkiaLabel> {
     tools::page_text(title).font_size(15).text_color(Color::new(TEXT)).margin((0, 8, 0, 0)).accessibility_role(Aria::HEADING)
 }
@@ -563,9 +547,9 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
     if view == View::Cpu {
         rows.push(
             row(vec![
-                button("Step into (F7)", "Runs one instruction", |app: &mut App, cx| step(app, cx, Step::Into)).into(),
-                button("Step over (F6)", "Runs one instruction, a CALL with all of its routine", |app: &mut App, cx| step(app, cx, Step::Over)).into(),
-                button("Step out (Shift+F7)", "Runs until the routine returns", |app: &mut App, cx| step(app, cx, Step::Out)).into(),
+                button("Step into", "Runs one instruction", |app: &mut App, cx| step(app, cx, Step::Into)).into(),
+                button("Step over", "Runs one instruction, a CALL with all of its routine", |app: &mut App, cx| step(app, cx, Step::Over)).into(),
+                button("Step out", "Runs until the routine returns", |app: &mut App, cx| step(app, cx, Step::Out)).into(),
             ])
             .into(),
         );
@@ -849,7 +833,7 @@ mod tests {
         h.ui.state.driver.debug_view().cpu.register_pc
     }
 
-    /// Runs line `item` of the Tools menu: 4 Debugger, 5 Hex editor, 8 CRTC, 9 Gate Array, 10 Disk.
+    /// Runs line `item` of the Tools menu: 0 Freeze, 1 Step into, 3 Step out, 4 Debugger, 5 Hex editor, 8 CRTC, 9 Gate Array, 10 Disk.
     fn open(h: &mut drawnui::testing::Headless<App>, item: usize) {
         click(h, h.ui.state.menu.titles[crate::menu::TOOLS_MENU]);
         click(h, h.ui.state.menu.items[item]);
@@ -869,26 +853,21 @@ mod tests {
         assert!(h.ui.state.debugger.values_shown.contains("PC") && h.ui.state.debugger.values_shown.contains("0038"));
         shot(&mut h, "debugger_cpu");
 
-        // F7: one instruction on, frozen again.
-        assert!(h.key_down("F7", Modifiers::default()));
-        h.key_up("F7", Modifiers::default());
-        run_ms(&mut h, 100.0);
+        // Step into: one instruction on, frozen again.
+        open(&mut h, 1);
         assert!(h.ui.state.tools.frozen);
         // &0038 holds JP &B941 (the interrupt entry in the RAM jumpblock): one step lands there.
         let rom = crate::OS_ROM;
         assert_eq!(rom[0x38], 0xC3);
         assert_eq!(pc(&mut h), u16::from_le_bytes([rom[0x39], rom[0x3A]]));
 
-        // Shift+F7: out of the interrupt routine, back in the program it interrupted.
-        let shift = Modifiers { shift: true, ..Modifiers::default() };
-        h.key_down("F7", shift);
-        h.key_up("F7", shift);
-        run_ms(&mut h, 200.0);
+        // Step out: out of the interrupt routine, back in the program it interrupted.
+        open(&mut h, 3);
         assert!(h.ui.state.tools.frozen, "step out did not stop");
 
         // The screen's Freeze button reads Resume while frozen, whatever froze it.
         let freeze = h.ui.state.tools.freeze_button;
-        assert_eq!(h.ui.tree.find::<SkiaButton>(freeze).unwrap().p.text, "Resume (F8)");
+        assert_eq!(h.ui.tree.find::<SkiaButton>(freeze).unwrap().p.text, "Resume");
         // A register set and a flag switched while frozen show at once.
         assert!(set_register(&mut h.ui.state, "hl", "&4321"));
         assert!(set_register(&mut h.ui.state, "bc'", "1234"));
@@ -906,8 +885,7 @@ mod tests {
         // The breakpoint off and the CPC on again: it runs.
         toggle_pc_breakpoint(&mut h.ui.state, 0x0038);
         assert!(pc_breakpoints(&mut h.ui.state).is_empty());
-        key(&mut h, "F8");
-        run_ms(&mut h, 200.0);
+        open(&mut h, 0);
         assert!(!h.ui.state.tools.frozen);
         assert!(h.ui.state.debugger.stopped.is_none());
     }

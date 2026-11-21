@@ -9,7 +9,7 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 
 ## What it does
 
-* **Runs CPC software from disk images (DSK).** Start disk (F2, or the green Play in the bar) types the
+* **Runs CPC software from disk images (DSK).** Start disk (the Commands menu, or the green Play in the bar) types the
   command that starts a disk, as WinAPE's autorun does. A disk of music with no program of its own
   starts the program that plays it (Soundtrakker 128 for its songs, The Soundtrakker Player for
   compiled tunes), then goes back in the drive for it to read.
@@ -18,6 +18,8 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
   * the Internet Archive's CPC library,
   * CPC-Power (searched by word),
   * Genesis8bit's free and ex-commercial games, demos, disk zines, music, graphics and utilities,
+  * pouet.net, the demoscene's prods for the CPC (demos, intros, diskmags, music disks), from its
+    weekly data dump,
   * index files you add by address.
 
   Play downloads the title, keeps it, puts it in drive A and starts it. A ZIP of several disks offers
@@ -27,18 +29,21 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
   opens a tune player: play and pause, previous and next, the tune's name, author and length.
   The tunes are played by Arnaud Carré's ST-Sound, built in.
 * **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire. Joystick → Assign keys…
-  maps any key; F9 switches the joystick on and off.
+  maps any key; Joystick → Use joystick switches it on and off.
 * **Commands from the menu.** Run, Cat, List and Cls are typed for you, and the commands you typed are
   kept in Recent.
+* **Every key is the CPC's.** The app has no keyboard shortcut of its own; its menus open with the
+  mouse. F2 to F9 are the CPC's f2 to f9 and F10 its f0 (its function keys, also on the numeric pad);
+  F1 stays the system's help and Alt+F4 closes the window.
 * **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Sound → Tune drive sound…).
 
 ## Tools
 
 The Tools menu gives what a Multiface or a monitor gave on the real machine, each on a screen of its own:
 
-* **Freeze** (F8) stops the CPC where it stands; F8 again lets it go on.
-* **Debugger**: the Z80's registers (each can be set, each flag switched), step into (F7), over (F6)
-  and out (Shift+F7), and breakpoints on an address, on a memory read or write, or on a register value.
+* **Freeze** stops the CPC where it stands; Resume lets it go on.
+* **Debugger**: the Z80's registers (each can be set, each flag switched), step into, over
+  and out, and breakpoints on an address, on a memory read or write, or on a register value.
 * **Hex editor**: memory, RAM banks and ROMs, edited in hex or as text.
 * **Disassemble**: the code around any address; a click on a line sets a breakpoint there.
 * **Listing**: the BASIC program in memory, protected or not, as LIST would show it.

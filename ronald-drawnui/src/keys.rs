@@ -60,13 +60,24 @@ pub fn cpc_key(code: &str) -> Option<&'static str> {
         "Slash" => "Slash",
         "Space" => "Space",
         "ControlLeft" | "ControlRight" => "Control",
-        // COPY sits on End: Alt belongs to the menus (Alt alone opens the bar, Alt + a letter a menu).
+        // COPY sits on End.
         "End" => "Copy",
         "ArrowUp" => "ArrowUp",
         "ArrowDown" => "ArrowDown",
         "ArrowLeft" => "ArrowLeft",
         "ArrowRight" => "ArrowRight",
         // The CPC's function keys f0-f9 are its numeric pad.
+        // The CPC's function keys f0 to f9 sit on its numeric pad; the PC's F2 to F9 are them too,
+        // F10 is f0 (F1 stays the system's help).
+        "F2" => "Numpad2",
+        "F3" => "Numpad3",
+        "F4" => "Numpad4",
+        "F5" => "Numpad5",
+        "F6" => "Numpad6",
+        "F7" => "Numpad7",
+        "F8" => "Numpad8",
+        "F9" => "Numpad9",
+        "F10" => "Numpad0",
         "Numpad0" => "Numpad0",
         "Numpad1" => "Numpad1",
         "Numpad2" => "Numpad2",

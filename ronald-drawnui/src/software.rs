@@ -114,6 +114,7 @@ pub enum Kind {
     Archive,
     CpcPower,
     Genesis,
+    Pouet,
 }
 
 pub struct Source {
@@ -216,6 +217,11 @@ pub struct Software {
     archive_fresh: Vec<Entry>,
     /// Genesis8bit's pages being fetched again, one after the other.
     genesis_asked: bool,
+    /// Pouet: asked once a run; the date of the dump the kept list comes from; a new dump unpacked
+    /// off the frame's thread lands here.
+    pouet_asked: bool,
+    pouet_date: String,
+    pouet_parsed: std::sync::Arc<std::sync::Mutex<Option<PouetKept>>>,
     genesis_fresh: Vec<(String, String)>,
     /// The disks of the title shown when its ZIP holds several: name, and where it is kept.
     choices: Vec<(String, PathBuf)>,
@@ -246,6 +252,15 @@ fn keep_list(file: Option<PathBuf>, bytes: &[u8]) {
 }
 
 const ARCHIVE_LIST: &str = "internet-archive.json";
+/// Pouet's CPC prods and the date of the dump they come from.
+const POUET_LIST: &str = "pouet.json";
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct PouetKept {
+    date: String,
+    prods: Vec<remote::PouetProd>,
+}
+
 /// Genesis8bit's pages as they came (page, HTML), read again when the screen opens.
 const GENESIS_LIST: &str = "genesis8bit.json";
 
@@ -296,6 +311,17 @@ impl Software {
             let state = if entries.is_empty() { State::Loading } else { State::Ready };
             sources.push(Source { kind: Kind::Genesis, url: None, name: "Genesis8bit".into(), entries, state });
         }
+        // Pouet's data dumps answer no browser page either: desktop only.
+        #[cfg(target_os = "emscripten")]
+        let pouet_date = String::new();
+        #[cfg(not(target_os = "emscripten"))]
+        let pouet_date = {
+            let kept: PouetKept = kept(POUET_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let entries: Vec<Entry> = kept.prods.iter().map(remote::pouet_entry).collect();
+            let state = if entries.is_empty() { State::Loading } else { State::Ready };
+            sources.push(Source { kind: Kind::Pouet, url: None, name: "Pouët".into(), entries, state });
+            kept.date
+        };
         let file = data.as_ref().map(|d| d.join("sources.txt"));
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for url in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -307,7 +333,7 @@ impl Software {
             }
         }
         let pictures_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("thumbs")) };
-        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, ..Default::default() }
+        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, pouet_date, ..Default::default() }
     }
 
     fn save(&self) {
@@ -350,6 +376,71 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
         app.software.genesis_fresh.clear();
         genesis_page(cx, 0);
     }
+    if source_index(app, Kind::Pouet).is_some() && !std::mem::replace(&mut app.software.pouet_asked, true) {
+        pouet_check(cx);
+    }
+}
+
+/// Pouet's dumps: the newest one is downloaded (15 MB) only when the kept list comes from an
+/// older one; it is unpacked and read on a thread of its own, and lands in `pouet_parsed`.
+fn pouet_check(cx: &mut Cx) {
+    cx.fetch_bytes(remote::POUET_DUMPS, |cx, bytes| {
+        cx.postpone_before_draw(move |app: &mut App, cx| {
+            let Some(i) = source_index(app, Kind::Pouet) else { return };
+            let Some((date, url)) = remote::pouet_newest_dump(&bytes) else {
+                if app.software.sources[i].entries.is_empty() {
+                    app.software.sources[i].state = State::Failed("no answer from pouet.net".into());
+                    app.software.generation += 1;
+                }
+                return;
+            };
+            if date == app.software.pouet_date && !app.software.sources[i].entries.is_empty() {
+                return;
+            }
+            if app.software.sources[i].entries.is_empty() {
+                app.software.progress_text = "Loading Pouët's list (its weekly dump, 15 MB)…".into();
+            }
+            let slot = app.software.pouet_parsed.clone();
+            cx.fetch_bytes(&url, move |_cx, gz| {
+                let read = move || {
+                    let prods = remote::pouet_cpc_prods(&zip::gunzip(&gz)?)?;
+                    Some(PouetKept { date, prods })
+                };
+                let deliver = move |kept: Option<PouetKept>| {
+                    if let Ok(mut s) = slot.lock() {
+                        *s = Some(kept.unwrap_or_default());
+                    }
+                };
+                #[cfg(not(target_os = "emscripten"))]
+                std::thread::spawn(move || deliver(read()));
+                #[cfg(target_os = "emscripten")]
+                deliver(read());
+            });
+        });
+    });
+}
+
+/// Every frame: Pouet's new list, once read, replaces the kept one and is kept.
+fn pouet_arrived(app: &mut App) {
+    let Some(kept) = app.software.pouet_parsed.try_lock().ok().and_then(|mut s| s.take()) else { return };
+    let Some(i) = source_index(app, Kind::Pouet) else { return };
+    if app.software.progress_text.starts_with("Loading Pouët") {
+        app.software.progress_text.clear();
+    }
+    if kept.prods.is_empty() {
+        if app.software.sources[i].entries.is_empty() {
+            app.software.sources[i].state = State::Failed("its dump could not be read".into());
+            app.software.generation += 1;
+        }
+        return;
+    }
+    if let Ok(json) = serde_json::to_vec(&kept) {
+        keep_list(list_file(app, POUET_LIST), &json);
+    }
+    app.software.sources[i].entries = kept.prods.iter().map(remote::pouet_entry).collect();
+    app.software.sources[i].state = State::Ready;
+    app.software.pouet_date = kept.date;
+    app.software.generation += 1;
 }
 
 /// Genesis8bit's page `n` (of `GENESIS_PAGES`), the next one asked for when it arrives, one at a
@@ -549,6 +640,7 @@ pub fn open(app: &mut App, cx: &mut Cx) {
 pub fn tick(app: &mut App, cx: &mut Cx) {
     #[cfg(not(target_os = "emscripten"))]
     check_tick(app, cx);
+    pouet_arrived(app);
     match app.software.page {
         Some(Page::List) => {
             let key = (app.software.query.clone(), app.software.filter, app.software.generation);
@@ -1415,7 +1507,17 @@ fn play(app: &mut App, cx: &mut Cx) {
     let url = app.software.sources[s].resolve(&entry.download);
     app.software.busy = true;
     status(app, cx, "Downloading…");
+    fetch_download(cx, remote::download_addresses(&url), entry, cached);
+}
+
+/// The download from the first address that answers.
+fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached: Option<PathBuf>) {
+    let url = addresses.remove(0);
     cx.fetch_bytes(&url, move |cx, bytes| {
+        if bytes.is_empty() && !addresses.is_empty() {
+            fetch_download(cx, addresses, entry, cached);
+            return;
+        }
         cx.postpone_before_draw(move |app: &mut App, cx| downloaded(app, cx, &entry, cached, bytes));
     });
 }
@@ -1430,6 +1532,9 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
         Ok(disk) if !disk.tracks.is_empty() => Ok(image),
         _ => Err("it is not a disk image DrawnCPC can read"),
     };
+    if bytes.starts_with(b"Rar!") || bytes.starts_with(b"7z\xbc\xaf") {
+        return Err("it is a RAR or 7-Zip archive, which DrawnCPC cannot unpack yet");
+    }
     if !bytes.starts_with(b"PK") {
         return Ok(vec![(String::new(), readable(bytes.to_vec())?)]);
     }
@@ -1602,6 +1707,7 @@ fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
     let title = match source.kind {
         Kind::Archive => format!("{} (built in: archive.org, its CPC software library)", source.name),
         Kind::CpcPower => format!("{} (built in: cpc-power.com, searched by word)", source.name),
+        Kind::Pouet => format!("{} (built in: pouet.net, the demoscene's prods for the CPC: demos, intros, diskmags, music disks)", source.name),
         Kind::Genesis => format!("{} (built in: genesis8bit.fr: free and ex-commercial games, demos, disk zines, music, utilities)", source.name),
         _ => source.name.clone(),
     };
@@ -1680,7 +1786,7 @@ mod tests {
 
     /// DrawnUI numbers the asset loads from 2^20 on, in the order they are asked for: the
     /// Internet Archive's list is the first when the screen opens, Genesis8bit's first page the
-    /// second; what a test asks for after comes from `FIRST_LOAD + 2` on.
+    /// second; what a test asks for after comes from `FIRST_LOAD + 3` on.
     const FIRST_LOAD: u32 = 1 << 20;
     const GENESIS_LOAD: u32 = FIRST_LOAD + 1;
 
@@ -1750,7 +1856,7 @@ mod tests {
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         assert_eq!(h.ui.state.software.sources[s].entries[e].details, Details::Loading, "its details asked for");
         let meta = br#"{"metadata":{"description":"<p>Rockford digs for diamonds.</p>"},"files":[{"name":"Boulder_Dash_III_1986_Prism_Leisure.dsk"},{"name":"Boulder_Dash_III_1986_Prism_Leisure_screenshot.png"}]}"#;
-        h.ui.asset(FIRST_LOAD + 2, meta.to_vec());
+        h.ui.asset(FIRST_LOAD + 3, meta.to_vec());
         run_ms(&mut h, 100.0);
         let entry = &h.ui.state.software.sources[s].entries[e];
         assert_eq!(entry.details, Details::Ready);
@@ -1799,7 +1905,7 @@ mod tests {
         assert!(h.ui.state.software.waiting.get(url).is_some_and(|w| !w.is_empty()), "the card waits for its picture");
         // The picture arrives (the second asset load): kept, and the card shows the kept file.
         let png = std::fs::read("assets/app-icon.png").unwrap();
-        h.ui.asset(FIRST_LOAD + 2, png.clone());
+        h.ui.asset(FIRST_LOAD + 3, png.clone());
         run_ms(&mut h, 100.0);
         let kept = picture_file(&folder, url);
         assert_eq!(std::fs::read(&kept).unwrap(), png);
@@ -1869,13 +1975,13 @@ mod tests {
         let card = h.ui.tree.children(h.ui.state.software.grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 300.0);
-        h.ui.asset(FIRST_LOAD + 2, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
+        h.ui.asset(FIRST_LOAD + 3, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
         run_ms(&mut h, 100.0);
         h.ui.state.software.cache = None;
         let play = h.ui.state.software.play_button;
         click(&mut h, play);
         assert!(h.ui.state.software.busy, "Play did not ask for the download");
-        h.ui.asset(FIRST_LOAD + 3, std::fs::read(path).unwrap());
+        h.ui.asset(FIRST_LOAD + 4, std::fs::read(path).unwrap());
         run_ms(&mut h, 15000.0);
         assert!(!h.ui.state.software.busy);
         assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("traxtor.dsk".into()));
@@ -1927,7 +2033,7 @@ mod tests {
         click(&mut h, play);
         assert!(h.ui.state.software.busy, "Play did not ask for the ZIP");
         // The second page of the list is the next load; the ZIP the one after.
-        h.ui.asset(GENESIS_LOAD + 2, include_bytes!("../tests/fixtures/two-disks.zip").to_vec());
+        h.ui.asset(GENESIS_LOAD + 3, include_bytes!("../tests/fixtures/two-disks.zip").to_vec());
         run_ms(&mut h, 300.0);
         let names: Vec<&str> = h.ui.state.software.choices.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["DISKA.DSK", "DISKB.DSK"], "both disks offered, in order");
@@ -1965,20 +2071,57 @@ mod tests {
         let play = h.ui.state.software.play_button;
         click(&mut h, play);
         let tune = include_bytes!("../tests/fixtures/ancool1.ym");
-        h.ui.asset(GENESIS_LOAD + 2, zip::stored(&[("B_SIDE.YM", tune), ("A_SIDE.YM", tune), ("FILE_ID.DIZ", b"x")]));
+        let names: Vec<String> = (0..28).map(|i| format!("Z{i:02}.YM")).collect();
+        let mut files: Vec<(&str, &[u8])> = vec![("B_SIDE.YM", tune), ("A_SIDE.YM", tune), ("FILE_ID.DIZ", b"x")];
+        files.extend(names.iter().map(|n| (n.as_str(), &tune[..])));
+        h.ui.asset(GENESIS_LOAD + 3, zip::stored(&files));
         run_ms(&mut h, 500.0);
         assert_eq!(h.ui.state.tools.route, "music");
         let (name, current, playing, count) = crate::music::now(&h.ui.state);
-        assert_eq!((name.as_str(), current, playing, count), ("A SIDE", Some(0), true, 2), "sorted by name; the file's name when the tune has none");
+        assert_eq!((name.as_str(), current, playing, count), ("A SIDE", Some(0), true, 30), "sorted by name; the file's name when the tune has none");
         shot(&mut h, "music_player");
         let second = crate::music::row(&h.ui.state, 1);
         click(&mut h, second);
         assert_eq!(crate::music::now(&h.ui.state).1, Some(1));
+        // The tunes scroll under the controls, which stay at the top.
+        let play = crate::music::play_icon(&h.ui.state);
+        let top = h.rect(play).top;
+        for _ in 0..30 {
+            h.wheel(550.0, 600.0, -10.0);
+            run_ms(&mut h, 30.0);
+        }
+        assert!((h.rect(play).top - top).abs() < 1.0, "the controls scrolled away: {} then {}", top, h.rect(play).top);
+        shot(&mut h, "music_scrolled");
         // Leaving the screen stops the tune.
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
         assert!(!crate::music::now(&h.ui.state).2);
         assert!(crate::music::tunes_in(&zip::stored(&[("GAME.DSK", b"x"), ("T.YM", tune)])).is_none(), "a disk image is started, not played");
+    }
+
+    #[test]
+    fn pouet_lists_the_cpc_prods_of_its_newest_dump() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        let pouet = h.ui.state.software.sources.iter().position(|s| s.kind == Kind::Pouet).unwrap();
+        h.ui.asset(FIRST_LOAD + 2, br#"{"dumps":{"20261118":{"prods":{"url":"https://data.pouet.net/d.json.gz"}}}}"#.to_vec());
+        run_ms(&mut h, 100.0);
+        let json = br#"{"prods":[{"id":"555","name":"What A Cool Week-End!","type":"demo","platforms":{"78":{"name":"Amstrad CPC"}},"groups":[{"name":"benediction"}]},{"id":"10","name":"C64 thing","type":"intro","platforms":{"1":{"name":"Commodore 64"}}}]}"#;
+        let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
+        gz.extend(miniz_oxide::deflate::compress_to_vec(json, 6));
+        gz.extend([0u8; 8]);
+        h.ui.asset(FIRST_LOAD + 3, gz);
+        for _ in 0..50 {
+            run_ms(&mut h, 20.0);
+            if !h.ui.state.software.sources[pouet].entries.is_empty() {
+                break;
+            }
+        }
+        let source = &h.ui.state.software.sources[pouet];
+        assert_eq!(source.entries.len(), 1, "the CPC's prod, read off the frame's thread");
+        assert_eq!(source.entries[0].title, "What A Cool Week-End!");
+        assert!(source.state == State::Ready);
+        assert_eq!(h.ui.state.software.pouet_date, "20261118");
     }
 
     #[test]

@@ -2,6 +2,27 @@
 //! stored as they are, deflated (what every ZIP tool writes) or imploded (PKZIP 1, 1989 to 1993,
 //! common in old CPC archives).
 
+/// The bytes of a gzip file (one member: what web servers and data dumps give).
+pub fn gunzip(gz: &[u8]) -> Option<Vec<u8>> {
+    if gz.get(..3)? != [0x1f, 0x8b, 8] {
+        return None;
+    }
+    let flags = gz[3];
+    let mut at = 10;
+    if flags & 4 != 0 {
+        at += 2 + u16le(gz, at)? as usize;
+    }
+    for bit in [8, 16] {
+        if flags & bit != 0 {
+            at += gz.get(at..)?.iter().position(|b| *b == 0)? + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        at += 2;
+    }
+    miniz_oxide::inflate::decompress_to_vec(gz.get(at..gz.len().checked_sub(8)?)?).ok()
+}
+
 /// The files of `zip` by name, or `None` when it is not a ZIP this reads.
 pub fn names(zip: &[u8]) -> Option<Vec<String>> {
     Some(entries(zip)?.into_iter().map(|e| e.name).collect())
@@ -211,6 +232,14 @@ pub fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gzip_file_unpacks() {
+        // "hello\n" as gzip -n writes it.
+        let gz = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0xe7, 2, 0, 0x20, 0x30, 0x3a, 0x36, 6, 0, 0, 0];
+        assert_eq!(gunzip(&gz).unwrap(), b"hello\n");
+        assert!(gunzip(b"not gzip").is_none());
+    }
 
     #[test]
     fn a_stored_zip_reads_back() {

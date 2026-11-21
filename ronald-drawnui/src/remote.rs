@@ -320,6 +320,165 @@ fn genesis_year(text: &str) -> Option<u32> {
         .find(|y| (1984..=2030).contains(y))
 }
 
+// ---------------------------------------------------------------- pouet.net
+
+/// Pouet's list of its weekly dumps of every prod.
+pub const POUET_DUMPS: &str = "https://data.pouet.net/json.php";
+
+/// The newest dump in the list: its date and the address of its prods (gzip).
+pub fn pouet_newest_dump(json: &[u8]) -> Option<(String, String)> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let dumps = value.get("dumps")?.as_object()?;
+    dumps.iter().filter_map(|(date, d)| {
+        let url = d.get("prods")?.get("url")?.as_str()?;
+        url.ends_with(".gz").then(|| (date.clone(), url.to_owned()))
+    }).max_by(|a, b| a.0.cmp(&b.0))
+}
+
+/// A prod as the dump has it: only what the list needs is read.
+#[derive(serde::Deserialize)]
+struct DumpProd {
+    id: String,
+    name: String,
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(rename = "releaseDate", default)]
+    release: Option<String>,
+    #[serde(default)]
+    download: Option<String>,
+    #[serde(default)]
+    screenshot: Option<String>,
+    #[serde(default)]
+    platforms: serde_json::Value,
+    #[serde(default)]
+    groups: serde_json::Value,
+    #[serde(default)]
+    party: serde_json::Value,
+    #[serde(default)]
+    party_compo_name: Option<String>,
+    #[serde(default)]
+    party_place: Option<serde_json::Value>,
+    #[serde(default)]
+    party_year: Option<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct PouetDump {
+    prods: Vec<DumpProd>,
+}
+
+/// A prod for the CPC, as the list keeps it.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct PouetProd {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub year: Option<u32>,
+    pub groups: String,
+    pub about: String,
+    pub screenshot: String,
+    pub download: String,
+}
+
+/// The CPC's prods in the dump (`json`, unpacked): those for the Amstrad CPC (Plus-only ones need
+/// hardware the emulator does not have).
+pub fn pouet_cpc_prods(json: &[u8]) -> Option<Vec<PouetProd>> {
+    let dump: PouetDump = serde_json::from_slice(json).ok()?;
+    let text = |v: &serde_json::Value, key: &str| v.get(key).and_then(|s| s.as_str()).unwrap_or_default().to_owned();
+    let number = |v: &Option<serde_json::Value>| match v {
+        Some(serde_json::Value::String(s)) => s.parse::<u32>().ok(),
+        Some(serde_json::Value::Number(n)) => n.as_u64().map(|n| n as u32),
+        _ => None,
+    };
+    Some(
+        dump.prods
+            .into_iter()
+            .filter(|p| match &p.platforms {
+                serde_json::Value::Object(map) => map.values().any(|v| text(v, "name") == "Amstrad CPC"),
+                _ => false,
+            })
+            .map(|p| {
+                let groups = p.groups.as_array().map(|g| g.iter().map(|g| text(g, "name")).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" & ")).unwrap_or_default();
+                let kind = pouet_kind(&p.kind);
+                let release = p.release.clone().unwrap_or_default();
+                let year = release.get(..4).and_then(|y| y.parse::<u32>().ok()).filter(|y| *y > 1980);
+                let mut about = kind.clone();
+                if !groups.is_empty() {
+                    about += &format!(" by {groups}");
+                }
+                if !release.is_empty() && !release.starts_with("0000") {
+                    about += &format!(", released {release}");
+                }
+                let party = text(&p.party, "name");
+                if !party.is_empty() {
+                    about += &format!(", at {party}");
+                    if let Some(y) = number(&p.party_year) {
+                        about += &format!(" {y}");
+                    }
+                    let compo = p.party_compo_name.clone().unwrap_or_default();
+                    match (compo.is_empty(), number(&p.party_place)) {
+                        (false, Some(place)) if place > 0 => about += &format!(" ({compo} compo, place {place})"),
+                        (false, _) => about += &format!(" ({compo} compo)"),
+                        (true, Some(place)) if place > 0 => about += &format!(" (place {place})"),
+                        _ => {}
+                    }
+                }
+                about.push('.');
+                let screenshot = p.screenshot.unwrap_or_default().replacen("http://", "https://", 1);
+                // A scene.org "view" page: its "get" address is the file.
+                let download = p.download.unwrap_or_default().replacen("files.scene.org/view/", "files.scene.org/get/", 1);
+                PouetProd { id: p.id, name: p.name, kind, year, groups, about, screenshot, download }
+            })
+            .collect(),
+    )
+}
+
+/// Where a download is tried, in order: scene.org's files from its mirrors one by one (the one it
+/// picks itself may not answer), anything else from its own address.
+pub fn download_addresses(url: &str) -> Vec<String> {
+    match url.split_once("files.scene.org/get/") {
+        Some((_, path)) => ["de-https", "nl-https", "us-https"].iter().map(|m| format!("https://files.scene.org/get:{m}/{path}")).chain([url.to_owned()]).collect(),
+        None => vec![url.to_owned()],
+    }
+}
+
+/// Pouet's prod types as the cards show them.
+fn pouet_kind(kind: &str) -> String {
+    match kind {
+        "demo" => "Demo".into(),
+        "intro" => "Intro".into(),
+        "diskmag" => "Diskmag".into(),
+        "musicdisk" => "Music disk".into(),
+        "game" => "Game".into(),
+        "demotool" => "Tool".into(),
+        "cracktro" => "Cracktro".into(),
+        "slideshow" => "Slideshow".into(),
+        "invitation" => "Invitation".into(),
+        "procedural graphics" => "Graphics".into(),
+        other => {
+            let mut chars = other.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
+}
+
+/// A prod of pouet's list as a title of the catalogue.
+pub fn pouet_entry(p: &PouetProd) -> Entry {
+    Entry {
+        id: format!("pouet-{}", p.id),
+        title: p.name.clone(),
+        year: p.year,
+        author: p.groups.clone(),
+        kind: p.kind.clone(),
+        description: p.about.clone(),
+        screenshot: p.screenshot.clone(),
+        page: format!("https://www.pouet.net/prod.php?which={}", p.id),
+        download: p.download.clone(),
+        details: Details::Ready,
+        ..Default::default()
+    }
+}
+
 // ---------------------------------------------------------------- text
 
 /// Text of an HTML fragment: tags out, entities decoded, blank runs folded.
@@ -490,6 +649,40 @@ mod tests {
 
     /// GENESIS_PAGES_DIR=<folder with the pages saved as <page>.html>: every page reads, each row
     /// with a title and a download.
+    /// POUET_DUMP=<a prods dump, .json.gz>: the CPC's prods, and how long reading takes.
+    #[test]
+    fn pouet_real_dump() {
+        let Ok(path) = std::env::var("POUET_DUMP") else { return };
+        let started = std::time::Instant::now();
+        let json = crate::zip::gunzip(&std::fs::read(path).unwrap()).unwrap();
+        let prods = pouet_cpc_prods(&json).unwrap();
+        eprintln!("POUET {} CPC prods in {:?}; {:?}", prods.len(), started.elapsed(), prods.iter().take(3).map(|p| (&p.name, &p.kind, &p.groups, &p.download)).collect::<Vec<_>>());
+        assert!(prods.len() > 500);
+    }
+
+    #[test]
+    fn pouet_dump_gives_the_cpc_prods() {
+        let dumps = br#"{"dumps":{"20261111":{"prods":{"url":"https://x/old.json.xz"}},"20261118":{"prods":{"url":"https://x/new.json.gz"}},"20261104":{"prods":{"url":"https://x/older.json.gz"}}}}"#;
+        assert_eq!(pouet_newest_dump(dumps), Some(("20261118".into(), "https://x/new.json.gz".into())));
+        let json = br#"{"dump_date":"x","prods":[
+            {"id":"555","name":"What A Cool Week-End!","type":"demo","releaseDate":"2000-09-15","download":"https://files.scene.org/view/demos/x.dsk","screenshot":"http://content.pouet.net/s/555.png","platforms":{"78":{"name":"Amstrad CPC"}},"groups":[{"name":"benediction"}],"party":{"name":"aRTS"},"party_compo_name":"oldskool demo","party_place":"1","party_year":"1998"},
+            {"id":"9","name":"Plus only","type":"demo","platforms":{"79":{"name":"Amstrad Plus"}},"groups":[]},
+            {"id":"10","name":"C64 thing","type":"intro","platforms":{"1":{"name":"Commodore 64"}},"groups":[]},
+            {"id":"11","name":"No platform","type":"intro","platforms":[],"groups":[]}
+        ]}"#;
+        let prods = pouet_cpc_prods(json).unwrap();
+        assert_eq!(prods.len(), 1, "the CPC's only");
+        let e = pouet_entry(&prods[0]);
+        assert_eq!((e.title.as_str(), e.author.as_str(), e.kind.as_str(), e.year), ("What A Cool Week-End!", "benediction", "Demo", Some(2000)));
+        assert_eq!(e.description, "Demo by benediction, released 2000-09-15, at aRTS 1998 (oldskool demo compo, place 1).");
+        assert_eq!(e.download, "https://files.scene.org/get/demos/x.dsk");
+        assert_eq!(download_addresses(&e.download)[0], "https://files.scene.org/get:de-https/demos/x.dsk");
+        assert_eq!(download_addresses(&e.download).len(), 4, "three mirrors, then scene.org's pick");
+        assert_eq!(download_addresses("https://x.org/a.zip"), ["https://x.org/a.zip"]);
+        assert_eq!(e.screenshot, "https://content.pouet.net/s/555.png");
+        assert_eq!(e.page, "https://www.pouet.net/prod.php?which=555");
+    }
+
     #[test]
     fn genesis8bit_real_pages() {
         let Ok(dir) = std::env::var("GENESIS_PAGES_DIR") else { return };

@@ -29,10 +29,6 @@ impl Screen {
     }
 }
 
-fn is_function_key(key: &str) -> bool {
-    key.len() >= 2 && key.starts_with('F') && key[1..].bytes().all(|b| b.is_ascii_digit())
-}
-
 impl Control for Screen {
     fn paint(&self, cx: &mut PaintCx) {
         let Some(frame) = &self.frame else { return };
@@ -62,8 +58,9 @@ impl Control for Screen {
 
     fn on_key(&mut self, _cx: &mut GestureCx, event: &KeyEvent) -> bool {
         match event.kind {
-            // The app's: the function keys, Alt and Alt + a key (the menus).
-            _ if is_function_key(event.key) || matches!(event.key, "AltLeft" | "AltRight") || event.modifiers().alt => false,
+            // Every key is the CPC's (the app has no shortcut), but the system's own: F1 (help) and
+            // Alt+F4 (close the window).
+            _ if event.key == "F1" || event.key == "F4" && event.modifiers().alt => false,
             KeyKind::Down if !event.repeat => {
                 self.keys.push(KeyInput::Down(event.key));
                 true

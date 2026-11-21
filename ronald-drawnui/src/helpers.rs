@@ -129,7 +129,7 @@ fn launch(app: &mut App, cx: &mut Cx, helper: &'static Helper, program: Disk, di
     let joystick_was_on = app.joystick_off();
     crate::put_in_drive(app, cx, program);
     app.helper_swap = Some(Swap { disk, music, helper, motor_seen: false, frames: 0 });
-    let joystick = if joystick_was_on { " The joystick is off so the arrows reach it (F9 switches it back)." } else { "" };
+    let joystick = if joystick_was_on { " The joystick is off so the arrows reach it (Joystick → Use joystick switches it back)." } else { "" };
     toast(app, cx, &format!("Starting **{}**; the music disk goes back in drive A once it has loaded.{joystick}", helper.name), 6000.0);
 }
 
@@ -179,7 +179,7 @@ mod tests {
     /// back in drive A once it has loaded, and the joystick is off for its arrow keys.
     #[test]
     fn start_disk_starts_the_music_program_then_gives_it_the_songs() {
-        use crate::tests::{key, run_ms};
+        use crate::tests::run_ms;
         use drawnui::App as _;
         let songs = data_disk(&[("-TOL.TXT".into(), b"Times of Lore".to_vec()), ("TOL1.128".into(), with_header(b"TOL1    128", 2))]).unwrap();
         let disk = crate::Disk { image: songs, path: "tol.dsk".into() };
@@ -189,7 +189,7 @@ mod tests {
         h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
         run_ms(&mut h, 2000.0);
         assert!(h.ui.state.joystick.on);
-        assert!(key(&mut h, "F2"), "F2 not taken");
+        crate::tests::menu_line(&mut h, 1, "Start disk");
         run_ms(&mut h, 100.0);
         // The program's ZIP: a disk with its BIN.
         let program = data_disk(&[("ST-128.BIN".into(), with_header(b"ST-128  BIN", 2))]).unwrap();

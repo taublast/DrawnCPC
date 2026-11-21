@@ -511,7 +511,7 @@ fn show_disk(app: &App, cx: &mut Cx) {
     }
 }
 
-/// Start disk (F2, the toolbar's Play, From Internet's Play): the command that starts the disk in
+/// Start disk (the Commands menu, the toolbar's Play, From Internet's Play): the command that starts the disk in
 /// drive A, typed once the CPC has booted (`after_boot`) or now; a disk of music with no program
 /// starts the program that plays it (`helpers`).
 pub(crate) fn start_disk(app: &mut App, cx: &mut Cx, after_boot: bool) {
@@ -711,7 +711,7 @@ fn play_button() -> Build<SkiaShape> {
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
         .accessibility_label("Start disk")
-        .tooltip("Start disk (F2)")
+        .tooltip("Start disk")
         .observe(|me, app: &App| {
             let has_disk = app.disk.is_some();
             me.set_opacity(if has_disk { 1.0 } else { 0.35 });
@@ -740,7 +740,7 @@ fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
         .accessibility_label("Insert disk into drive A")
-        .tooltip("Insert disk… (F3)")
+        .tooltip("Insert disk…")
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
             menu::leave_bar(app, cx);
@@ -794,8 +794,7 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
-        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || debugger::key(app, event, cx) || tools::escape(app, event, cx))
-        .on_key_up(|app: &mut App, event, cx| menu::key(app, event, cx))
+        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || tools::escape(app, event, cx))
         .on_popup_window_closed(|app: &mut App, id, cx| {
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);

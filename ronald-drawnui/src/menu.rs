@@ -81,10 +81,10 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             // Find software first, then a disk of one's own.
             let mut file = vec![line("From Internet…", "", Action::Software)];
             #[cfg(not(target_os = "emscripten"))]
-            file.push(line("Insert disk…", "F3", Action::InsertDisk));
-            file.push(line("Reset", "F5", Action::Reset));
+            file.push(line("Insert disk…", "", Action::InsertDisk));
+            file.push(line("Reset", "", Action::Reset));
             #[cfg(not(target_os = "emscripten"))]
-            file.extend([Entry::Separator, line("Exit", "Alt+F4", Action::Exit)]);
+            file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
             file
         }
         // Start disk first (it finds the right command), then what a CPC user types most, in the
@@ -92,7 +92,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         // read, clear.
         1 => {
             let start = app.has_disk().then_some(Action::StartDisk);
-            let mut commands = vec![Entry::Line { text: "Start disk".into(), shortcut: "F2", action: start, checked: None }, Entry::Separator];
+            let mut commands = vec![Entry::Line { text: "Start disk".into(), shortcut: "", action: start, checked: None }, Entry::Separator];
             commands.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
             commands
         }
@@ -108,18 +108,18 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         }
         // The switch, then which keys.
         JOYSTICK_MENU => vec![
-            Entry::Line { text: "Use joystick".into(), shortcut: "F9", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+            Entry::Line { text: "Use joystick".into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
             Entry::Separator,
             line("Assign keys…", "", Action::AssignJoystick),
         ],
         // Stop and step the CPC first; then the debugger, the memory, the code in it and the
         // program; the chips last (emulator and demo work).
         TOOLS_MENU => vec![
-            Entry::Line { text: "Freeze".into(), shortcut: "F8", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
+            Entry::Line { text: "Freeze".into(), shortcut: "", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
             Entry::Separator,
-            line("Step into", "F7", Action::StepInto),
-            line("Step over", "F6", Action::StepOver),
-            line("Step out", "Shift+F7", Action::StepOut),
+            line("Step into", "", Action::StepInto),
+            line("Step over", "", Action::StepOver),
+            line("Step out", "", Action::StepOut),
             Entry::Separator,
             line("Debugger…", "", Action::Debugger),
             line("Hex editor…", "", Action::HexEditor),
@@ -185,7 +185,6 @@ pub struct MenuState {
     keys_moves: u32,
     /// Where the keyboard was before the bar took it (the CPC screen).
     bar_return: Option<Option<ControlId>>,
-    alt_alone: bool,
 }
 
 impl MenuState {
@@ -555,6 +554,20 @@ fn run_line(app: &mut App, cx: &mut Cx, line: usize) {
 }
 
 /// A popup closed for any reason (a click outside, Escape, the window losing the keyboard).
+impl MenuState {
+    /// The texts of the open menu's lines that act, in the order of `items`.
+    #[cfg(test)]
+    pub fn action_lines(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Line { text, action: Some(_), .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
     if app.menu.popup == Some(id) {
         app.menu.popup = None;
@@ -612,56 +625,25 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
     }
 }
 
-/// The menus' keys, before the app's others. Alt alone or F10 put the keyboard on the bar (or give
-/// it back); Alt + a first letter opens that menu. On the bar: Left and Right go round the titles,
-/// Down, Enter or Space open one. In a menu: Up, Down, Home and End move round its lines, Left and
-/// Right open the menu before or after, Enter or Space run the line, Escape closes the menu and
-/// leaves the keyboard on its title. F2, F3, F5, F8 and F9 work with the menus closed. True = used.
+/// Keys inside a menu opened with the mouse: Up, Down, Home and End move round its lines, Left and
+/// Right open the menu before or after, Enter or Space run the line, Escape closes the menus. The
+/// app has no shortcut of its own: with no menu open every key, F keys and Alt included, is the
+/// CPC's. True = used.
 pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
-    let modifiers = event.modifiers();
-    let alt = matches!(event.key, "AltLeft" | "AltRight");
-    let narrow = app.menu.narrow == Some(true);
-    if event.kind == KeyKind::Up {
-        if !alt || !std::mem::take(&mut app.menu.alt_alone) {
-            return false;
-        }
-        toggle_bar(app, cx, narrow);
-        return true;
-    }
     if event.kind != KeyKind::Down {
         return false;
     }
     if event.handled && matches!(event.key, "Enter" | "NumpadEnter" | "Space") {
         return false;
     }
-    if event.key == "Escape"
-        && event.handled
-        && let Some(open) = app.menu.open
-    {
-        if open == HAMBURGER {
-            leave_bar(app, cx);
-        } else {
-            enter_bar(app, cx);
-            close_menu(app, cx);
-            light_title(app, cx, open);
-        }
-        return true;
-    }
-    app.menu.alt_alone = alt && !modifiers.ctrl && !modifiers.shift && !modifiers.meta;
-    if event.key == "F10" && !modifiers.shift {
-        toggle_bar(app, cx, narrow);
-        return true;
-    }
-    if modifiers.alt && !modifiers.ctrl {
-        let Some(index) = TITLES.iter().position(|(_, k)| *k == event.key) else { return false };
-        enter_bar(app, cx);
-        open_menu(app, cx, if narrow { HAMBURGER } else { index }, true);
+    if event.key == "Escape" && event.handled && app.menu.open.is_some() {
+        leave_bar(app, cx);
         return true;
     }
     let n = TITLES.len();
     let open = app.menu.open.filter(|_| app.menu.popup.is_some_and(|p| cx.is_popup_window_open(p)));
     let Some(open) = open else {
-        let Some(t) = app.menu.bar_title else { return shortcut(app, cx, event.key) };
+        let Some(t) = app.menu.bar_title else { return false };
         match event.key {
             "ArrowLeft" => light_title(app, cx, (t + n - 1) % n),
             "ArrowRight" => light_title(app, cx, (t + 1) % n),
@@ -672,7 +654,7 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         return true;
     };
     if !matches!(event.key, "ArrowDown" | "ArrowUp" | "Home" | "End" | "ArrowLeft" | "ArrowRight" | "Enter" | "NumpadEnter" | "Space" | "Escape") {
-        return shortcut(app, cx, event.key);
+        return false;
     }
     enter_bar(app, cx);
     match event.key {
@@ -684,44 +666,11 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
                 run_line(app, cx, line);
             }
         }
-        "Escape" if open == HAMBURGER => leave_bar(app, cx),
-        "Escape" => {
-            close_menu(app, cx);
-            light_title(app, cx, open);
-        }
+        "Escape" => leave_bar(app, cx),
         key => {
             let to = step(app.menu.items.len(), app.menu.highlighted, key);
             light(app, cx, to);
         }
     }
-    true
-}
-
-/// Alt alone or F10: onto the bar (the first title lit, or the hamburger menu open), or back off it.
-fn toggle_bar(app: &mut App, cx: &mut Cx, narrow: bool) {
-    if app.menu.open.is_some() || app.menu.bar_title.is_some() {
-        leave_bar(app, cx);
-    } else if narrow {
-        enter_bar(app, cx);
-        open_menu(app, cx, HAMBURGER, true);
-    } else {
-        enter_bar(app, cx);
-        light_title(app, cx, 0);
-    }
-}
-
-/// F2, F3, F5, F8 and F9, menus open or closed.
-fn shortcut(app: &mut App, cx: &mut Cx, key: &str) -> bool {
-    let action = match key {
-        #[cfg(not(target_os = "emscripten"))]
-        "F3" => Action::InsertDisk,
-        "F2" => Action::StartDisk,
-        "F5" => Action::Reset,
-        "F8" => Action::ToggleFreeze,
-        "F9" => Action::ToggleJoystick,
-        _ => return false,
-    };
-    leave_bar(app, cx);
-    crate::run_action(app, cx, action);
     true
 }
