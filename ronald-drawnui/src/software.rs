@@ -690,7 +690,7 @@ fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
     }
     #[cfg(target_os = "emscripten")]
     {
-        let _ = (app, num, dump);
+        let _ = (num, dump);
         status(app, cx, "CPC-Power downloads work in the desktop DrawnCPC.");
     }
 }
