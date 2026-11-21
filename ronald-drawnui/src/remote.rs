@@ -273,9 +273,11 @@ fn genesis_description(row: &str) -> String {
 /// The title (the description up to its first comma, without its "by ...") and the author (after
 /// "by"); the file's name when the description starts with no name.
 fn genesis_title(text: &str, file: &str) -> (String, String) {
-    let first = text.split(", ").next().unwrap_or_default().trim();
+    // Text that opens with ASCII art (a logo, a box drawn with ¦ and -): its first real words.
+    let named = if text.starts_with(|c: char| c.is_alphanumeric() || c == '\'' || c == '"') { text } else { art_name(text).unwrap_or(text) };
+    let first = named.split(", ").next().unwrap_or_default().trim().trim_matches(['\'', '"']);
     let (mut title, mut author) = match first.split_once(" by ") {
-        Some((title, author)) => (title.trim().to_owned(), author.trim().to_owned()),
+        Some((title, author)) => (title.trim().trim_matches(['\'', '"']).to_owned(), author.trim().to_owned()),
         None => (first.to_owned(), String::new()),
     };
     if author.is_empty()
@@ -296,6 +298,18 @@ fn genesis_title(text: &str, file: &str) -> (String, String) {
         title = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_uppercase();
     }
     (title, author)
+}
+
+/// The first run of real words in text drawn with ASCII art: two words of 3 letters or more, or
+/// one of 5.
+fn art_name(text: &str) -> Option<&str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || " .,'&()!:+-".contains(c)))
+        .flat_map(|piece| piece.split("--"))
+        .map(|piece| piece.trim_matches(|c: char| c == ' ' || c == '-' || c == '.' || c == ','))
+        .find(|piece| {
+            let words: Vec<&str> = piece.split(' ').filter(|w| w.chars().filter(char::is_ascii_alphabetic).count() >= 3).collect();
+            words.len() >= 2 || words.first().is_some_and(|w| w.len() >= 5)
+        })
 }
 
 /// The first year from 1984 (the CPC's) on in the text.
@@ -327,6 +341,15 @@ pub fn html_text(html: &str) -> String {
     text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+const LATIN1_NAMES: [&str; 96] = [
+    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf", "laquo", "not", "shy", "reg", "macr",
+    "deg", "plusmn", "sup2", "sup3", "acute", "micro", "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14", "frac12", "frac34", "iquest",
+    "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil", "Egrave", "Eacute", "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml",
+    "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times", "Oslash", "Ugrave", "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig",
+    "agrave", "aacute", "acirc", "atilde", "auml", "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml", "igrave", "iacute", "icirc", "iuml",
+    "eth", "ntilde", "ograve", "oacute", "ocirc", "otilde", "ouml", "divide", "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute", "thorn", "yuml",
+];
+
 fn decode_entities(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -344,21 +367,28 @@ fn decode_entities(text: &str) -> String {
             "lt" => Some('<'),
             "gt" => Some('>'),
             "quot" => Some('"'),
-            "apos" | "#39" => Some('\''),
+            "apos" => Some('\''),
+            // A space, as the rest of the text has.
             "nbsp" => Some(' '),
-            "copy" => Some('©'),
-            "eacute" => Some('é'),
-            "egrave" => Some('è'),
-            "ecirc" => Some('ê'),
-            "agrave" => Some('à'),
-            "acirc" => Some('â'),
-            "ccedil" => Some('ç'),
-            "ocirc" => Some('ô'),
-            "ucirc" => Some('û'),
-            "icirc" => Some('î'),
-            "iuml" => Some('ï'),
-            "ugrave" => Some('ù'),
-            _ => name.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).and_then(char::from_u32),
+            "hellip" => Some('…'),
+            "lsquo" => Some('‘'),
+            "rsquo" => Some('’'),
+            "ldquo" => Some('“'),
+            "rdquo" => Some('”'),
+            "ndash" => Some('–'),
+            "mdash" => Some('—'),
+            "bull" => Some('•'),
+            "euro" => Some('€'),
+            "trade" => Some('™'),
+            _ => match name.strip_prefix('#') {
+                Some(number) => match number.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => number.parse::<u32>().ok(),
+                }
+                .and_then(char::from_u32),
+                // The Latin-1 names of HTML 4, in the order of their characters from 160 on.
+                None => LATIN1_NAMES.iter().position(|n| *n == name).and_then(|i| char::from_u32(160 + i as u32)),
+            },
         };
         match decoded {
             Some(c) => {
@@ -490,6 +520,14 @@ mod tests {
         assert_eq!(list[0].download, "https://www.genesis8bit.fr/frontend/music/acidmus2.zip");
         assert_eq!(list[1].title, "The Radical Collection volume 2", "the French text when the English is empty");
         assert_eq!((list[2].title.as_str(), list[2].author.as_str()), ("202122", "Eliot"), "no name at the start: the file's");
+        let art = |text: &str| genesis_title(text, "x.zip").0;
+        assert_eq!(art(r"_____ / ___/ \__// -------- ¦ Coders Paradise issue 1 ¦ ¦ by Steve of Wizcat ¦"), "Coders Paradise issue 1");
+        assert_eq!(art("--?- ? ¦ ¦ ?-- ¦ -- ¦ Tribal Mag issue 1 ¦ INTERNATIONAL DISCMAG"), "Tribal Mag issue 1");
+        assert_eq!(art("???? XMAS Demo ????"), "XMAS Demo");
+        assert_eq!(art("--== Asm intro 1 ==-- Amstrad CPC+ only 128Kb by Roudoudou"), "Asm intro 1");
+        assert_eq!(art("-* GET IT ->\"POPTBALLS\" *- - >SHAREWARE RELEASE<"), "POPTBALLS");
+        assert_eq!(art("'The last demo' by Fefesse and Cadet"), "The last demo");
+        assert_eq!(decode_entities("&brvbar; &Eacute;t&eacute; &#233; &#xE9; &hellip; &bogus;"), "¦ Été é é … &bogus;");
     }
 
     #[test]

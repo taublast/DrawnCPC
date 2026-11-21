@@ -1429,7 +1429,18 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
         None => names.iter().filter(|n| n.to_lowercase().ends_with(".dsk")).cloned().collect(),
     };
     if disks.is_empty() {
-        return Err("the ZIP file holds CPC files but no disk image, and DrawnCPC starts disk images only");
+        // Loose CPC files (AMSDOS headers in them): onto a data disk, as their author had them.
+        let files: Vec<(String, Vec<u8>)> = names
+            .iter()
+            .filter(|n| !n.ends_with('/') && !n.to_lowercase().ends_with(".diz"))
+            .map(|n| Some((n.rsplit('/').next().unwrap_or(n).to_owned(), zip::read(bytes, n)?)))
+            .collect::<Option<_>>()
+            .ok_or("a file in the ZIP cannot be unpacked")?;
+        if files.is_empty() {
+            return Err("the ZIP file holds no CPC file");
+        }
+        let image = crate::disk_start::data_disk(&files).ok_or("its files do not fit on one disk")?;
+        return Ok(vec![("files.dsk".into(), image)]);
     }
     disks.sort();
     disks
@@ -1888,14 +1899,23 @@ mod tests {
     }
 
     #[test]
-    fn a_zip_of_loose_files_says_it_holds_no_disk() {
+    fn a_zip_of_loose_files_becomes_a_disk() {
         let zip = include_bytes!("../tests/fixtures/loose-files.zip");
-        assert_eq!(disks_from(zip, None).err(), Some("the ZIP file holds CPC files but no disk image, and DrawnCPC starts disk images only"));
+        let disks = disks_from(zip, None).unwrap();
+        assert_eq!(disks.len(), 1, "its files go on one disk");
+        assert_eq!(crate::disk_start::start_line(&disks[0].1).as_deref(), Some("run\"GAME.BAS"));
         assert_eq!(disks_from(include_bytes!("../tests/fixtures/two-disks.zip"), None).map(|d| d.len()), Ok(2));
         // GENESIS_ZIPS=<folder of ZIPs from genesis8bit.fr>: what each gives.
         if let Ok(dir) = std::env::var("GENESIS_ZIPS") {
             for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "zip")) {
-                let got = disks_from(&std::fs::read(file.path()).unwrap(), None).map(|d| d.into_iter().map(|(n, i)| (n, i.len())).collect::<Vec<_>>());
+                let disks = disks_from(&std::fs::read(file.path()).unwrap(), None);
+                // GENESIS_DISKS=<folder>: the disks written there, to start them.
+                if let (Ok(out), Ok(disks)) = (std::env::var("GENESIS_DISKS"), &disks) {
+                    for (name, image) in disks {
+                        std::fs::write(format!("{out}/{}-{name}", file.path().file_stem().unwrap().to_string_lossy()), image).unwrap();
+                    }
+                }
+                let got = disks.map(|d| d.into_iter().map(|(n, i)| (n, i.len())).collect::<Vec<_>>());
                 eprintln!("ZIP {:?}: {got:?}", file.file_name());
             }
         }

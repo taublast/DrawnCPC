@@ -1,27 +1,72 @@
-Ronald - An Amstrad CPC Emulator
-================================
+DrawnCPC
+========
 
-Ronald is an emulator for the Amstrad CPC written in Rust. It was written as a
-way to teach myself more about both emulators and Rust. It runs a couple of
-games that I remember fondly from my childhood.
+DrawnCPC is an Amstrad CPC 6128 emulator for the desktop and the browser. It runs on the
+emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole interface with
+[DrawnUI for Rust](https://crates.io/crates/drawnui).
 
-![Ronald in workbench mode with open debugger](ronald-egui/assets/screenshot.png)
+![Ikari Warriors running in DrawnCPC](docs/game.png)
 
-## Features
+## What it does
 
-* Supports the CPC 464 and 664 models. The 6128 model is work in progress
-* Can load DSK disk images. Tape image loading is not yet supported
-* Workbench mode with extensive debugging capabilities
-* Accurate audio support (thanks to the excellent [psg](https://github.com/thedjinn/psg-rs) crate)
-* Includes a key binding editor to easily use keys not present on modern keyboards
-* Can be compiled to WebAssembly and runs in a browser
+* **Runs CPC software from disk images (DSK).** Start disk (F2) types the command that starts a disk,
+  as WinAPE's autorun does.
+* **Finds software for you.** File → From Internet… is a catalogue of thousands of CPC titles, with
+  search, a filter per source, and the same title from several places grouped into one card:
+  * the Internet Archive's CPC library,
+  * CPC-Power (searched by word),
+  * Genesis8bit's free and ex-commercial games, demos, disk zines, music, graphics and utilities,
+  * index files you add by address.
 
-Running The Emulator
---------------------
+  Play downloads the title, keeps it, puts it in drive A and starts it. A ZIP of several disks offers
+  each one. A ZIP of loose CPC files becomes a disk. On the desktop, lists and pictures are kept on disk,
+  so the catalogue opens at once and updates in the background.
+* **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire. Joystick → Assign keys…
+  maps any key; F9 switches the joystick on and off.
+* **Commands from the menu.** Run, Cat, List and Cls are typed for you, and the commands you typed are
+  kept in Recent.
+* **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Sound → Tune drive sound…).
 
-If you have Rust installed you can easily run the emulator from the command line
-using
+## Tools
 
-`cargo run --release`
+The Tools menu gives what a Multiface or a monitor gave on the real machine, each on a screen of its own:
 
-Make sure to run it from the `ronald-egui` directory to ensure the default key bindings are loaded. Otherwise you will not be able to interact with the emulator via your keyboard without setting up your own key bindings first.
+* **Freeze** (F8) stops the CPC where it stands; F8 again lets it go on.
+* **Debugger**: the Z80's registers (each can be set, each flag switched), step into (F7), over (F6)
+  and out (Shift+F7), and breakpoints on an address, on a memory read or write, or on a register value.
+* **Hex editor**: memory, RAM banks and ROMs, edited in hex or as text.
+* **Disassemble**: the code around any address; a click on a line sets a breakpoint there.
+* **Listing**: the BASIC program in memory, protected or not, as LIST would show it.
+* **CRTC, Gate Array, Disk controller**: the video chip's registers, the screen mode and palette, the
+  disk controller's state and its breakpoints.
+
+Text on these screens can be selected and copied (drag, double click, right click → Copy, Ctrl+C), and is
+read by screen readers; every control works from the keyboard.
+
+![The debugger](docs/debugger.png)
+
+## Running it
+
+Desktop (tested on Windows), from `ronald-drawnui`:
+
+```
+cargo run --release
+```
+
+Browser: `web.ps1` (or `web.sh`) builds the page into `ronald-drawnui/dist`; serve that folder over
+http. It needs emsdk's tools on PATH and `rustup target add wasm32-unknown-emscripten`. CPC-Power and
+Genesis8bit do not let a browser page read them, so the browser build lists the Internet Archive and
+added sources only.
+
+## The repository
+
+* `ronald-drawnui`: the DrawnCPC app.
+* `ronald-core`: the emulator core, from Ronald. Each change to it is on a branch of its own,
+  `core/<what it fixes>`, made from `master` as Ronald's own branches are, then merged into `drawnui`.
+* `ronald-egui`: Ronald's own egui frontend, kept as it is.
+
+## Credits
+
+The emulation core is Ronald by Marc Dominik Migge, under the MIT license (see `LICENSE`). Sound comes
+from the [psg](https://github.com/thedjinn/psg-rs) crate. Amstrad allows the CPC ROMs to be shipped with
+emulators.

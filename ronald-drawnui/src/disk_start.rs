@@ -86,6 +86,72 @@ fn directory(disk: &Disk) -> Option<Vec<File>> {
     Some(files)
 }
 
+/// A data format disk (40 tracks of 9 sectors of 512 bytes, sectors &C1 to &C9, the directory in
+/// the first 4) holding `files` (name and bytes, an AMSDOS header in them when they have one), as
+/// AMSDOS would have written them; `None` when they do not fit.
+pub fn data_disk(files: &[(String, Vec<u8>)]) -> Option<Vec<u8>> {
+    const TRACKS: usize = 40;
+    const SECTORS: usize = 9;
+    const SECTOR: usize = 512;
+    const BLOCK: usize = 1024;
+    let blocks = TRACKS * SECTORS * SECTOR / BLOCK;
+    let mut data = vec![0xE5u8; TRACKS * SECTORS * SECTOR];
+    let mut directory: Vec<[u8; 32]> = Vec::new();
+    // Blocks 0 and 1 hold the directory (64 entries).
+    let mut next = 2;
+    for (name, bytes) in files {
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        let field = |text: &str, width: usize| {
+            let mut out: Vec<u8> = text.to_uppercase().bytes().filter(|b| b.is_ascii_graphic()).take(width).collect();
+            out.resize(width, b' ');
+            out
+        };
+        let (stem, ext) = (field(stem, 8), field(ext, 3));
+        // An extent: 16 blocks, 16 KB.
+        for (extent, chunk) in bytes.chunks(16 * BLOCK).enumerate() {
+            let mut entry = [0u8; 32];
+            entry[1..9].copy_from_slice(&stem);
+            entry[9..12].copy_from_slice(&ext);
+            entry[12] = extent as u8;
+            entry[15] = chunk.len().div_ceil(128) as u8;
+            for (i, block) in chunk.chunks(BLOCK).enumerate() {
+                if next >= blocks {
+                    return None;
+                }
+                data[next * BLOCK..next * BLOCK + block.len()].copy_from_slice(block);
+                entry[16 + i] = next as u8;
+                next += 1;
+            }
+            directory.push(entry);
+        }
+    }
+    if directory.len() > 64 {
+        return None;
+    }
+    for (i, entry) in directory.iter().enumerate() {
+        data[i * 32..i * 32 + 32].copy_from_slice(entry);
+    }
+    // The image: the disk header, then each track's header and sectors (laid out in order, &C1 first).
+    let mut image = b"MV - CPCEMU Disk-File\r\nDisk-Info\r\n".to_vec();
+    image.extend(b"DrawnCPC      ");
+    image.extend([TRACKS as u8, 1]);
+    image.extend((((SECTORS * SECTOR) + 0x100) as u16).to_le_bytes());
+    image.resize(0x100, 0);
+    for track in 0..TRACKS {
+        let start = image.len();
+        image.extend(b"Track-Info\r\n");
+        image.resize(start + 0x10, 0);
+        image.extend([track as u8, 0, 0, 0, 2, SECTORS as u8, 0x4E, 0xE5]);
+        for sector in 0..SECTORS {
+            image.extend([track as u8, 0, 0xC1 + sector as u8, 2, 0, 0, 0, 0]);
+        }
+        image.resize(start + 0x100, 0);
+        let at = track * SECTORS * SECTOR;
+        image.extend(&data[at..at + SECTORS * SECTOR]);
+    }
+    Some(image)
+}
+
 fn has_sector(track: &Track, record: u8) -> bool {
     track.sector_infos.iter().any(|s| s.chrn.record == record)
 }
@@ -113,6 +179,28 @@ mod tests {
         assert_eq!(pick(&files(&[("ONE", "BAS"), ("TWO", "BAS")])), Pick::Unsure);
         assert_eq!(pick(&[]), Pick::Cpm);
     }
+
+    #[test]
+    fn a_data_disk_of_loose_files_reads_back_and_starts_its_basic_file() {
+        let header = |name: &[u8; 11], kind: u8, body: &[u8]| {
+            let mut file = vec![0u8; 128];
+            file[1..12].copy_from_slice(name);
+            file[18] = kind;
+            file.extend(body);
+            file
+        };
+        let big = header(b"GAME    BAS", 0, &vec![0x2Au8; 20_000]);
+        let image = data_disk(&[("GAME.BAS".into(), big.clone()), ("code.bin".into(), header(b"CODE    BIN", 2, &[1, 2, 3]))]).unwrap();
+        let disk = Disk::load(image.clone(), PathBuf::new()).unwrap();
+        assert_eq!(disk.tracks.len(), 40);
+        assert_eq!(directory(&disk).unwrap(), files(&[("GAME", "BAS"), ("CODE", "BIN")]));
+        assert_eq!(start_line(&image).as_deref(), Some("run\"GAME.BAS"));
+        // The file's first block is block 2: track 0, sectors &C5 and &C6.
+        let track0 = disk.tracks.iter().find(|t| t.track == 0).unwrap();
+        assert_eq!(&sector(track0, 0xC5).unwrap()[..128], &big[..128]);
+        // Too much for one disk.
+        assert!(data_disk(&[("HUGE.BIN".into(), vec![0; 180 * 1024])]).is_none());
+    }
 }
 
 #[cfg(test)]
@@ -127,4 +215,5 @@ mod real_disks {
             eprintln!("START {path}: {:?} {why:?}", super::start_line(&image));
         }
     }
+
 }

@@ -1,5 +1,6 @@
 //! Just enough ZIP to take a disk image out of a download: the central directory, and the files
-//! stored as they are or deflated (what every ZIP tool writes).
+//! stored as they are, deflated (what every ZIP tool writes) or imploded (PKZIP 1, 1989 to 1993,
+//! common in old CPC archives).
 
 /// The files of `zip` by name, or `None` when it is not a ZIP this reads.
 pub fn names(zip: &[u8]) -> Option<Vec<String>> {
@@ -18,6 +19,7 @@ pub fn read(zip: &[u8], name: &str) -> Option<Vec<u8>> {
     let bytes = match entry.method {
         0 => data.to_vec(),
         8 => miniz_oxide::inflate::decompress_to_vec(data).ok()?,
+        6 => explode(data, entry.size, entry.flags)?,
         _ => return None,
     };
     (bytes.len() == entry.size).then_some(bytes)
@@ -26,6 +28,7 @@ pub fn read(zip: &[u8], name: &str) -> Option<Vec<u8>> {
 struct Entry {
     name: String,
     method: u16,
+    flags: u16,
     compressed: usize,
     size: usize,
     local_header: usize,
@@ -55,6 +58,7 @@ fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
         list.push(Entry {
             name,
             method: u16le(zip, at + 10)?,
+            flags: u16le(zip, at + 8)?,
             compressed: u32le(zip, at + 20)? as usize,
             size: u32le(zip, at + 24)? as usize,
             local_header: u32le(zip, at + 42)? as usize,
@@ -62,6 +66,111 @@ fn entries(zip: &[u8]) -> Option<Vec<Entry>> {
         at += 46 + name_length + u16le(zip, at + 30)? as usize + u16le(zip, at + 32)? as usize;
     }
     Some(list)
+}
+
+/// The bits of imploded data, the lowest bit of each byte first.
+struct Bits<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl Bits<'_> {
+    fn bit(&mut self) -> Option<u32> {
+        let byte = *self.data.get(self.at / 8)?;
+        let bit = (byte >> (self.at % 8)) & 1;
+        self.at += 1;
+        Some(bit as u32)
+    }
+
+    /// `count` bits as a number, the first one read the lowest.
+    fn number(&mut self, count: u32) -> Option<u32> {
+        (0..count).try_fold(0, |n, i| Some(n | self.bit()? << i))
+    }
+}
+
+/// A Shannon-Fano tree of implode: by code length, the codes and their symbols.
+struct Tree {
+    codes: Vec<std::collections::HashMap<u32, u16>>,
+}
+
+impl Tree {
+    /// The tree stored at the reader: a count of bytes, then per byte a run of symbols that share
+    /// a code length (low 4 bits: the length - 1; high 4 bits: how many - 1). The codes follow
+    /// APPNOTE 5.3.6: by length, the longest first, counted down from the top of 16 bits.
+    fn read(bits: &mut Bits, symbols: usize) -> Option<Tree> {
+        let bytes = bits.number(8)? + 1;
+        let mut lengths = Vec::with_capacity(symbols);
+        for _ in 0..bytes {
+            let byte = bits.number(8)?;
+            for _ in 0..(byte >> 4) + 1 {
+                lengths.push((byte & 0xF) + 1);
+            }
+        }
+        if lengths.len() != symbols {
+            return None;
+        }
+        let mut order: Vec<usize> = (0..symbols).collect();
+        order.sort_by_key(|&s| (lengths[s], s));
+        let mut codes = vec![std::collections::HashMap::new(); 17];
+        let (mut code, mut increment, mut last) = (0u32, 0u32, 0u32);
+        for &symbol in order.iter().rev() {
+            code = code.wrapping_add(increment) & 0xFFFF;
+            if lengths[symbol] != last {
+                last = lengths[symbol];
+                increment = 1 << (16 - last);
+            }
+            codes[last as usize].insert(code >> (16 - last), symbol as u16);
+        }
+        Some(Tree { codes })
+    }
+
+    /// The next symbol: its code's bits come highest first.
+    fn decode(&self, bits: &mut Bits) -> Option<u16> {
+        let mut value = 0;
+        for length in 1..=16 {
+            value = value << 1 | bits.bit()?;
+            if let Some(&symbol) = self.codes[length].get(&value) {
+                return Some(symbol);
+            }
+        }
+        None
+    }
+}
+
+/// Imploded `data` unpacked to `size` bytes (APPNOTE 5.3). Flag bit 1: an 8 KB window (else 4 KB);
+/// bit 2: literals coded by a tree of their own (else stored as bytes).
+fn explode(data: &[u8], size: usize, flags: u16) -> Option<Vec<u8>> {
+    let (big_window, literal_tree) = (flags & 2 != 0, flags & 4 != 0);
+    let mut bits = Bits { data, at: 0 };
+    let literals = if literal_tree { Some(Tree::read(&mut bits, 256)?) } else { None };
+    let lengths = Tree::read(&mut bits, 64)?;
+    let distances = Tree::read(&mut bits, 64)?;
+    let low_bits = if big_window { 7 } else { 6 };
+    let shortest = if literal_tree { 3 } else { 2 };
+    let mut out = Vec::with_capacity(size);
+    while out.len() < size {
+        if bits.bit()? == 1 {
+            let byte = match &literals {
+                Some(tree) => tree.decode(&mut bits)? as u8,
+                None => bits.number(8)? as u8,
+            };
+            out.push(byte);
+        } else {
+            let low = bits.number(low_bits)?;
+            let distance = ((distances.decode(&mut bits)? as u32) << low_bits | low) as usize + 1;
+            let mut length = lengths.decode(&mut bits)? as usize;
+            if length == 63 {
+                length += bits.number(8)? as usize;
+            }
+            length += shortest;
+            for _ in 0..length.min(size - out.len()) {
+                // Before the start of the file: zeros.
+                let byte = out.len().checked_sub(distance).map_or(0, |at| out[at]);
+                out.push(byte);
+            }
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -77,5 +186,19 @@ mod tests {
         assert!(dsk.starts_with(b"MV - CPC") && dsk.len() == 4096);
         assert!(read(zip, "missing").is_none());
         assert!(names(b"not a zip").is_none());
+    }
+
+    /// IMPLODED_ZIP=<a ZIP of imploded files> IMPLODED_FILES=<the same files unpacked by another
+    /// tool>: every file comes out the same.
+    #[test]
+    fn unpacks_imploded_files_as_pkzip_did() {
+        let (Ok(zip), Ok(dir)) = (std::env::var("IMPLODED_ZIP"), std::env::var("IMPLODED_FILES")) else { return };
+        let zip = std::fs::read(zip).unwrap();
+        let list = entries(&zip).unwrap();
+        assert!(list.iter().any(|e| e.method == 6), "no imploded file in that ZIP");
+        for entry in list {
+            let expected = std::fs::read(format!("{dir}/{}", entry.name)).unwrap();
+            assert_eq!(read(&zip, &entry.name).as_deref(), Some(expected.as_slice()), "{} (method {}, flags {})", entry.name, entry.method, entry.flags);
+        }
     }
 }

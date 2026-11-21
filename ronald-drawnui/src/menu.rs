@@ -155,6 +155,9 @@ fn all_entries(app: &App) -> Vec<Entry> {
 
 #[derive(Default)]
 pub struct MenuState {
+    /// The menu of selected page text (Copy), while it is open.
+    pub text_popup: Option<PopupId>,
+    pub text_copy: Handle<SkiaShape>,
     pub titles: [Handle<SkiaShape>; 6],
     pub hamburger: Handle<SkiaShape>,
     /// The row of titles, the hamburger and the disk status: one set shows, by the window's width.
@@ -556,6 +559,56 @@ pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
     if app.menu.popup == Some(id) {
         app.menu.popup = None;
         leave_bar(app, cx);
+    }
+    if app.menu.text_popup == Some(id) {
+        app.menu.text_popup = None;
+    }
+}
+
+/// The menu of selected text on a page, where the right click was (or at the text, from the Menu
+/// key): Copy puts the selection on the clipboard, as Ctrl+C does.
+pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: ControlId) {
+    if let Some(open) = app.menu.text_popup.take() {
+        cx.close_popup_window(open);
+    }
+    let mut copy = Handle::<SkiaShape>::default();
+    let line = SkiaShape::new()
+        .corner_radius(6)
+        .fill_x()
+        .padding((12, 7))
+        .stroke_width(1)
+        .accessibility_role(Aria::MENU_ITEM)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("Copy")
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(HIGHLIGHT) } else { Color::TRANSPARENT }))
+        .on_tapped(move |_me, app: &mut App, cx| {
+            let page = cx.selected_text();
+            let text = if page.is_empty() { cx.find::<SkiaLabel>(label).map(|l| l.selected_text()).unwrap_or_default() } else { page };
+            cx.set_clipboard(text);
+            if let Some(open) = app.menu.text_popup.take() {
+                cx.close_popup_window(open);
+            }
+        })
+        .children((
+            SkiaLabel::new("Copy").font_size(14).text_color(Color::new(TEXT)).max_lines(1).accessibility_role(Aria::PRESENTATION),
+            SkiaLabel::new("Ctrl+C").font_size(13).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::End).accessibility_role(Aria::PRESENTATION),
+        ))
+        .assign(&mut copy);
+    let panel = SkiaShape::new()
+        .corner_radius(8)
+        .background_color(Color::new(PANEL))
+        .stroke_color(Color::new(EDGE))
+        .stroke_width(1.5)
+        .width_request(180)
+        .padding(4)
+        .accessibility_role(Aria::MENU)
+        .accessibility_label("Text")
+        .children(SkiaStack::new().spacing(0).children((line,)));
+    app.menu.text_popup = Some(cx.open_popup_window(panel, menu.location, menu_window()));
+    app.menu.text_copy = copy;
+    // From the keyboard, the keyboard goes to Copy (once the window has its layout).
+    if menu.source == ContextMenuSource::Keyboard {
+        cx.postpone_before_draw(move |_app: &mut App, cx| cx.focus(Some(copy)));
     }
 }
 

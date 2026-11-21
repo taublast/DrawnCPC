@@ -445,9 +445,16 @@ pub(crate) fn caption(text: &str) -> Build<SkiaLabel> {
 }
 
 /// Text of a page: read by screen readers and selectable with the mouse (drag, double click,
-/// Ctrl+A, Ctrl+C) or a long press.
+/// Ctrl+A, Ctrl+C) or a long press; a right click or the Menu key on selected text opens Copy.
 pub(crate) fn page_text(text: impl Into<String>) -> Build<SkiaLabel> {
-    SkiaLabel::new(text).accessibility_text_selectable(true)
+    SkiaLabel::new(text).accessibility_text_selectable(true).on_context_menu(|me, app: &mut App, cx, menu| {
+        // Nothing selected: no menu.
+        if me.selected_text().is_empty() && cx.selected_text().is_empty() {
+            return false;
+        }
+        crate::menu::open_copy_menu(app, cx, menu, me.id());
+        true
+    })
 }
 
 /// The address field of the memory and code views: the view follows what is typed.
@@ -659,6 +666,24 @@ mod tests {
         run_ms(h, 500.0);
     }
 
+    /// A right click as the desktop sends it, without waiting for the CPC to stop (it never does).
+    fn right_click_at(h: &mut drawnui::testing::Headless<App>, x: f32, y: f32) -> bool {
+        let t = h.time_ms();
+        h.ui.pointer_button(drawnui::PointerKind::Down, drawnui::MouseButton::Right, x, y, t);
+        h.frame();
+        h.ui.pointer_button(drawnui::PointerKind::Up, drawnui::MouseButton::Right, x, y, t + 50.0);
+        let taken = h.ui.context_menu(x, y, drawnui::ContextMenuSource::Mouse, t + 50.0);
+        run_ms(h, 50.0);
+        taken
+    }
+
+    fn click_at(h: &mut drawnui::testing::Headless<App>, x: f32, y: f32) {
+        let t = h.time_ms();
+        h.ui.pointer(drawnui::PointerKind::Down, x, y, t);
+        h.ui.pointer(drawnui::PointerKind::Up, x, y, t + 50.0);
+        run_ms(h, 40.0);
+    }
+
     /// Runs line `item` of the Tools menu: 0 Freeze, 5 Hex editor, 6 Disassemble, 7 Listing.
     fn act(h: &mut drawnui::testing::Headless<App>, item: usize) {
         click(h, h.ui.state.menu.titles[crate::menu::TOOLS_MENU]);
@@ -688,6 +713,26 @@ mod tests {
         assert_eq!(listing_text(&mut h.ui.state), expected);
         act(&mut h, 7);
         shot(&mut h, "tools_listing");
+        // A word selected with a double click; a right click on it opens Copy, which copies it.
+        let body = h.ui.state.tools.body;
+        let at = h.rect(body);
+        let (x, y) = (at.left + 40.0, at.top + 8.0);
+        h.ui.state.menu.text_popup = None;
+        assert!(!right_click_at(&mut h, x, y) || h.ui.state.menu.text_popup.is_none(), "a menu with nothing selected");
+        click_at(&mut h, x, y);
+        click_at(&mut h, x, y);
+        run_ms(&mut h, 50.0);
+        let word = h.ui.tree.find::<SkiaLabel>(body).unwrap().selected_text();
+        assert!(!word.is_empty(), "the double click selected nothing");
+        right_click_at(&mut h, x, y);
+        run_ms(&mut h, 50.0);
+        assert!(h.ui.state.menu.text_popup.is_some(), "no Copy menu on selected text");
+        shot(&mut h, "tools_copy_menu");
+        let copy = h.ui.state.menu.text_copy;
+        click(&mut h, copy);
+        run_ms(&mut h, 50.0);
+        assert_eq!(h.take_clipboard().as_deref(), Some(word.as_str()));
+        assert!(h.ui.state.menu.text_popup.is_none(), "the menu stays open after Copy");
     }
 
     #[test]

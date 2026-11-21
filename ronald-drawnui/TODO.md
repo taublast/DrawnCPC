@@ -53,8 +53,6 @@ Found while building the first version; none of it blocks the main path.
 - Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.
 - Selectable text: two fast clicks on a disassembly line are a double click (selects a word), so the second click does not toggle the breakpoint; single clicks a moment apart do. Check whether drawnui should still deliver the tap there.
 - Genesis8bit (2026-11-21): about 1,500 titles from 8 pages (free and ex-commercial games, demos, disk zines, music, graphics, utilities, programming; the "conversions" page is PC remakes, left out). No screenshots there: those cards show the title in the CPC's yellow on blue. Open:
-  - ZIPs that hold loose CPC files (BAS / BIN) and no DSK: build a data disk from them so they start too (3oeufs.zip is one).
-  - Some ZIPs are packed with PKZIP 1's "implode" (method 6): the ZIP reader unpacks stored and deflate only.
   - 8 LZH archives are left out (no LZH reader).
   - Desktop only (its pages answer no browser page: no CORS).
 - Other sites from Genesis8bit's links, checked 2026-11-21, none a disk source to list as is: CPCRulez (reviews and articles), Memory Full (its productions link to pouet.net), Amstrad Power / AUA / Octoate (news posts), CPC Game Reviews (reviews and screenshots; downloads link to CPC-Power), acpc.me (books and magazines; about 95 DSKs among user contributions), Amstrad ESP and CPCWiki (Cloudflare check), CPCMANIA (refuses scripts). Ideas: pouet.net (demos, has a JSON API) as a demo source; CPC Game Reviews as screenshots and reviews for titles of other sources.
