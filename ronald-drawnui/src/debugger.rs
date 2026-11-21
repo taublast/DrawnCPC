@@ -61,6 +61,9 @@ pub struct Debugger {
     inputs: HashMap<&'static str, String>,
     /// What stopped the CPC last, until it runs again.
     pub stopped: Option<String>,
+    /// The flag buttons and the F they show.
+    flags: Vec<Handle<SkiaButton>>,
+    flags_shown: Option<u8>,
 }
 
 /// Which breakpoints a screen lists: the debugger all of them, a chip screen its own.
@@ -108,7 +111,6 @@ fn columns(text: String) -> String {
 
 fn cpu_text(v: &CpuDebugView) -> String {
     let pair = |h: u8, l: u8| u16::from_be_bytes([h, l]);
-    let flags: String = "SZ5H3PNC".chars().enumerate().map(|(i, c)| if v.register_f & (0x80 >> i) != 0 { c } else { '·' }).collect();
     let mode = match v.interrupt_mode {
         InterruptMode::Mode0 => 0,
         InterruptMode::Mode1 => 1,
@@ -120,7 +122,7 @@ fn cpu_text(v: &CpuDebugView) -> String {
          DE  {:04X}    DE' {:04X}    I   {:02X}      IM  {mode}\n\
          HL  {:04X}    HL' {:04X}    R   {:02X}      IFF {}/{}\n\
          \n\
-         Flags  {flags}    Halted {}    Interrupt asked {}",
+         Halted {}    Interrupt asked {}",
         pair(v.register_a, v.register_f),
         pair(v.shadow_register_a, v.shadow_register_f),
         pair(v.register_ixh, v.register_ixl),
@@ -257,6 +259,20 @@ pub fn tick(app: &mut App, cx: &mut Cx, view: View) {
             cx.add_child(parent, breakpoint_row(id, text, on));
         }
     }
+    if view == View::Cpu {
+        let f = app.driver.debug_view().cpu.register_f;
+        if app.debugger.flags_shown != Some(f) {
+            app.debugger.flags_shown = Some(f);
+            for ((bit, ..), handle) in FLAGS.iter().zip(app.debugger.flags.clone()) {
+                let on = f & bit != 0;
+                if let Some(mut b) = cx.get_mut(handle) {
+                    b.set_background_color(Color::new(if on { tools::SELECTED } else { tools::BUTTON }));
+                    b.set_stroke_color(if on { Color::new(tools::ACCENT) } else { Color::TRANSPARENT });
+                    b.set_accessibility_is_pressed(Some(on));
+                }
+            }
+        }
+    }
     if view == View::GateArray {
         let pens = app.driver.debug_view().gate_array.pen_colors.clone();
         if pens != app.debugger.swatches_shown {
@@ -331,10 +347,17 @@ fn add(app: &mut App, cx: &mut Cx, breakpoint: Option<AnyBreakpoint>, error: &st
     }
 }
 
-/// A register breakpoint from a name as people write it: A, HL, PC, BC' (the shadow set).
-fn register_breakpoint(name: &str, value: Option<u32>) -> Option<AnyBreakpoint> {
+/// A Z80 register as people write it: A, HL, PC, BC' (the shadow set).
+#[derive(Clone, Copy)]
+enum Reg {
+    Byte(Register8),
+    Pair(Register16),
+    Shadow(Register16),
+}
+
+fn parse_register(name: &str) -> Option<Reg> {
     let name = name.trim().to_ascii_uppercase();
-    let r16 = |n: &str| match n {
+    let pair = |n: &str| match n {
         "AF" => Some(Register16::AF),
         "BC" => Some(Register16::BC),
         "DE" => Some(Register16::DE),
@@ -346,21 +369,12 @@ fn register_breakpoint(name: &str, value: Option<u32>) -> Option<AnyBreakpoint> 
         _ => None,
     };
     if let Some(base) = name.strip_suffix('\'') {
-        let register = r16(base).filter(|r| matches!(r, Register16::AF | Register16::BC | Register16::DE | Register16::HL))?;
-        let value = match value {
-            Some(v) => Some(u16::try_from(v).ok()?),
-            None => None,
-        };
-        return Some(AnyBreakpoint::cpu_shadow_register16_breakpoint(register, value));
+        return pair(base).filter(|r| matches!(r, Register16::AF | Register16::BC | Register16::DE | Register16::HL)).map(Reg::Shadow);
     }
-    if let Some(register) = r16(&name) {
-        let value = match value {
-            Some(v) => Some(u16::try_from(v).ok()?),
-            None => None,
-        };
-        return Some(AnyBreakpoint::cpu_register16_breakpoint(register, value));
+    if let Some(register) = pair(&name) {
+        return Some(Reg::Pair(register));
     }
-    let register = match name.as_str() {
+    Some(Reg::Byte(match name.as_str() {
         "A" => Register8::A,
         "F" => Register8::F,
         "B" => Register8::B,
@@ -376,12 +390,77 @@ fn register_breakpoint(name: &str, value: Option<u32>) -> Option<AnyBreakpoint> 
         "IYH" => Register8::IYH,
         "IYL" => Register8::IYL,
         _ => return None,
-    };
-    let value = match value {
-        Some(v) => Some(u8::try_from(v).ok()?),
-        None => None,
-    };
-    Some(AnyBreakpoint::cpu_register8_breakpoint(register, value))
+    }))
+}
+
+/// A register breakpoint: the register written, with `value` when given.
+fn register_breakpoint(name: &str, value: Option<u32>) -> Option<AnyBreakpoint> {
+    Some(match parse_register(name)? {
+        Reg::Byte(r) => AnyBreakpoint::cpu_register8_breakpoint(r, value.map(u8::try_from).transpose().ok()?),
+        Reg::Pair(r) => AnyBreakpoint::cpu_register16_breakpoint(r, value.map(u16::try_from).transpose().ok()?),
+        Reg::Shadow(r) => AnyBreakpoint::cpu_shadow_register16_breakpoint(r, value.map(u16::try_from).transpose().ok()?),
+    })
+}
+
+/// Sets register `name` to `value` (hex): false when either is not right.
+fn set_register(app: &mut App, name: &str, value: &str) -> bool {
+    let (Some(register), Some(value)) = (parse_register(name), parse_hex(value)) else { return false };
+    match register {
+        Reg::Byte(r) => match u8::try_from(value) {
+            Ok(v) => app.driver.set_register8(r, v),
+            Err(_) => return false,
+        },
+        Reg::Pair(r) => match u16::try_from(value) {
+            Ok(v) => app.driver.set_register16(r, v),
+            Err(_) => return false,
+        },
+        Reg::Shadow(r) => match u16::try_from(value) {
+            Ok(v) => app.driver.set_shadow_register16(r, v),
+            Err(_) => return false,
+        },
+    }
+    true
+}
+
+/// The flags one can switch: their bit in F and name.
+const FLAGS: [(u8, &str, &str); 6] = [(0x80, "S", "Sign"), (0x40, "Z", "Zero"), (0x10, "H", "Half carry"), (0x04, "P/V", "Parity / overflow"), (0x02, "N", "Subtract"), (0x01, "C", "Carry")];
+
+/// The flag buttons, lit for the flags set in F.
+fn flag_buttons(app: &mut App) -> Build<SkiaLayout> {
+    let f = app.driver.debug_view().cpu.register_f;
+    app.debugger.flags = vec![Handle::default(); FLAGS.len()];
+    app.debugger.flags_shown = Some(f);
+    let mut children: Vec<Detached> = vec![caption("Flags").into()];
+    for ((bit, name, long), handle) in FLAGS.iter().zip(app.debugger.flags.iter_mut()) {
+        let (bit, on) = (*bit, f & *bit != 0);
+        children.push(
+            SkiaButton::new(*name)
+                .font_size(13)
+                .font_family(MONO)
+                .text_color(Color::new(TEXT))
+                .background_color(Color::new(if on { tools::SELECTED } else { tools::BUTTON }))
+                .stroke_color(if on { Color::new(tools::ACCENT) } else { Color::TRANSPARENT })
+                .stroke_width(1)
+                .corner_radius(6)
+                .height_request(30)
+                .width_request(60)
+                .accessibility_role(Aria::SWITCH)
+                .accessibility_label(format!("{long} flag"))
+                .accessibility_is_pressed(Some(on))
+                .tooltip(format!("{long}: click to switch"))
+                .on_hovered(move |me, app: &mut App, _cx, hover| {
+                    let on = app.debugger.flags_shown.is_some_and(|f| f & bit != 0);
+                    me.set_background_color(Color::new(if on { tools::SELECTED } else if hover { crate::menu::BUTTON_HOVER } else { tools::BUTTON }));
+                })
+                .on_tapped(move |_me, app: &mut App, _cx| {
+                    let f = app.driver.debug_view().cpu.register_f;
+                    app.driver.set_register8(Register8::F, f ^ bit);
+                })
+                .assign(handle)
+                .into(),
+        );
+    }
+    row(children)
 }
 
 /// A PC breakpoint at `address` (the CPC stops before running the instruction there): added,
@@ -478,6 +557,7 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
     app.debugger.status_shown = status_text(app);
     app.debugger.list_shown = None;
     app.debugger.swatches_shown.clear();
+    app.debugger.flags_shown = None;
     let mut rows: Vec<Detached> = Vec::new();
     if view == View::Cpu {
         rows.push(
@@ -506,6 +586,26 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
             .assign(&mut app.debugger.values)
             .into(),
     );
+    if view == View::Cpu {
+        rows.push(flag_buttons(app).into());
+        rows.push(
+            row(vec![
+                caption("Set").into(),
+                input(app, "set_reg", "Register to set: A, HL, PC, BC' and so on", "HL", 120.0).into(),
+                input(app, "set_value", "New value, in hex", "&4000", 90.0).into(),
+                button("Set", "Puts the value in the register", |app: &mut App, cx| {
+                    let (name, value) = (text_of(app, "set_reg"), text_of(app, "set_value"));
+                    if set_register(app, &name, &value) {
+                        set_note(app, cx, &format!("{} set to {}.", name.trim().to_ascii_uppercase(), value.trim()));
+                    } else {
+                        set_note(app, cx, "Type a register (A to L, I, R, IXH to IYL, AF to PC, AF' to HL') and a value in hex that fits it.");
+                    }
+                })
+                .into(),
+            ])
+            .into(),
+        );
+    }
     if view == View::GateArray {
         rows.push(section("Palette").into());
         rows.push(palette(app).into());
@@ -785,6 +885,23 @@ mod tests {
         run_ms(&mut h, 200.0);
         assert!(h.ui.state.tools.frozen, "step out did not stop");
 
+        // The screen's Freeze button reads Resume while frozen, whatever froze it.
+        let freeze = h.ui.state.tools.freeze_button;
+        assert_eq!(h.ui.tree.find::<SkiaButton>(freeze).unwrap().p.text, "Resume (F8)");
+        // A register set and a flag switched while frozen show at once.
+        assert!(set_register(&mut h.ui.state, "hl", "&4321"));
+        assert!(set_register(&mut h.ui.state, "bc'", "1234"));
+        assert!(!set_register(&mut h.ui.state, "a", "&100"));
+        let zero = h.ui.state.debugger.flags[1];
+        let f = h.ui.state.driver.debug_view().cpu.register_f;
+        click(&mut h, zero);
+        run_ms(&mut h, 100.0);
+        let v = h.ui.state.driver.debug_view().cpu.clone();
+        assert_eq!(u16::from_be_bytes([v.register_h, v.register_l]), 0x4321);
+        assert_eq!(u16::from_be_bytes([v.shadow_register_b, v.shadow_register_c]), 0x1234);
+        assert_eq!(v.register_f, f ^ 0x40);
+        assert!(h.ui.state.debugger.values_shown.replace(GAP, " ").contains("HL  4321"), "{}", h.ui.state.debugger.values_shown);
+
         // The breakpoint off and the CPC on again: it runs.
         toggle_pc_breakpoint(&mut h.ui.state, 0x0038);
         assert!(pc_breakpoints(&mut h.ui.state).is_empty());
@@ -823,6 +940,13 @@ mod tests {
         h.type_text("5A");
         run_ms(&mut h, 100.0);
         assert_eq!(h.ui.state.driver.peek(0x0000), before, "typing in a read-only view wrote RAM");
+        run_ms(&mut h, 600.0);
+        // The source shown is lit, the others not.
+        for (source, b) in h.ui.state.tools.sources.clone() {
+            let selected = source == crate::tools::Source::Cpu;
+            let bg = h.ui.tree.base(b).and_then(|b| b.p.background_color);
+            assert_eq!(bg == Some(Color::new(crate::tools::SELECTED)), selected, "source button look");
+        }
         shot(&mut h, "debugger_hex_rom");
     }
 

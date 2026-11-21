@@ -18,9 +18,9 @@ const EDGE: u32 = 0xFF3B4256;
 const TEXT: u32 = 0xFFE7EAF3;
 const MUTED: u32 = 0xFF9AA1B5;
 pub(crate) const ACCENT: u32 = 0xFF6EA8FE;
-const SELECTED: u32 = 0xFF1E3A66;
+pub(crate) const SELECTED: u32 = 0xFF1E3A66;
 const HOVER_ROW: u32 = 0xFF2B3042;
-const BUTTON: u32 = 0xFF2B3042;
+pub(crate) const BUTTON: u32 = 0xFF2B3042;
 const FIELD: u32 = 0xFF1A1D27;
 const BADGE: u32 = 0xE61E3A66;
 pub const MONO: &str = "Mono";
@@ -81,7 +81,10 @@ pub struct Tools {
     /// The tool screen showing; `None` while the CPC shows.
     pub view: Option<View>,
     address_field: Handle<SkiaEditor>,
-    freeze_button: Handle<SkiaButton>,
+    pub(crate) freeze_button: Handle<SkiaButton>,
+    /// The Freeze button's state shown: set from the frame, as the button's own tap cannot reach
+    /// it (a control is out of the tree while its handler runs).
+    freeze_shown: Option<bool>,
     /// Where the memory or code view starts.
     address: u16,
     body: Handle<SkiaLabel>,
@@ -193,6 +196,13 @@ pub(crate) fn set_note(app: &App, cx: &mut Cx, text: &str) {
 
 /// Every frame: the open view follows the CPC (memory and code change as it runs).
 pub fn tick(app: &mut App, cx: &mut Cx) {
+    if app.tools.view.is_some()
+        && app.tools.freeze_shown != Some(app.tools.frozen)
+        && let Some(mut button) = cx.get_mut(app.tools.freeze_button)
+    {
+        button.set_text(freeze_text(app.tools.frozen));
+        app.tools.freeze_shown = Some(app.tools.frozen);
+    }
     match app.tools.view {
         Some(View::Memory) => hex_tick(app, cx),
         Some(View::Code) => code_tick(app, cx),
@@ -318,7 +328,14 @@ fn source_row(app: &mut App) -> Build<SkiaLayout> {
                     let on = app.tools.source == source;
                     me.set_background_color(Color::new(if on { SELECTED } else if hover { BUTTON_HOVER } else { BUTTON }));
                 })
-                .on_tapped(move |_me, app: &mut App, cx| set_source(app, cx, source))
+                // The tapped button is out of the tree while its handler runs: it takes its look
+                // through `me`, the others through their handles.
+                .on_tapped(move |me, app: &mut App, cx| {
+                    me.set_background_color(Color::new(SELECTED));
+                    me.set_stroke_color(Color::new(ACCENT));
+                    me.set_accessibility_is_pressed(Some(true));
+                    set_source(app, cx, source);
+                })
                 .assign(handle)
                 .into()
         })
@@ -348,9 +365,6 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
     app.apply_paused();
     if let Some(mut badge) = cx.get_mut(app.tools.badge) {
         badge.set_is_visible(frozen);
-    }
-    if let Some(mut button) = cx.get_mut(app.tools.freeze_button) {
-        button.set_text(freeze_text(frozen));
     }
     // The code view goes to where the CPC stopped.
     if frozen && app.tools.view == Some(View::Code) {
@@ -496,12 +510,13 @@ pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
 /// The screen of `view`, built by the shell when it is navigated to.
 fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     app.tools.view = Some(view);
+    app.tools.freeze_shown = Some(app.tools.frozen);
     let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| title);
     let hint = match view {
         View::Memory => "Click a byte or use the arrows, then type hex digits to change it; Tab switches to the text. Changed bytes show in blue.",
         View::Code => "Click a line to set or clear a breakpoint (●). ▶ marks where the CPC stands while frozen. The mouse wheel scrolls.",
         View::Listing => "The program in memory, protected or not.",
-        View::Cpu => "The Z80's registers. Step while frozen; the CPC stops by itself at a breakpoint.",
+        View::Cpu => "The Z80's registers: set any, click a flag to switch it. Step while frozen; the CPC stops by itself at a breakpoint.",
         View::Crtc => "The video chip: its 18 registers, where it is in the frame, its signals.",
         View::GateArray => "Screen mode, the inks and the interrupts the Gate Array makes.",
         View::Fdc => "The disk controller: its phase, the command it runs and its bytes.",

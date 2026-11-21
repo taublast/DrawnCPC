@@ -293,6 +293,10 @@ fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
     run_ms(&mut h, 40.0);
     assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
     assert_eq!(h.ui.state.joystick.map("ShiftRight"), None);
+    // The button shows the new key and no longer waits for one.
+    let button = h.ui.tree.find::<SkiaButton>(fire).unwrap();
+    assert_eq!(button.p.text, crate::joystick::key_label("Space"));
+    assert_eq!(h.ui.tree.base(fire).and_then(|b| b.p.background_color), Some(Color::new(0xFF2B3042)));
     // Escape while a key waits keeps the old one and leaves the panel open.
     click(&mut h, fire);
     h.ui.key(KeyKind::Down, "Escape", "", Modifiers::default(), false);

@@ -181,11 +181,23 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
                     .on_tapped(move |me, app: &mut App, cx| {
                         app.joystick.capturing = Some(i);
                         refresh(app, cx);
+                        // Out of the tree while its handler runs: refresh cannot reach this one.
+                        me.set_background_color(Color::new(SELECTED));
+                        me.set_stroke_color(Color::new(ACCENT));
                         // The next key comes to this button, before the canvas's navigation, so
                         // Tab, Escape or an arrow can be picked too.
                         cx.focus(Some(me.id()));
                     })
-                    .on_key_down(move |_me, app: &mut App, cx, event| capture(app, cx, i, event))
+                    .on_key_down(move |me, app: &mut App, cx, event| {
+                        let used = capture(app, cx, i, event);
+                        // Out of the tree while its handler runs: refresh cannot reach this one.
+                        if used {
+                            me.set_text(button_text(app, i));
+                            me.set_background_color(Color::new(BUTTON));
+                            me.set_stroke_color(Color::TRANSPARENT);
+                        }
+                        used
+                    })
                     .assign(&mut handle),
             ));
             buttons.push(handle);
