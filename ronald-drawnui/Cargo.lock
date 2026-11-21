@@ -2345,6 +2345,7 @@ dependencies = [
  "ronald-core",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]

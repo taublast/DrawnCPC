@@ -21,6 +21,9 @@ drawnui-audio = { git = "file:///C:/Dev/Cases/GitHub/DrawnUi.Rust", rev = "f55a2
 # The native file dialog (Insert disk). The browser build has none yet.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 rfd = "0.17"
+# CPC-Power's download check (a session cookie and a form): already in the build through
+# drawnui's http feature.
+ureq = "3.5"
 
 [build-dependencies]
 embed-resource = "3"

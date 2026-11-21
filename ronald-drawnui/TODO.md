@@ -50,9 +50,11 @@ Found while building the first version; none of it blocks the main path.
   stripes instead of its screens. Repro: RONALD_START_DISK=<their DSK> with the start_disk test;
   compare with the author's screenshots in each ZIP (emulator-repro skill). Their ZIPs:
   usebox.net/jjm/<name>/<name>.zip.
-- Software: more titles for the built-in source (free-to-share homebrew and author-freed games with
-  a direct download; demos from scene.org once Demozoo access is sorted, its API now needs an
-  account). Mojon Twins and most itch.io releases have no stable direct link.
+- Software sources not built in yet: itch.io answers 429 to anything but a browser (its API needs
+  a key of an itch account), Demozoo sits behind a Cloudflare browser check and its API now needs an
+  account. Both would need such an account or key.
+- Software: CPC-Power's download check (letters to type) is shown in the app; its descriptions are
+  in French (the site's own text). Its pages answer no browser page (CORS): desktop only.
 - Software: in the browser, downloads work only from sites that allow it (CORS; GitHub does,
   usebox.net and sean.co.uk do not): those titles say so and offer the author's page.
 - Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.

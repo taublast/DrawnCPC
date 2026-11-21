@@ -10,6 +10,7 @@ mod joystick;
 mod keys;
 mod menu;
 mod screen;
+mod remote;
 mod software;
 mod sound;
 mod tools;

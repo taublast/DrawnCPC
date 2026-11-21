@@ -1,0 +1,407 @@
+//! The big CPC archives as Software sources: the Internet Archive's CPC software library (its
+//! search and metadata API) and CPC-Power (its pages, read as a browser shows them: one page for
+//! each thing the user does, never a crawl). DrawnCPC only points at what they carry.
+
+use crate::software::{Details, Dump, Entry, Remote};
+
+// ---------------------------------------------------------------- the Internet Archive
+
+/// Titles a search page of the Internet Archive gives (its most).
+pub const ARCHIVE_PAGE: usize = 1000;
+
+pub fn archive_search_url(page: usize) -> String {
+    format!(
+        "https://archive.org/advancedsearch.php?q=collection%3Asoftwarelibrary_cpc&fl%5B%5D=identifier&fl%5B%5D=title&sort%5B%5D=identifier+asc&rows={ARCHIVE_PAGE}&page={page}&output=json"
+    )
+}
+
+pub fn archive_metadata_url(id: &str) -> String {
+    format!("https://archive.org/metadata/{id}")
+}
+
+pub fn archive_thumbnail(id: &str) -> String {
+    format!("https://archive.org/services/img/{id}")
+}
+
+/// A search page: how many titles the collection holds, and this page's.
+pub fn archive_list(json: &[u8]) -> Option<(usize, Vec<Entry>)> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let response = value.get("response")?;
+    let total = response.get("numFound")?.as_u64()? as usize;
+    let entries = response
+        .get("docs")?
+        .as_array()?
+        .iter()
+        .filter_map(|doc| {
+            let id = doc.get("identifier")?.as_str()?.to_owned();
+            let full = doc.get("title").and_then(|t| t.as_str()).unwrap_or(&id).trim().to_owned();
+            let (title, year, author) = tosec(&full);
+            Some(Entry {
+                screenshot: archive_thumbnail(&id),
+                page: format!("https://archive.org/details/{id}"),
+                remote: Remote::Archive(id.clone()),
+                details: Details::Wanted,
+                id,
+                title,
+                year,
+                author,
+                ..Default::default()
+            })
+        })
+        .collect();
+    Some((total, entries))
+}
+
+/// A TOSEC name, "Title (1986)(Publisher)[flags]": the title, the year, the publisher.
+fn tosec(name: &str) -> (String, Option<u32>, String) {
+    let Some(open) = name.find(" (") else { return (name.to_owned(), None, String::new()) };
+    let title = name[..open].trim().to_owned();
+    let groups: Vec<&str> = name[open..].split(['(', ')']).map(str::trim).filter(|g| !g.is_empty() && !g.starts_with('[')).collect();
+    let year = groups.first().and_then(|g| g.get(..4)).and_then(|y| y.parse().ok());
+    let author = groups.get(1).filter(|p| **p != "-").map(|p| p.to_string()).unwrap_or_default();
+    (title, year, author)
+}
+
+/// An item's metadata: its description, its emulator screenshot, its disk.
+pub fn archive_details(id: &str, json: &[u8]) -> Option<(String, Option<String>, Option<String>)> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    // MobyGames' text when the item carries it: its Description paragraph, not the facts before.
+    let description = value
+        .pointer("/metadata/description")
+        .and_then(|d| d.as_str())
+        .map(|d| {
+            let text = d.split("<b>Description</b>").nth(1).unwrap_or(d);
+            let text = text.split("From Mobygames").next().unwrap_or(text);
+            html_text(text)
+        })
+        .unwrap_or_default();
+    let files: Vec<&str> = value.get("files")?.as_array()?.iter().filter_map(|f| f.get("name")?.as_str()).collect();
+    let url = |name: &str| format!("https://archive.org/download/{id}/{}", percent(name));
+    let screenshot = files.iter().find(|n| n.to_lowercase().ends_with("_screenshot.png")).map(|n| url(n));
+    let disk = files
+        .iter()
+        .find(|n| n.to_lowercase().ends_with(".dsk"))
+        .or_else(|| files.iter().find(|n| n.to_lowercase().ends_with(".zip")))
+        .map(|n| url(n));
+    Some((description, screenshot, disk))
+}
+
+// ---------------------------------------------------------------- CPC-Power
+
+pub const CPC_POWER: &str = "https://www.cpc-power.com/";
+
+pub fn cpc_power_search_url(query: &str) -> String {
+    format!("{CPC_POWER}index.php?page=database&lemot={}", percent(query))
+}
+
+pub fn cpc_power_detail_url(num: u32) -> String {
+    format!("{CPC_POWER}index.php?page=detail&num={num}")
+}
+
+pub fn cpc_power_dumps_url(num: u32) -> String {
+    format!("{CPC_POWER}index.php?page=detail&onglet=dumps&num={num}")
+}
+
+/// Screenshot `slot` of title `num` (1 is often the loading screen, 2 the game).
+pub fn cpc_power_screenshot(num: u32, slot: u32) -> String {
+    format!("{CPC_POWER}extra_lire_fichier.php?extra=cpcold&fiche={num}&slot={slot}&part=A&type=.png")
+}
+
+/// A page's text: UTF-8 (its title pages), else ISO-8859-1 (its search pages).
+pub fn latin1(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => bytes.iter().map(|b| *b as char).collect(),
+    }
+}
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let from = text.find(start)? + start.len();
+    let to = text[from..].find(end)? + from;
+    Some(&text[from..to])
+}
+
+/// A search page: each result's number, title, year, publisher and kind.
+pub fn cpc_power_results(html: &str) -> Vec<Entry> {
+    html.split("<div class='listingcart'>")
+        .skip(1)
+        .filter_map(|card| {
+            let num: u32 = between(card, "page=detail&amp;num=", "\"")?.parse().ok()?;
+            let heading = html_text(between(card, "<h2 class='listebdd'>", "</h2>").unwrap_or(""));
+            let (year, author) = match heading.split_once('©') {
+                Some((y, p)) => (y.trim().parse().ok(), p.trim().to_owned()),
+                None => (heading.trim().parse().ok(), String::new()),
+            };
+            let title_block = between(card, "<div class='listingcarttitre'>", "</div>").unwrap_or("");
+            let title = html_text(title_block.split("<br").next().unwrap_or(""));
+            // Its category: the title attribute written "GAME -> Kind".
+            let kind = card
+                .split("title=\"")
+                .skip(1)
+                .filter_map(|t| t.split('"').next())
+                .find_map(|t| t.rsplit_once("->"))
+                .map(|(_, k)| decode_entities(k.trim()))
+                .unwrap_or_default();
+            Some(Entry {
+                id: format!("cpc-power-{num}"),
+                title,
+                year,
+                author,
+                kind,
+                screenshot: cpc_power_screenshot(num, 2),
+                page: cpc_power_detail_url(num),
+                remote: Remote::CpcPower(num),
+                details: Details::Wanted,
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+/// A title's page: its description (the site writes them in French).
+pub fn cpc_power_description(html: &str) -> String {
+    let text = html_text(&html.replace("<br />", "\n"));
+    let Some(at) = text.find("- DESCRIPTION -") else { return String::new() };
+    let rest = &text[at + "- DESCRIPTION -".len()..];
+    let end = rest.find("\n- ").unwrap_or(rest.len());
+    rest[..end].trim().to_owned()
+}
+
+/// A title's disks, from its dumps tab: each disk image's name and download keys.
+pub fn cpc_power_dumps(num: u32, html: &str) -> Vec<Dump> {
+    let mut dumps = Vec::new();
+    for part in html.split("popup_download_part(").skip(1) {
+        let Some((keys, rest)) = part.split_once(')') else { continue };
+        let keys: Vec<u32> = keys.split(',').filter_map(|k| k.trim().parse().ok()).collect();
+        let [fiche, slot, rank] = keys[..] else { continue };
+        let name = rest.split("</a>").nth(1).and_then(|r| r.split("<br").next()).map(html_text).unwrap_or_default();
+        if fiche == num && name.to_lowercase().ends_with(".dsk") && !dumps.iter().any(|d: &Dump| d.name == name) {
+            dumps.push(Dump { name, slot, rank });
+        }
+    }
+    dumps
+}
+
+// ---------------------------------------------------------------- text
+
+/// Text of an HTML fragment: tags out, entities decoded, blank runs folded.
+pub fn html_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let text = decode_entities(&text);
+    text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+fn decode_entities(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out += &rest[..at];
+        rest = &rest[at..];
+        let Some(end) = rest[..rest.len().min(10)].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let name = &rest[1..end];
+        let decoded = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" | "#39" => Some('\''),
+            "nbsp" => Some(' '),
+            "copy" => Some('©'),
+            "eacute" => Some('é'),
+            "egrave" => Some('è'),
+            "ecirc" => Some('ê'),
+            "agrave" => Some('à'),
+            "acirc" => Some('â'),
+            "ccedil" => Some('ç'),
+            "ocirc" => Some('ô'),
+            "ucirc" => Some('û'),
+            "icirc" => Some('î'),
+            "iuml" => Some('ï'),
+            "ugrave" => Some('ù'),
+            _ => name.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()).and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out + rest
+}
+
+fn percent(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------- CPC-Power's download check
+
+/// What the download check of CPC-Power answers.
+#[cfg(not(target_os = "emscripten"))]
+pub enum Check {
+    /// Its two pictures: the letters with their positions, and the order to type them in.
+    Pictures { cookie: String, letters: Vec<u8>, order: Vec<u8> },
+    /// The letters were right: the ZIP with the disk.
+    Disk(Vec<u8>),
+    /// The letters were wrong.
+    Wrong,
+    Failed(String),
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn agent_get(url: &str, cookie: Option<&str>) -> Result<(Option<String>, Vec<u8>), String> {
+    let mut request = ureq::get(url).header("User-Agent", "Mozilla/5.0 DrawnCPC").header("Accept-Language", "en");
+    if let Some(cookie) = cookie {
+        request = request.header("Cookie", cookie);
+    }
+    let mut response = request.call().map_err(|e| e.to_string())?;
+    let cookie = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("PHPSESSID="))
+        .and_then(|v| v.split(';').next())
+        .map(str::to_owned);
+    let body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
+    Ok((cookie, body))
+}
+
+/// Opens the download check of disk `dump` of title `num`, on a thread.
+#[cfg(not(target_os = "emscripten"))]
+pub fn check_start(num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = format!("{CPC_POWER}extraZipDownloadPart.php?fiche={num}&slot={}&rang={}", dump.slot, dump.rank);
+    std::thread::spawn(move || {
+        let run = || -> Result<Check, String> {
+            let (cookie, _) = agent_get(&url, None)?;
+            let cookie = cookie.ok_or("the site gave no session")?;
+            let (_, letters) = agent_get(&format!("{CPC_POWER}captchaImgCode.php"), Some(&cookie))?;
+            let (_, order) = agent_get(&format!("{CPC_POWER}captchaImgOrdre.php"), Some(&cookie))?;
+            Ok(Check::Pictures { cookie, letters, order })
+        };
+        let _ = tx.send(run().unwrap_or_else(Check::Failed));
+    });
+    rx
+}
+
+/// Sends the letters typed for the download check, on a thread.
+#[cfg(not(target_os = "emscripten"))]
+pub fn check_answer(cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let run = || -> Result<Check, String> {
+            let mut response = ureq::post(format!("{CPC_POWER}extraZipDownloadPart.php?test=1"))
+                .header("User-Agent", "Mozilla/5.0 DrawnCPC")
+                .header("Accept-Language", "en")
+                .header("Cookie", &cookie)
+                .send_form([("visualkey", letters.as_str())])
+                .map_err(|e| e.to_string())?;
+            let body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
+            Ok(if body.starts_with(b"PK") { Check::Disk(body) } else { Check::Wrong })
+        };
+        let _ = tx.send(run().unwrap_or_else(Check::Failed));
+    });
+    rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tosec_names_read_as_title_year_publisher() {
+        assert_eq!(tosec("Boulder Dash III (1986)(Prism Leisure)"), ("Boulder Dash III".into(), Some(1986), "Prism Leisure".into()));
+        assert_eq!(tosec("Boulder Crash (19xx)( )"), ("Boulder Crash".into(), None, String::new()));
+        assert_eq!(tosec("Maxidos v1.3 (19xx)(Nemesis)"), ("Maxidos v1.3".into(), None, "Nemesis".into()));
+        assert_eq!(tosec("Ramdos (1988)(KDS Electronics)[cr X]"), ("Ramdos".into(), Some(1988), "KDS Electronics".into()));
+    }
+
+    #[test]
+    fn archive_search_and_details_read() {
+        let page = br#"{"response":{"numFound":3808,"docs":[{"identifier":"Boulder_Dash_III_1986_Prism_Leisure","title":"Boulder Dash III (1986)(Prism Leisure)"}]}}"#;
+        let (total, list) = archive_list(page).unwrap();
+        assert_eq!((total, list.len(), list[0].title.as_str(), list[0].year), (3808, 1, "Boulder Dash III", Some(1986)));
+        let meta = br#"{"metadata":{"description":"<p><b>Description</b></p><p>Rockford digs &amp; runs.</p>"},"files":[{"name":"Boulder Dash III.dsk"},{"name":"x_screenshot.png"},{"name":"__ia_thumb.jpg"}]}"#;
+        let (text, shot, disk) = archive_details("id1", meta).unwrap();
+        assert_eq!(text, "Rockford digs & runs.");
+        assert_eq!(shot.as_deref(), Some("https://archive.org/download/id1/x_screenshot.png"));
+        assert_eq!(disk.as_deref(), Some("https://archive.org/download/id1/Boulder%20Dash%20III.dsk"));
+    }
+
+    #[test]
+    fn cpc_power_pages_read() {
+        // As its search page writes a result.
+        let search = "<div class='listingcart'><a href=\"index.php?page=detail&amp;num=460\" title=\"Voir la fiche\"><a class='noeffect' href=\"x\" title=\"JEU -> R&eacute;flexion\"\"></a><h2 class='listebdd'>1985 &copy; Mirrorsoft</h2><div class='listingcarttitre'><a href=\"index.php?page=detail&amp;num=460\"> <font class=\"surligne\">Boulder</font> Dash<br /><span>Digger<br /></span></a></div></div>";
+        let list = cpc_power_results(search);
+        assert_eq!(list.len(), 1);
+        let e = &list[0];
+        assert_eq!((e.title.as_str(), e.year, e.author.as_str(), e.kind.as_str()), ("Boulder Dash", Some(1985), "Mirrorsoft", "Réflexion"));
+        let detail = "<b>- DESCRIPTION -</b><br />Vous incarnez un b&eacute;ret vert.<br />- DIVERS -<br />x";
+        assert_eq!(cpc_power_description(detail), "Vous incarnez un béret vert.");
+        let dumps = "<a href=\"#\" onClick=\"popup_download_part(1009,10,0);return false;\"><img /></a> Green Beret (UK) (1986) [Original].dsk<br /> <a onClick=\"popup_download_part(1009,20,0);return false;\"><img /></a> Green Beret (Face A).cdt<br />";
+        let list = cpc_power_dumps(1009, dumps);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].name.as_str(), list[0].slot, list[0].rank), ("Green Beret (UK) (1986) [Original].dsk", 10, 0));
+    }
+}
+
+#[cfg(test)]
+mod real_pages {
+    /// RONALD_REMOTE_PAGES=<folder with cpcsearch.html, cpcd.html, cpcdumps.html, iam.json, ia1.json
+    /// saved from the sites>: what the parsers read from the real pages (a check by eye).
+    #[test]
+    fn real_pages() {
+        let Ok(folder) = std::env::var("RONALD_REMOTE_PAGES") else { return };
+        let read = |name: &str| std::fs::read(format!("{folder}/{name}")).unwrap();
+        for e in super::cpc_power_results(&super::latin1(&read("cpcsearch.html"))) {
+            eprintln!("RESULT {:?} | {:?} | {:?} | {:?} | {:?}", e.remote, e.title, e.year, e.author, e.kind);
+        }
+        eprintln!("DESCRIPTION {:?}", super::cpc_power_description(&super::latin1(&read("cpcd.html"))));
+        eprintln!("DUMPS {:?}", super::cpc_power_dumps(1009, &super::latin1(&read("cpcdumps.html"))));
+        eprintln!("ARCHIVE {:?}", super::archive_list(&read("ia1.json")).map(|(n, l)| (n, l.into_iter().map(|e| (e.title, e.year, e.author)).collect::<Vec<_>>())));
+        eprintln!("ITEM {:?}", super::archive_details("Boulder_Dash_III_1986_Prism_Leisure", &read("iam.json")).map(|(d, s, k)| (d.chars().take(160).collect::<String>(), s, k)));
+    }
+}
+
+#[cfg(all(test, not(target_os = "emscripten")))]
+mod live {
+    /// RONALD_LIVE=1: one request to each archive, read by the parsers (needs the network).
+    #[test]
+    fn live() {
+        if std::env::var("RONALD_LIVE").is_err() {
+            return;
+        }
+        let get = |url: &str| ureq::get(url).header("User-Agent", "Mozilla/5.0 DrawnCPC").call().unwrap().body_mut().with_config().limit(32 << 20).read_to_vec().unwrap();
+        let (total, list) = super::archive_list(&get(&super::archive_search_url(1))).unwrap();
+        eprintln!("LIVE archive: {total} titles, first page {} ({:?} ...)", list.len(), list.iter().take(3).map(|e| &e.title).collect::<Vec<_>>());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let found = super::cpc_power_results(&super::latin1(&get(&super::cpc_power_search_url("gryzor"))));
+        eprintln!("LIVE cpc-power gryzor: {:?}", found.iter().map(|e| (&e.title, e.year, &e.author)).collect::<Vec<_>>());
+    }
+}
