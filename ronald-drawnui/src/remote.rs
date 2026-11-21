@@ -649,6 +649,7 @@ pub fn check_start(num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
 
 /// What the site answers to the letters: the file (a DSK, or a ZIP holding one), a page that
 /// starts the download in a few seconds, or the check again (the letters were wrong).
+#[cfg(not(target_os = "emscripten"))]
 #[derive(Debug, PartialEq)]
 pub enum CheckReply {
     File,
@@ -656,6 +657,7 @@ pub enum CheckReply {
     Wrong,
 }
 
+#[cfg(not(target_os = "emscripten"))]
 pub fn check_reply(body: &[u8]) -> CheckReply {
     if body.starts_with(b"PK") || body.starts_with(b"MV - CPC") || body.starts_with(b"EXTENDED") {
         return CheckReply::File;
