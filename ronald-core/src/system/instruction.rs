@@ -245,6 +245,8 @@ impl Instruction {
                 log::error!("No timing for {self}");
                 unimplemented!()
             }
+            // The half index registers cost the DD / FD prefix: one NOP more.
+            Instruction::Add(Operand::Register8(cpu::Register8::A), Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Add(Operand::Register8(cpu::Register8::A), Operand::Register8(_)) => 1,
             Instruction::Add(Operand::Register8(cpu::Register8::A), Operand::Immediate8(_)) => 2,
             Instruction::Add(
@@ -288,6 +290,7 @@ impl Instruction {
             Instruction::Call(JumpTest::SignPositive, _) => 3,
             Instruction::Call(JumpTest::SignNegative, _) => 5,
             Instruction::Ccf => 1,
+            Instruction::Cp(Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Cp(Operand::Register8(_)) => 1,
             Instruction::Cp(Operand::Immediate8(_)) => 2,
             Instruction::Cp(Operand::RegisterIndirect(cpu::Register16::HL)) => 2,
@@ -296,12 +299,13 @@ impl Instruction {
                 log::error!("No timing for {self}");
                 unimplemented!()
             }
-            Instruction::Cpd => 5,
+            Instruction::Cpd => 4,
             Instruction::Cpdr => 6,
-            Instruction::Cpi => 5,
+            Instruction::Cpi => 4,
             Instruction::Cpir => 6,
             Instruction::Cpl => 1,
             Instruction::Daa => 1,
+            Instruction::Dec(Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Dec(Operand::Register8(_)) => 1,
             Instruction::Dec(Operand::RegisterIndirect(cpu::Register16::HL)) => 3,
             Instruction::Dec(Operand::Indexed(_, _)) => 6,
@@ -350,6 +354,7 @@ impl Instruction {
                 log::error!("No timing for {self}");
                 unimplemented!()
             }
+            Instruction::Inc(Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Inc(Operand::Register8(_)) => 1,
             Instruction::Inc(Operand::RegisterIndirect(cpu::Register16::HL)) => 3,
             Instruction::Inc(Operand::Indexed(_, _)) => 6,
@@ -455,10 +460,10 @@ impl Instruction {
             Instruction::Ld(Operand::Direct16(_), Operand::Register8(cpu::Register8::A)) => 4,
             Instruction::Ld(Operand::Register16(cpu::Register16::HL), Operand::Direct16(_)) => 5,
             Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::HL)) => 5,
-            Instruction::Ld(Operand::Register16(cpu::Register16::IX), Operand::Direct16(_)) => 5,
-            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IX)) => 5,
-            Instruction::Ld(Operand::Register16(cpu::Register16::IY), Operand::Direct16(_)) => 5,
-            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IY)) => 5,
+            Instruction::Ld(Operand::Register16(cpu::Register16::IX), Operand::Direct16(_)) => 6,
+            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IX)) => 6,
+            Instruction::Ld(Operand::Register16(cpu::Register16::IY), Operand::Direct16(_)) => 6,
+            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IY)) => 6,
             Instruction::Ld(Operand::Register8(_), Operand::Indexed(_, _)) => 5,
             Instruction::Ld(Operand::Indexed(_, _), Operand::Register8(_)) => 5,
             Instruction::Ld(Operand::Indexed(_, _), Operand::Immediate8(_)) => 6,
@@ -527,8 +532,8 @@ impl Instruction {
             Instruction::Otir => 6,
             Instruction::Outd => 5,
             Instruction::Outi => 5,
-            Instruction::Pop(Operand::Register16(cpu::Register16::IX)) => 5,
-            Instruction::Pop(Operand::Register16(cpu::Register16::IY)) => 5,
+            Instruction::Pop(Operand::Register16(cpu::Register16::IX)) => 4,
+            Instruction::Pop(Operand::Register16(cpu::Register16::IY)) => 4,
             Instruction::Pop(Operand::Register16(_)) => 3,
             Instruction::Pop(_) => {
                 log::error!("No timing for {self}");

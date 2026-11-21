@@ -52,6 +52,13 @@ where
     B: Bus,
 {
     pub fn emulate(&mut self, video: &mut impl VideoSink, audio: &mut impl AudioSink) -> u8 {
+        // A port access happens late in its instruction: the machine runs on until then.
+        let io_delay = self.cpu.io_delay(&self.memory);
+        let mut interrupt_line = false;
+        for _ in 0..io_delay {
+            self.master_clock.step(16);
+            interrupt_line = self.bus.step(&mut self.memory, video, audio, self.master_clock.current());
+        }
         let (cycles, interrupt_acknowledged, executed_instruction) = self.cpu.fetch_and_execute(
             &mut self.memory,
             &mut self.bus,
@@ -64,21 +71,18 @@ where
         // Master clock runs at 16MHz
         // CPU runs at 4MHz (master clock / 4)
         // cycles represents NOP time units, where 1 NOP = 4 CPU cycles = 16 master clock ticks
-        for _ in 0..cycles {
-            self.master_clock.step(16);
-            let interrupt =
-                self.bus
-                    .step(&mut self.memory, video, audio, self.master_clock.current());
-            if interrupt {
-                self.cpu.request_interrupt();
-            }
-        }
-
         if interrupt_acknowledged {
-            // TODO: communicate with gate array directly?
-            // What about external hardware triggering (non-maskable) interrupts?
+            // The acknowledge drops the Gate Array's request at once.
             self.bus.acknowledge_interrupt();
         }
+
+        for _ in io_delay.min(cycles)..cycles {
+            self.master_clock.step(16);
+            interrupt_line =
+                self.bus
+                    .step(&mut self.memory, video, audio, self.master_clock.current());
+        }
+        self.cpu.set_interrupt_line(interrupt_line);
 
         cycles
     }
