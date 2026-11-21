@@ -58,3 +58,4 @@ Found while building the first version; none of it blocks the main path.
 - Software: in the browser, downloads work only from sites that allow it (CORS; GitHub does,
   usebox.net and sean.co.uk do not): those titles say so and offer the author's page.
 - Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.
+- drawnui is pinned to DrawnUi.Rust 8c51c26 (git file://, instant popup windows, web pictures in SkiaImage): back to `version = "1.0"` from crates.io once the next release carries them.
