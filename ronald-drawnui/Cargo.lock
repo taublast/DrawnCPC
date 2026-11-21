@@ -2338,6 +2338,7 @@ dependencies = [
 name = "ronald-drawnui"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "drawnui",
  "drawnui-audio",
  "embed-resource",

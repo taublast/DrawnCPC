@@ -10,6 +10,7 @@ mod hexedit;
 mod joystick;
 mod keys;
 mod menu;
+mod music;
 mod screen;
 mod remote;
 mod software;
@@ -17,6 +18,7 @@ mod sound;
 mod tools;
 mod tune;
 mod typing;
+mod ym;
 mod zip;
 #[cfg(test)]
 mod tests;
@@ -129,6 +131,8 @@ pub struct App {
     music_disks: helpers::MusicDisks,
     /// A music disk waiting for the program that plays it to load (`helpers`).
     helper_swap: Option<helpers::Swap>,
+    /// The tune player's screen (`music`).
+    music: music::Music,
     focused_once: bool,
     screen: Handle<Screen>,
     menu: MenuState,
@@ -178,6 +182,7 @@ impl App {
             next_disk_music: false,
             music_disks: helpers::MusicDisks::load(data.as_ref().map(|d| d.join("music-disks.txt"))),
             helper_swap: None,
+            music: music::Music::default(),
             focused_once: false,
             screen: Handle::default(),
             menu: MenuState::default(),
@@ -425,6 +430,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     tools::tick(app, cx);
     software::tick(app, cx);
     helpers::tick(app, cx);
+    music::tick(app, cx);
 
     if let Some(busy) = disk_busy
         && busy != app.led_lit
@@ -751,6 +757,8 @@ fn led_glow() -> SkiaShadow {
 fn build(app: &mut App) -> Build<SkiaLayout> {
     // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
     let shell = software::routes(tools::routes(SkiaShell::new()))
+        .titles([("music", "Music")])
+        .route("music", |app: &mut App, _| music::page(app))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
         .nav_bar_color(Color::new(tools::NAV))
         .page_background_color(Color::new(tools::PAGE))

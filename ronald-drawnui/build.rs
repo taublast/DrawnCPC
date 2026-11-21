@@ -10,6 +10,7 @@ fn main() {
     // The build machine runs this script: look at the target, not at the host. The web build
     // takes its assets and favicon from web.ps1 / web.sh, Android from the APK.
     let target = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    st_sound();
     if target == "emscripten" || target == "android" {
         return;
     }
@@ -23,6 +24,18 @@ fn main() {
     if target == "linux" {
         fs::copy("icon.ico", exe_folder.join("icon.ico")).unwrap();
     }
+}
+
+/// Arnaud Carré's ST-Sound library (MIT), the player of .YM tunes, on every target.
+fn st_sound() {
+    let folder = Path::new("third_party/StSound/StSoundLibrary");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut build = cc::Build::new();
+    build.cpp(true).include(folder).warnings(false);
+    for file in ["YmMusic.cpp", "Ymload.cpp", "Ym2149Ex.cpp", "YmUserInterface.cpp", "digidrum.cpp", "LZH/LzhLib.cpp"] {
+        build.file(folder.join(file));
+    }
+    build.compile("stsound");
 }
 
 fn copy_folder(from: &Path, to: &Path) {

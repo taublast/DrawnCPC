@@ -23,6 +23,9 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
   Play downloads the title, keeps it, puts it in drive A and starts it. A ZIP of several disks offers
   each one. A ZIP of loose CPC files becomes a disk. On the desktop, lists and pictures are kept on disk,
   so the catalogue opens at once and updates in the background.
+* **Plays chip music.** A title of .YM tunes (such as Genesis8bit's collections of CPC game music)
+  opens a tune player: play and pause, previous and next, the tune's name, author and length.
+  The tunes are played by Arnaud Carré's ST-Sound, built in.
 * **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire. Joystick → Assign keys…
   maps any key; F9 switches the joystick on and off.
 * **Commands from the menu.** Run, Cat, List and Cls are typed for you, and the commands you typed are
@@ -70,5 +73,7 @@ added sources only.
 ## Credits
 
 The emulation core is Ronald by Marc Dominik Migge, under the MIT license (see `LICENSE`). Sound comes
-from the [psg](https://github.com/thedjinn/psg-rs) crate. Amstrad allows the CPC ROMs to be shipped with
+from the [psg](https://github.com/thedjinn/psg-rs) crate. The .YM tune player is
+[ST-Sound](https://github.com/arnaud-carre/StSound) by Arnaud Carré, under the MIT license
+(`ronald-drawnui/third_party/StSound`). Amstrad allows the CPC ROMs to be shipped with
 emulators.

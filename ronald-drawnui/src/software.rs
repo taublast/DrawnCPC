@@ -1402,6 +1402,11 @@ fn play(app: &mut App, cx: &mut Cx) {
         start(app, cx, image, cached.unwrap());
         return;
     }
+    let tunes_zip = app.software.cache.as_ref().map(|c| c.join(format!("{}.tunes.zip", safe_name(&entry.id))));
+    if let Some(tunes) = tunes_zip.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|z| crate::music::tunes_in(&z)) {
+        crate::music::open(app, cx, &entry.title, tunes);
+        return;
+    }
     let kept = disks_folder(app, &entry).map(|f| kept_choices(&f)).unwrap_or_default();
     if kept.len() > 1 {
         offer_disks(app, cx, kept);
@@ -1506,6 +1511,17 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
             "No answer from the site that has it. Check the connection, or open its page."
         };
         status(app, cx, why);
+        return;
+    }
+    // Tunes for ST-Sound (.YM), no disk: the tune player.
+    if let Some(tunes) = crate::music::tunes_in(&bytes) {
+        if let Some(path) = app.software.cache.as_ref().map(|c| c.join(format!("{}.tunes.zip", safe_name(&entry.id)))) {
+            if let Some(folder) = path.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::write(path, &bytes);
+        }
+        crate::music::open(app, cx, &entry.title, tunes);
         return;
     }
     match disks_from(&bytes, entry.file.as_deref()) {
@@ -1931,6 +1947,38 @@ mod tests {
         let outer = zip::stored(&[("INNER.ZIP", include_bytes!("../tests/fixtures/two-disks.zip"))]);
         let names: Vec<String> = disks_from(&outer, None).unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["DISKA.DSK", "DISKB.DSK"]);
+    }
+
+    #[test]
+    fn a_title_of_ym_tunes_opens_the_tune_player() {
+        let mut h = host(1100, 820);
+        h.ui.state.software.cache = None;
+        open_software(&mut h);
+        let page = r#"<table><tr><td><a href="/frontend/music/cpctune.zip">cpctune.zip</a></td><td><p lang="en">26 Amstrad CPC musics (.YM) to listen to with STSound</p></td></tr></table>"#;
+        h.ui.asset(GENESIS_LOAD, page.as_bytes().to_vec());
+        run_ms(&mut h, 100.0);
+        h.ui.state.software.query = "musics".into();
+        run_ms(&mut h, 100.0);
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
+        click(&mut h, card);
+        run_ms(&mut h, 300.0);
+        let play = h.ui.state.software.play_button;
+        click(&mut h, play);
+        let tune = include_bytes!("../tests/fixtures/ancool1.ym");
+        h.ui.asset(GENESIS_LOAD + 2, zip::stored(&[("B_SIDE.YM", tune), ("A_SIDE.YM", tune), ("FILE_ID.DIZ", b"x")]));
+        run_ms(&mut h, 500.0);
+        assert_eq!(h.ui.state.tools.route, "music");
+        let (name, current, playing, count) = crate::music::now(&h.ui.state);
+        assert_eq!((name.as_str(), current, playing, count), ("A SIDE", Some(0), true, 2), "sorted by name; the file's name when the tune has none");
+        shot(&mut h, "music_player");
+        let second = crate::music::row(&h.ui.state, 1);
+        click(&mut h, second);
+        assert_eq!(crate::music::now(&h.ui.state).1, Some(1));
+        // Leaving the screen stops the tune.
+        crate::tests::key(&mut h, "Escape");
+        run_ms(&mut h, 400.0);
+        assert!(!crate::music::now(&h.ui.state).2);
+        assert!(crate::music::tunes_in(&zip::stored(&[("GAME.DSK", b"x"), ("T.YM", tune)])).is_none(), "a disk image is started, not played");
     }
 
     #[test]

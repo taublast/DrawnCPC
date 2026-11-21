@@ -2,12 +2,13 @@
 //! fills, the drive sound as a generator, each switchable, the drive's settings kept on disk.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use drawnui_audio::{Audio, AudioGenerator, AudioStream, Layout};
 use ronald_core::AudioSink;
 
 use crate::drive_sound::{DriveState, DriveSynth};
+use crate::ym::Tune;
 
 /// The chip's level in the mix, leaving room for the drive.
 const CHIP_VOLUME: f32 = 0.6;
@@ -23,19 +24,28 @@ pub struct Sound {
     file: Option<PathBuf>,
     /// The chip's queue after the last frame's steps, to see whether the device takes samples.
     queued_after: f32,
+    /// The .YM tune playing (the tune player), rendered on the sound thread; the CPC is muted
+    /// meanwhile.
+    tune: Arc<Mutex<Option<Tune>>>,
+    tune_voice: Option<AudioGenerator>,
 }
 
 impl Sound {
     /// `audio` `None`: no sound device, the emulator runs silent. `file`: where the settings live.
     pub fn new(audio: Option<Audio>, file: Option<PathBuf>) -> Self {
         let drive = DriveState::new();
-        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, drive_on: true, file, queued_after: 0.0 };
+        let tune = Arc::new(Mutex::new(None::<Tune>));
+        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, drive_on: true, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None };
         if let Some(audio) = &sound.audio {
             let rate = audio.sample_rate() as f32;
             let chip = audio.stream(Layout::Mono, 100);
             chip.set_volume(CHIP_VOLUME);
             let mut synth = DriveSynth::new(drive, rate);
             sound.drive_voice = Some(audio.generator(Layout::Mono, move |buffer| synth.fill(buffer)));
+            sound.tune_voice = Some(audio.generator(Layout::Mono, move |buffer| match tune.lock().ok().as_deref_mut().and_then(Option::as_mut) {
+                Some(tune) => tune.fill(buffer),
+                None => buffer.fill(0.0),
+            }));
             (sound.rate, sound.chip) = (Some(rate), Some(chip));
         }
         if let Some(text) = sound.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
@@ -65,14 +75,33 @@ impl Sound {
         let _ = std::fs::write(file, text);
     }
 
-    /// The switches onto the voices.
+    /// The switches onto the voices; the CPC is silent while a tune plays.
     fn apply(&self) {
+        let tune = self.tune.lock().is_ok_and(|t| t.is_some());
         if let Some(chip) = &self.chip {
-            chip.set_volume(if self.chip_on { CHIP_VOLUME } else { 0.0 });
+            chip.set_volume(if self.chip_on && !tune { CHIP_VOLUME } else { 0.0 });
         }
         if let Some(voice) = &self.drive_voice {
             voice.set_volume(if self.drive_on { 1.0 } else { 0.0 });
         }
+    }
+
+    /// The rate tunes are rendered at: the sound device's.
+    pub fn rate(&self) -> u32 {
+        self.rate.map_or(44_100, |r| r as u32)
+    }
+
+    /// The tune to play (`None`: none, the CPC is heard again).
+    pub fn set_tune(&self, tune: Option<Tune>) {
+        if let Ok(mut now) = self.tune.lock() {
+            *now = tune;
+        }
+        self.apply();
+    }
+
+    /// `act` on the tune playing, if there is one.
+    pub fn with_tune<R>(&self, act: impl FnOnce(&mut Tune) -> R) -> Option<R> {
+        self.tune.lock().ok()?.as_mut().map(act)
     }
 
     pub fn set_chip_on(&mut self, on: bool) {

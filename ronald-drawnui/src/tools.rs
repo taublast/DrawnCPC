@@ -507,6 +507,9 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
 
 /// The shell's route changed: back on the CPC, it takes the keyboard again.
 pub fn route_changed(app: &mut App, cx: &mut Cx, route: &str) {
+    if app.tools.route == "music" && route != "music" {
+        crate::music::stop(app);
+    }
     app.tools.route = route.to_owned();
     crate::software::route_changed(app, route);
     if route.is_empty() {
