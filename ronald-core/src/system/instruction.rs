@@ -466,6 +466,10 @@ impl Instruction {
                 Operand::Register16(cpu::Register16::SP),
                 Operand::Register16(cpu::Register16::HL),
             ) => 2,
+            Instruction::Ld(
+                Operand::Register16(cpu::Register16::SP),
+                Operand::Register16(cpu::Register16::IX | cpu::Register16::IY),
+            ) => 3,
             Instruction::Ld(_, _) => {
                 log::error!("No timing for {self}");
                 unimplemented!()
@@ -1420,13 +1424,18 @@ impl AlgorithmicDecoder {
                     1 => match opcode_p {
                         0 => Instruction::Ret(JumpTest::Unconditional),
                         1 => Instruction::Exx,
-                        2 => Instruction::Jp(
-                            JumpTest::Unconditional,
-                            Operand::RegisterIndirect(cpu::Register16::HL),
-                        ), // TODO: decode Jp (IX) as well
+                        // JP (HL) and LD SP,HL; JP (IX) / JP (IY) and LD SP,IX / LD SP,IY
+                        // behind a DD or FD prefix.
+                        2 => match self.decode_register_pair(2, false) {
+                            Operand::Register16(register) => Instruction::Jp(
+                                JumpTest::Unconditional,
+                                Operand::RegisterIndirect(register),
+                            ),
+                            _ => unreachable!(),
+                        },
                         3 => Instruction::Ld(
                             Operand::Register16(cpu::Register16::SP),
-                            Operand::Register16(cpu::Register16::HL),
+                            self.decode_register_pair(2, false),
                         ),
                         _ => unreachable!(),
                     },
@@ -1663,5 +1672,33 @@ impl Decoder for TestDecoder {
             // Return NOP if we run out of instructions
             (Instruction::Nop, address + 1)
         }
+    }
+}
+
+#[cfg(test)]
+mod index_jump_tests {
+    use super::*;
+
+    struct Bytes(Vec<u8>);
+
+    impl MemRead for Bytes {
+        fn read_byte(&self, address: usize) -> u8 {
+            self.0.get(address).copied().unwrap_or(0)
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> (String, usize) {
+        let (instruction, next) = AlgorithmicDecoder::default().decode(&Bytes(bytes.to_vec()), 0);
+        (instruction.to_string(), next)
+    }
+
+    #[test]
+    fn jp_and_ld_sp_take_the_index_register_behind_a_prefix() {
+        assert_eq!(decode(&[0xe9]), ("jp (hl)".into(), 1));
+        assert_eq!(decode(&[0xdd, 0xe9]), ("jp (ix)".into(), 2));
+        assert_eq!(decode(&[0xfd, 0xe9]), ("jp (iy)".into(), 2));
+        assert_eq!(decode(&[0xf9]), ("ld sp,hl".into(), 1));
+        assert_eq!(decode(&[0xdd, 0xf9]), ("ld sp,ix".into(), 2));
+        assert_eq!(decode(&[0xfd, 0xf9]), ("ld sp,iy".into(), 2));
     }
 }
