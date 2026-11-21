@@ -15,7 +15,16 @@ Found while building the first version; none of it blocks the main path.
   3-inch drive): motor hum and whine, head load clunk, head step clicks timed to the real FDC
   seeks, read texture while sectors stream. Built with tuning knobs: Nick knows the real sound by
   ear and tunes it. Needs core events (motor on/off, head steps) on a `core/` branch.
-- Tape: `.cdt` loading is empty in ronald-core (`cdt_file.rs`).
+- Tape (2026-11-21, built: `.cdt` / `.tzx` playback in ronald-core `tape.rs`, File > Insert disk
+  or tape, CPC-Power tapes, |TAPE + RUN" auto-start, Commands > Start / Rewind / Eject tape):
+  - Tapes play in real time (minutes, as on a CPC); fast loading was tried and dropped (Nick).
+  - Bug: NinjaGrannies.cdt (archive.org ninjagrannies_202002) stops at 37%: after its 16 KB
+    block the CPU runs garbage. Compare RAM with the tape's bytes to find whether the data or an
+    instruction is wrong.
+  - Blocks not played: CSW (0x18) and generalized data (0x19); a pause of 0 ("stop the tape") plays
+    on instead of stopping.
+  - No recording (SAVE to tape); the browser cannot insert a tape yet (no file dialog).
+  - Multi-side tapes: each side is its own CPC-Power line; the next side is inserted by hand.
 - Snapshots: `.sna` is empty in ronald-core; `Driver::save_snapshot` / `load_snapshot` are `todo!()`.
 - Browser: no way to insert a disk yet (no file dialog on emscripten). DrawnUI for Rust has no
   file drop on any host: an engine feature, needs a decision first.

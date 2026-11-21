@@ -80,6 +80,11 @@ impl Typer {
         self.queue.push_back(("Enter", false));
     }
 
+    /// Waits `steps` emulator steps (20 ms each) before what is typed next.
+    pub fn pause(&mut self, steps: u32) {
+        self.queue.extend((0..steps).map(|_| ("", false)));
+    }
+
     /// Nothing left to type.
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
@@ -102,6 +107,10 @@ impl Typer {
         match self.current {
             None => {
                 if let Some(&(key, shift)) = self.queue.front() {
+                    if key.is_empty() {
+                        self.queue.pop_front();
+                        return;
+                    }
                     if shift && !self.shift_down {
                         driver.press_key("Shift");
                         self.shift_down = true;

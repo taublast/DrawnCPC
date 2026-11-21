@@ -201,7 +201,8 @@ pub fn cpc_power_dumps(num: u32, html: &str) -> Vec<Dump> {
         let keys: Vec<u32> = keys.split(',').filter_map(|k| k.trim().parse().ok()).collect();
         let [fiche, slot, rank] = keys[..] else { continue };
         let name = rest.split("</a>").nth(1).and_then(|r| r.split("<br").next()).map(html_text).unwrap_or_default();
-        if fiche == num && name.to_lowercase().ends_with(".dsk") && !dumps.iter().any(|d: &Dump| d.name == name) {
+        let lower = name.to_lowercase();
+        if fiche == num && (lower.ends_with(".dsk") || lower.ends_with(".cdt")) && !dumps.iter().any(|d: &Dump| d.name == name) {
             dumps.push(Dump { name, slot, rank });
         }
     }
@@ -659,7 +660,7 @@ pub enum CheckReply {
 
 #[cfg(not(target_os = "emscripten"))]
 pub fn check_reply(body: &[u8]) -> CheckReply {
-    if body.starts_with(b"PK") || body.starts_with(b"MV - CPC") || body.starts_with(b"EXTENDED") {
+    if body.starts_with(b"PK") || body.starts_with(b"MV - CPC") || body.starts_with(b"EXTENDED") || body.starts_with(b"ZXTape!") {
         return CheckReply::File;
     }
     if String::from_utf8_lossy(body).contains("DOWNLOAD start") {
@@ -818,12 +819,16 @@ mod tests {
         // The download check's answers.
         assert_eq!(check_reply(b"EXTENDED CPC DSK File\r\nDisk-Info\r\n"), CheckReply::File);
         assert_eq!(check_reply(b"PK\x03\x04"), CheckReply::File);
+        assert_eq!(check_reply(b"ZXTape!\x1a\x01\x14"), CheckReply::File);
         assert_eq!(check_reply(b"<html><head><meta http-equiv=\"refresh\" content=\"5\"></head><body>DOWNLOAD start in 5 seconds</body></html>"), CheckReply::StartsSoon);
         assert_eq!(check_reply(b"<form name=\"fuckspam\"><input name=\"visualkey\" /></form>"), CheckReply::Wrong);
         let dumps = "<a href=\"#\" onClick=\"popup_download_part(1009,10,0);return false;\"><img /></a> Green Beret (UK) (1986) [Original].dsk<br /> <a onClick=\"popup_download_part(1009,20,0);return false;\"><img /></a> Green Beret (Face A).cdt<br />";
         let list = cpc_power_dumps(1009, dumps);
-        assert_eq!(list.len(), 1);
+        assert_eq!(list.len(), 2, "its disks and its tapes");
         assert_eq!((list[0].name.as_str(), list[0].slot, list[0].rank), ("Green Beret (UK) (1986) [Original].dsk", 10, 0));
+        assert!(!list[0].is_tape());
+        assert_eq!((list[1].name.as_str(), list[1].slot, list[1].rank), ("Green Beret (Face A).cdt", 20, 0));
+        assert!(list[1].is_tape());
     }
 }
 

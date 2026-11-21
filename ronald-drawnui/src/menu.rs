@@ -29,8 +29,10 @@ pub enum Action {
     Exit,
     /// Types the line into the CPC, then Enter.
     Type(String),
-    /// Types what starts the disk in drive A.
+    /// Types what starts the disk in drive A, or (a tape put in last) |TAPE and RUN".
     StartDisk,
+    RewindTape,
+    EjectTape,
     ClearRecent,
     ToggleJoystick,
     AssignJoystick,
@@ -81,7 +83,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             // Find software first, then a disk of one's own.
             let mut file = vec![line("From Internet…", "", Action::Software)];
             #[cfg(not(target_os = "emscripten"))]
-            file.push(line("Insert disk…", "", Action::InsertDisk));
+            file.push(line("Insert disk or tape…", "", Action::InsertDisk));
             file.push(line("Reset", "", Action::Reset));
             #[cfg(not(target_os = "emscripten"))]
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
@@ -91,8 +93,15 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         // order of a session: see the disk, start it (a BASIC program, or CP/M from a CP/M disk),
         // read, clear.
         1 => {
-            let start = app.has_disk().then_some(Action::StartDisk);
-            let mut commands = vec![Entry::Line { text: "Start disk".into(), shortcut: "", action: start, checked: None }, Entry::Separator];
+            // Start: what was put in last, the disk in drive A or the tape in the deck.
+            let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
+            let text = if app.tape_active() { "Start tape" } else { "Start disk" };
+            let mut commands = vec![Entry::Line { text: text.into(), shortcut: "", action: start, checked: None }];
+            // The tape's commands, once one is in the deck.
+            if app.has_tape() {
+                commands.extend([line("Rewind tape", "", Action::RewindTape), line("Eject tape", "", Action::EjectTape)]);
+            }
+            commands.push(Entry::Separator);
             commands.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
             commands
         }

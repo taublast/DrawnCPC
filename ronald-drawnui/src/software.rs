@@ -66,6 +66,19 @@ pub struct Dump {
     pub rank: u32,
 }
 
+impl Dump {
+    /// A tape image (.cdt), not a disk.
+    pub fn is_tape(&self) -> bool {
+        self.name.to_lowercase().ends_with(".cdt")
+    }
+}
+
+/// Where a CPC-Power disk or tape is kept once downloaded.
+fn dump_file(app: &App, num: u32, dump: &Dump) -> Option<PathBuf> {
+    let kind = if dump.is_tape() { "cdt" } else { "dsk" };
+    app.software.cache.as_ref().map(|c| c.join(format!("cpc-power-{num}-{}-{}.{kind}", dump.slot, dump.rank)))
+}
+
 /// A title of a source. `download` is a DSK or a ZIP holding one (`file` names it when there are
 /// several); `screenshot` and `download` may be relative to the index file.
 #[derive(Deserialize, Clone, Default)]
@@ -1212,7 +1225,7 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
                     .fill_x()
                     .children((
                         button("Open", "Shows this version", move |app: &mut App, cx| show_item(app, cx, s, e)).accessibility_label(format!("Open {text}")),
-                        tools::page_text(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(1),
+                        tools::page_text(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                     ))
                     .into(),
             );
@@ -1305,7 +1318,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                 extra,
                 SkiaRow::new().spacing(8).fill_x().children((
                     button("Play", "Puts this disk in drive A and starts it", move |app: &mut App, cx| play_choice(app, cx, path.clone())).accessibility_label(format!("Play {name}")),
-                    tools::page_text(dump_label(&name.to_lowercase())).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(2),
+                    tools::page_text(dump_label(&name.to_lowercase())).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                 )),
             );
         }
@@ -1314,21 +1327,27 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
         let extra = app.software.extra;
         cx.clear_children(extra);
         if details == Details::Ready && dumps.is_empty() {
-            cx.add_child(extra, caption("CPC-Power has no disk image of this title (only tape or none)."));
+            cx.add_child(extra, caption("CPC-Power has no disk or tape image of this title."));
         }
-        if !dumps.is_empty() {
-            cx.add_child(extra, tools::page_text("Disks").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
-        }
-        for dump in dumps {
-            let name = dump.name.clone();
-            cx.add_child(
-                extra,
-                SkiaRow::new().spacing(8).fill_x().children((
-                    button("Play", "Downloads this disk through CPC-Power's check and starts it", move |app: &mut App, cx| start_check(app, cx, num, dump.clone()))
-                        .accessibility_label(format!("Play {name}")),
-                    tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(2),
-                )),
-            );
+        // Disks first (they load in seconds), then tapes, each side its own line.
+        for tapes in [false, true] {
+            let group: Vec<Dump> = dumps.iter().filter(|d| d.is_tape() == tapes).cloned().collect();
+            if group.is_empty() {
+                continue;
+            }
+            let heading = if tapes { "Tapes" } else { "Disks" };
+            cx.add_child(extra, tools::page_text(heading).font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
+            let hint = if tapes { "Downloads this tape through CPC-Power's check and starts it" } else { "Downloads this disk through CPC-Power's check and starts it" };
+            for dump in group {
+                let name = dump.name.clone();
+                cx.add_child(
+                    extra,
+                    SkiaRow::new().spacing(8).fill_x().children((
+                        button("Play", hint, move |app: &mut App, cx| start_check(app, cx, num, dump.clone())).accessibility_label(format!("Play {name}")),
+                        tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
+                    )),
+                );
+            }
         }
         if let Some((letters, order)) = app.software.pictures.clone() {
             cx.add_child(extra, check_panel(app, letters, order));
@@ -1338,23 +1357,28 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
 }
 
 fn dump_label(name: &str) -> String {
-    name.trim_end_matches(".dsk").to_owned()
+    name.trim_end_matches(".dsk").trim_end_matches(".cdt").to_owned()
 }
 
 /// CPC-Power's download check for disk `dump` of title `num` (desktop: its two pictures shown).
 fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
     #[cfg(not(target_os = "emscripten"))]
     {
-        let cached = app.software.cache.as_ref().map(|c| c.join(format!("cpc-power-{num}-{}-{}.dsk", dump.slot, dump.rank)));
+        let cached = dump_file(app, num, &dump);
         if let Some(image) = cached.as_ref().and_then(|p| std::fs::read(p).ok()) {
-            start(app, cx, image, cached.unwrap());
+            if dump.is_tape() {
+                start_tape(app, cx, image, cached.unwrap());
+            } else {
+                start(app, cx, image, cached.unwrap());
+            }
             return;
         }
         app.software.pictures = None;
         app.software.letters.clear();
         app.software.check = Some(remote::check_start(num, &dump));
+        let what = if dump.is_tape() { "tape" } else { "disk" };
         app.software.dump = Some(dump);
-        status(app, cx, "Asking CPC-Power for the disk…");
+        status(app, cx, &format!("Asking CPC-Power for the {what}…"));
     }
     #[cfg(target_os = "emscripten")]
     {
@@ -1382,11 +1406,28 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
                 _ => return,
             };
             let Some(dump) = app.software.dump.clone() else { return };
+            if dump.is_tape() {
+                match tape_from(&bytes) {
+                    Ok(image) => {
+                        let path = dump_file(app, num, &dump);
+                        if let Some(path) = &path {
+                            if let Some(folder) = path.parent() {
+                                let _ = std::fs::create_dir_all(folder);
+                            }
+                            let _ = std::fs::write(path, &image);
+                        }
+                        let path = path.unwrap_or_else(|| PathBuf::from(&dump.name));
+                        start_tape(app, cx, image, path);
+                    }
+                    Err(why) => status(app, cx, &format!("Downloaded, but {why}.")),
+                }
+                return;
+            }
             // CPC-Power gives one disk at a time.
             match disks_from(&bytes, None) {
                 Ok(mut disks) => {
                     let image = disks.remove(0).1;
-                    let path = app.software.cache.as_ref().map(|c| c.join(format!("cpc-power-{num}-{}-{}.dsk", dump.slot, dump.rank)));
+                    let path = dump_file(app, num, &dump);
                     if let Some(path) = &path {
                         if let Some(folder) = path.parent() {
                             let _ = std::fs::create_dir_all(folder);
@@ -1690,6 +1731,32 @@ fn play_choice(app: &mut App, cx: &mut Cx, path: PathBuf) {
 }
 
 /// The disk into drive A and started; the CPC shows again.
+/// A tape image from a download: the file itself, or the first .cdt / .tzx in a ZIP.
+pub fn tape_from(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let image = if bytes.starts_with(b"PK") {
+        let names = zip::names(bytes).ok_or("the ZIP file cannot be read")?;
+        let name = names
+            .iter()
+            .find(|n| {
+                let n = n.to_lowercase();
+                n.ends_with(".cdt") || n.ends_with(".tzx")
+            })
+            .ok_or("the ZIP file holds no tape image")?;
+        zip::read(bytes, name).ok_or("the ZIP file cannot be read")?
+    } else {
+        bytes.to_vec()
+    };
+    if !image.starts_with(b"ZXTape!") {
+        return Err("it is not a tape image DrawnCPC can read");
+    }
+    Ok(image)
+}
+
+fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
+    crate::put_in_deck(app, cx, Disk { image, path });
+    cx.pop_to_root(app.shell);
+}
+
 fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     // A music title with no program of its own starts the program that plays it (Start disk).
     app.next_disk_music = shown_entry(app).is_some_and(|(_, _, e)| e.kind.to_lowercase().contains("music"));
@@ -1783,6 +1850,15 @@ fn add_source(app: &mut App, cx: &mut Cx) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tape_comes_as_a_file_or_in_a_zip() {
+        let tape = b"ZXTape!\x1a\x01\x14\x12\x07\x00\x02\x00".to_vec();
+        assert_eq!(super::tape_from(&tape).unwrap(), tape);
+        let zip = crate::zip::stored(&[("readme.txt", b"hi"), ("Side A.CDT", &tape)]);
+        assert_eq!(super::tape_from(&zip).unwrap(), tape);
+        assert!(super::tape_from(b"EXTENDED CPC DSK File").is_err());
+    }
+
     use super::*;
     use crate::tests::{click, host, run_ms, shot};
     use drawnui::App as _;

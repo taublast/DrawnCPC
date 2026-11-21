@@ -124,6 +124,12 @@ pub struct App {
     /// Keys held that type characters, newest last: the newest decides the CPC's Shift.
     typed: Vec<Typed>,
     disk: Option<Disk>,
+    /// The tape in the cassette deck; it plays whenever the CPC runs the motor.
+    tape: Option<Disk>,
+    /// The tape was put in after the disk: the top bar, Start and the LED are the tape's.
+    tape_active: bool,
+    /// The top bar's text as last shown (the tape's progress changes it while it plays).
+    status_shown: String,
     /// The disk in drive A is music by its source's list (From Internet sets it for the next disk).
     disk_music: bool,
     next_disk_music: bool,
@@ -178,6 +184,9 @@ impl App {
             host_shift: false,
             typed: Vec::new(),
             disk,
+            tape: None,
+            tape_active: false,
+            status_shown: String::new(),
             disk_music: false,
             next_disk_music: false,
             music_disks: helpers::MusicDisks::load(data.as_ref().map(|d| d.join("music-disks.txt"))),
@@ -227,10 +236,34 @@ impl App {
         }
     }
 
+    /// The top bar's line: what was put in last, the disk in drive A or the tape and how far it
+    /// has played.
     fn disk_text(&self) -> String {
+        if let Some(tape) = self.tape.as_ref().filter(|_| self.tape_active) {
+            let name = tape.path.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
+            let at = (self.driver.tape_progress().unwrap_or(0.0) * 100.0) as u32;
+            return format!("Tape: {name} · {at}%");
+        }
         match &self.disk {
             Some(disk) => format!("Drive A: {}", disk.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
             None => "Drive A: empty".into(),
+        }
+    }
+
+    pub(crate) fn has_tape(&self) -> bool {
+        self.tape.is_some()
+    }
+
+    pub(crate) fn tape_active(&self) -> bool {
+        self.tape_active && self.tape.is_some()
+    }
+
+    fn insert_tape(&mut self) {
+        match &self.tape {
+            Some(tape) => {
+                let _ = self.driver.insert_tape(&tape.image);
+            }
+            None => self.driver.eject_tape(),
         }
     }
 
@@ -351,6 +384,7 @@ impl App {
         self.pending_us = 0.0;
         self.driver = Driver::with_config(config());
         self.insert_disk();
+        self.insert_tape();
     }
 }
 
@@ -400,26 +434,9 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         if breakpoint {
             break;
         }
-        app.typer.step(&mut app.driver);
-        let mut sink = app.sound.sink();
-        breakpoint = app.driver.step(STEP_US as usize, &mut app.video, &mut sink);
-        // Lit for a frame in which the controller ran a command: it flickers with the commands as
-        // the real LED does. Taken every step, so a command never lights the next frame too.
-        let active = app.driver.take_disk_activity();
+        let active;
+        (breakpoint, active) = emulate_step(app);
         disk_busy = Some(disk_busy.unwrap_or(false) || active);
-        report_drive(app, active);
-        for held in &mut app.held {
-            held.age_us += STEP_US;
-        }
-        let driver = &mut app.driver;
-        app.held.retain(|h| {
-            let up = h.released && h.age_us >= MIN_HOLD_US;
-            if up {
-                driver.release_key(h.key);
-            }
-            !up
-        });
-        app.sync_shift();
     }
     if !app.tools.frozen {
         app.sound.stepped();
@@ -431,8 +448,14 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     software::tick(app, cx);
     helpers::tick(app, cx);
     music::tick(app, cx);
+    // The tape's progress in the top bar while one is in the deck.
+    if app.tape.is_some() {
+        show_disk(app, cx);
+    }
 
-    if let Some(busy) = disk_busy
+    // The LED: lit with the disk's commands, and while the tape put in last plays.
+    let tape_on = app.tape_active() && app.driver.tape_motor_on();
+    if let Some(busy) = disk_busy.map(|busy| busy || tape_on)
         && busy != app.led_lit
     {
         app.led_lit = busy;
@@ -458,6 +481,31 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
 }
 
+/// One 20 ms emulator step: the typed keys, the CPC, the drive, the keys held. Returns whether a
+/// breakpoint stopped it and whether the drive ran a command.
+fn emulate_step(app: &mut App) -> (bool, bool) {
+    app.typer.step(&mut app.driver);
+    let mut sink = app.sound.sink();
+    let breakpoint = app.driver.step(STEP_US as usize, &mut app.video, &mut sink);
+    // Lit for a frame in which the controller ran a command: it flickers with the commands as
+    // the real LED does. Taken every step, so a command never lights the next frame too.
+    let active = app.driver.take_disk_activity();
+    report_drive(app, active);
+    for held in &mut app.held {
+        held.age_us += STEP_US;
+    }
+    let driver = &mut app.driver;
+    app.held.retain(|h| {
+        let up = h.released && h.age_us >= MIN_HOLD_US;
+        if up {
+            driver.release_key(h.key);
+        }
+        !up
+    });
+    app.sync_shift();
+    (breakpoint, active)
+}
+
 /// Opens the Insert disk dialog on its own thread; one at a time.
 #[cfg(not(target_os = "emscripten"))]
 fn open_disk_dialog(app: &mut App) {
@@ -466,7 +514,12 @@ fn open_disk_dialog(app: &mut App) {
     }
     let (answer, answers) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let picked = rfd::FileDialog::new().set_title("Insert a disk into drive A").add_filter("CPC disk image", &["dsk"]).pick_file();
+        let picked = rfd::FileDialog::new()
+            .set_title("Insert a disk or a tape")
+            .add_filter("CPC disk or tape image", &["dsk", "cdt", "tzx"])
+            .add_filter("CPC disk image", &["dsk"])
+            .add_filter("CPC tape image", &["cdt", "tzx"])
+            .pick_file();
         let _ = answer.send(picked);
     });
     app.disk_dialog = Some(answers);
@@ -483,7 +536,9 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     };
     app.disk_dialog = None;
     let Some(path) = picked else { return };
+    let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
     match std::fs::read(&path) {
+        Ok(image) if tape => put_in_deck(app, cx, Disk { image, path }),
         Ok(image) => put_in_drive(app, cx, Disk { image, path }),
         Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
     }
@@ -498,17 +553,46 @@ pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
     }
     app.disk_music = app.music_disks.has(&disk.path);
     app.disk = Some(disk);
+    app.tape_active = false;
     app.helper_swap = None;
     app.reset();
     show_disk(app, cx);
     start_disk(app, cx, true);
 }
 
-fn show_disk(app: &App, cx: &mut Cx) {
-    let text = app.disk_text();
-    if let Some(mut label) = cx.get_mut(app.menu.status) {
-        label.set_text(text);
+/// A tape just put in the deck starts at once, as on a freshly switched on 6128: reset, then
+/// |TAPE and RUN" typed once BASIC is ready, and a key for its "Press PLAY then any key".
+pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
+    if let Err(why) = ronald_core::system::bus::tape::read_cdt(&tape.image) {
+        cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
+        return;
     }
+    app.tape = Some(tape);
+    app.tape_active = true;
+    app.reset();
+    show_disk(app, cx);
+    app.typer.pause(BOOT_STEPS);
+    start_tape(app);
+}
+
+/// Types what loads the tape's first program; the deck plays it when the CPC runs the motor.
+fn start_tape(app: &mut App) {
+    app.typer.type_line("|tape");
+    app.typer.type_line("run\"");
+    // "Press PLAY then any key:" is on the screen by then.
+    app.typer.pause(25);
+    app.typer.type_line("");
+}
+
+fn show_disk(app: &mut App, cx: &mut Cx) {
+    let text = app.disk_text();
+    if text == app.status_shown {
+        return;
+    }
+    if let Some(mut label) = cx.get_mut(app.menu.status) {
+        label.set_text(text.clone());
+    }
+    app.status_shown = text;
 }
 
 /// Start disk (the Commands menu, the toolbar's Play, From Internet's Play): the command that starts the disk in
@@ -615,7 +699,15 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             }
             app.typer.type_line(&line);
         }
+        Action::StartDisk if app.tape_active() => start_tape(app),
         Action::StartDisk => start_disk(app, cx, false),
+        Action::RewindTape => app.driver.rewind_tape(),
+        Action::EjectTape => {
+            app.tape = None;
+            app.tape_active = false;
+            app.driver.eject_tape();
+            show_disk(app, cx);
+        }
         Action::ClearRecent => app.recent.clear(),
         Action::ToggleChipSound => {
             let on = !app.sound.chip_on;
@@ -702,7 +794,8 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
 const PLAY_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z'/></svg>";
 const PLAY_GREEN: u32 = 0xFF3D_C46A;
 
-/// Start disk in the bar, left of the drive: a green Play, dimmed while the drive is empty.
+/// Start in the bar, left of the drive: a green Play for the disk or the tape put in last,
+/// dimmed while there is neither.
 fn play_button() -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
@@ -711,11 +804,12 @@ fn play_button() -> Build<SkiaShape> {
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
         .accessibility_label("Start disk")
-        .tooltip("Start disk")
+        .tooltip("Start disk or tape")
         .observe(|me, app: &App| {
-            let has_disk = app.disk.is_some();
-            me.set_opacity(if has_disk { 1.0 } else { 0.35 });
-            me.set_accessibility_can_interact(Some(has_disk));
+            let can_start = app.disk.is_some() || app.tape_active();
+            me.set_opacity(if can_start { 1.0 } else { 0.35 });
+            me.set_accessibility_can_interact(Some(can_start));
+            me.set_accessibility_label(if app.tape_active() { "Start tape" } else { "Start disk" });
         })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
@@ -739,8 +833,8 @@ fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
     let shape = shape
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Insert disk into drive A")
-        .tooltip("Insert disk…")
+        .accessibility_label("Insert a disk or a tape")
+        .tooltip("Insert disk or tape…")
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
             menu::leave_bar(app, cx);
