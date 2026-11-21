@@ -193,6 +193,119 @@ pub fn cpc_power_dumps(num: u32, html: &str) -> Vec<Dump> {
     dumps
 }
 
+// ---------------------------------------------------------------- Genesis8bit
+
+pub const GENESIS: &str = "https://www.genesis8bit.fr/frontend/";
+
+/// Its file pages that hold CPC software, and what each holds (its "conversions" page holds PC
+/// remakes, left out).
+pub const GENESIS_PAGES: [(&str, &str); 8] = [
+    ("gamefree", "Free game"),
+    ("gamecal", "Ex-commercial game"),
+    ("demos", "Demo"),
+    ("zines", "Disk zine"),
+    ("music", "Music"),
+    ("graphic", "Graphics"),
+    ("utility", "Utility"),
+    ("programm", "Programming"),
+];
+
+pub fn genesis_page_url(page: &str) -> String {
+    format!("{GENESIS}{page}.php")
+}
+
+/// The ZIP files a Genesis8bit page lists (a table: the file, then its English and French
+/// description), each a title of `kind`.
+pub fn genesis_list(html: &str, page: &str, kind: &str) -> Vec<Entry> {
+    html.split("<tr>")
+        .skip(1)
+        .filter_map(|row| {
+            let at = row.find("<a href=\"")? + 9;
+            let href = &row[at..at + row[at..].find('"')?];
+            if !href.to_lowercase().ends_with(".zip") {
+                return None;
+            }
+            let file = href.rsplit('/').next()?.to_owned();
+            let download = match href.strip_prefix("http://") {
+                Some(rest) => format!("https://{rest}"),
+                None if href.starts_with("https://") => href.to_owned(),
+                None => format!("https://www.genesis8bit.fr{href}"),
+            };
+            let text = genesis_description(row);
+            let (title, author) = genesis_title(&text, &file);
+            Some(Entry {
+                id: format!("genesis8bit-{page}-{}", file.to_lowercase()),
+                title,
+                year: genesis_year(&text),
+                author,
+                kind: kind.to_owned(),
+                description: text,
+                page: genesis_page_url(page),
+                download,
+                details: Details::Ready,
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+/// A row's English description: its `<p lang="en">`, or the first paragraph of its `<pre>` (the
+/// English one, the French follows); the French one when there is no English.
+fn genesis_description(row: &str) -> String {
+    let inner = |open: &str, close: &str| {
+        let at = row.find(open)? + open.len();
+        let end = row[at..].find(close)?;
+        Some(&row[at..at + end])
+    };
+    let one_line = |html: &str| html_text(html).split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(en) = inner("<p lang=\"en\">", "</p>").map(one_line).filter(|t| !t.is_empty()) {
+        return en;
+    }
+    if let Some(fr) = inner("<p lang=\"fr\">", "</p>").map(one_line).filter(|t| !t.is_empty()) {
+        return fr;
+    }
+    // A <pre>, or the text of the last cell.
+    let pre = inner("<pre>", "</pre>").or_else(|| row.rfind("<td>").map(|at| &row[at + 4..])).unwrap_or_default().replace('\r', "");
+    let first = pre.split("\n\n").map(str::trim).find(|p| !p.is_empty()).unwrap_or_default();
+    one_line(first)
+}
+
+/// The title (the description up to its first comma, without its "by ...") and the author (after
+/// "by"); the file's name when the description starts with no name.
+fn genesis_title(text: &str, file: &str) -> (String, String) {
+    let first = text.split(", ").next().unwrap_or_default().trim();
+    let (mut title, mut author) = match first.split_once(" by ") {
+        Some((title, author)) => (title.trim().to_owned(), author.trim().to_owned()),
+        None => (first.to_owned(), String::new()),
+    };
+    if author.is_empty()
+        && let Some((_, after)) = text.split_once(" by ")
+    {
+        author = after.split(',').next().unwrap_or_default().trim().to_owned();
+    }
+    // "MadRam in july 1996", "Roudoudou for windows", "... 2 .DSK": only the name stays.
+    for end in [" in ", " for ", ". ", " .DSK", " (c)"] {
+        if let Some(at) = author.find(end) {
+            author.truncate(at);
+        }
+    }
+    let author = author.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ').to_owned();
+    // A long run of words is a sentence, not a name.
+    let author = if author.len() > 40 { String::new() } else { author };
+    if title.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+        title = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_uppercase();
+    }
+    (title, author)
+}
+
+/// The first year from 1984 (the CPC's) on in the text.
+fn genesis_year(text: &str) -> Option<u32> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|w| w.len() == 4)
+        .filter_map(|w| w.parse::<u32>().ok())
+        .find(|y| (1984..=2030).contains(y))
+}
+
 // ---------------------------------------------------------------- text
 
 /// Text of an HTML fragment: tags out, entities decoded, blank runs folded.
@@ -344,6 +457,40 @@ pub fn check_answer(cookie: String, letters: String) -> std::sync::mpsc::Receive
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GENESIS_PAGES_DIR=<folder with the pages saved as <page>.html>: every page reads, each row
+    /// with a title and a download.
+    #[test]
+    fn genesis8bit_real_pages() {
+        let Ok(dir) = std::env::var("GENESIS_PAGES_DIR") else { return };
+        for (page, kind) in GENESIS_PAGES {
+            let Ok(bytes) = std::fs::read(format!("{dir}/{page}.html")) else { continue };
+            let list = genesis_list(&latin1(&bytes), page, kind);
+            assert!(!list.is_empty(), "{page}");
+            assert!(list.iter().all(|e| !e.title.is_empty() && e.download.ends_with(".zip") || e.download.ends_with(".ZIP")));
+            let no_author = list.iter().filter(|e| e.author.is_empty()).count();
+            let no_year = list.iter().filter(|e| e.year.is_none()).count();
+            eprintln!("GEN {page}: {} titles, {no_author} without author, {no_year} without year; {:?}", list.len(), list.iter().take(4).map(|e| (&e.title, &e.author, e.year)).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn genesis8bit_pages_give_their_zips_with_title_author_and_year() {
+        let sizes = "<tr><th>Name</th></tr>\n<tr><td><a href=\"http://www.genesis8bit.fr/frontend/demos/1stdemo.zip\">1stdemo.zip</a></td><td>45244</td><td>11-18-98</td><td>\n<pre>1st demo by Keule, a german Amstrad CPC demo\nin february 1989, 1 .DSK\n\n1st demo, une d&eacute;mo Amstrad CPC allemande en\nf&eacute;vrier 1989, 1 .DSK\n</pre></td></tr>\n<tr><td><a href=\"http://www.genesis8bit.fr/frontend/demos/x.lzh\">x.lzh</a></td><td>1</td><td>01-01-99</td><td><pre>Packed</pre></td></tr>";
+        let list = genesis_list(sizes, "demos", "Demo");
+        assert_eq!(list.len(), 1, "the LZH archive is left out");
+        let demo = &list[0];
+        assert_eq!((demo.title.as_str(), demo.author.as_str(), demo.year), ("1st demo", "Keule", Some(1989)));
+        assert_eq!(demo.description, "1st demo by Keule, a german Amstrad CPC demo in february 1989, 1 .DSK");
+        assert_eq!(demo.download, "https://www.genesis8bit.fr/frontend/demos/1stdemo.zip");
+        assert_eq!((demo.id.as_str(), demo.kind.as_str()), ("genesis8bit-demos-1stdemo.zip", "Demo"));
+        let paragraphs = "<tr><td><a href=\"/frontend/music/acidmus2.zip\">acidmus2.zip</a></td><td><p lang=\"en\">Acid Music Box 2, by Eliot, Tharghan,Greg, 16 Amstrad CPC tunes, 1995</p> <p lang=\"fr\">Acid Music Box 2</p></td> </tr><tr><td><a href=\"/frontend/gamecal/16308.zip\">16308.zip</a></td><td><p lang=\"en\"></p> <p lang=\"fr\">The Radical Collection volume 2, two more<br>ex-commercial games</p></td></tr><tr><td><a href=\"/frontend/demos/202122.zip\">202122.zip</a></td><td><p lang=\"en\">20, 21, 22 fevrier 1999, a french demo by Eliot</p></td></tr>";
+        let list = genesis_list(paragraphs, "music", "Music");
+        assert_eq!((list[0].title.as_str(), list[0].author.as_str(), list[0].year), ("Acid Music Box 2", "Eliot", Some(1995)));
+        assert_eq!(list[0].download, "https://www.genesis8bit.fr/frontend/music/acidmus2.zip");
+        assert_eq!(list[1].title, "The Radical Collection volume 2", "the French text when the English is empty");
+        assert_eq!((list[2].title.as_str(), list[2].author.as_str()), ("202122", "Eliot"), "no name at the start: the file's");
+    }
 
     #[test]
     fn tosec_names_read_as_title_year_publisher() {

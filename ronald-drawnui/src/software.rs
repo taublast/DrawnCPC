@@ -113,6 +113,7 @@ pub enum Kind {
     Index,
     Archive,
     CpcPower,
+    Genesis,
 }
 
 pub struct Source {
@@ -213,6 +214,13 @@ pub struct Software {
     lists_folder: Option<PathBuf>,
     /// The Internet Archive's list being fetched again, page by page, and the line saying so.
     archive_fresh: Vec<Entry>,
+    /// Genesis8bit's pages being fetched again, one after the other.
+    genesis_asked: bool,
+    genesis_fresh: Vec<(String, String)>,
+    /// The disks of the title shown when its ZIP holds several: name, and where it is kept.
+    choices: Vec<(String, PathBuf)>,
+    /// Their images, for a browser (no disk folder) and until read back.
+    picked: std::collections::HashMap<PathBuf, Vec<u8>>,
     progress: Handle<SkiaLabel>,
     progress_text: String,
     /// Added sources asked for in this run.
@@ -238,6 +246,18 @@ fn keep_list(file: Option<PathBuf>, bytes: &[u8]) {
 }
 
 const ARCHIVE_LIST: &str = "internet-archive.json";
+/// Genesis8bit's pages as they came (page, HTML), read again when the screen opens.
+const GENESIS_LIST: &str = "genesis8bit.json";
+
+fn genesis_entries(pages: &[(String, String)]) -> Vec<Entry> {
+    pages
+        .iter()
+        .flat_map(|(page, html)| {
+            let kind = remote::GENESIS_PAGES.iter().find(|(p, _)| p == page).map_or("", |(_, k)| k);
+            remote::genesis_list(html, page, kind)
+        })
+        .collect()
+}
 
 fn cpc_power_list(query: &str) -> String {
     format!("cpc-power-{:016x}.json", fnv(&query.trim().to_lowercase()))
@@ -263,6 +283,14 @@ impl Software {
         // Its pages cannot be read by a browser page (no cross-origin answers): desktop only.
         #[cfg(not(target_os = "emscripten"))]
         sources.push(Source { kind: Kind::CpcPower, url: None, name: "CPC-Power".into(), entries: Vec::new(), state: State::Ready });
+        // Its pages answer no browser page either: desktop only.
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let pages: Vec<(String, String)> = kept(GENESIS_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let entries = genesis_entries(&pages);
+            let state = if entries.is_empty() { State::Loading } else { State::Ready };
+            sources.push(Source { kind: Kind::Genesis, url: None, name: "Genesis8bit".into(), entries, state });
+        }
         let file = data.as_ref().map(|d| d.join("sources.txt"));
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for url in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -313,6 +341,51 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
         app.software.archive_fresh.clear();
         archive_page(cx, 1);
     }
+    if source_index(app, Kind::Genesis).is_some() && !std::mem::replace(&mut app.software.genesis_asked, true) {
+        app.software.genesis_fresh.clear();
+        genesis_page(cx, 0);
+    }
+}
+
+/// Genesis8bit's page `n` (of `GENESIS_PAGES`), the next one asked for when it arrives, one at a
+/// time. Its titles show as the pages come the first time; after, the new list takes the kept
+/// one's place once all pages are here, and is kept.
+fn genesis_page(cx: &mut Cx, n: usize) {
+    let Some((page, _)) = remote::GENESIS_PAGES.get(n) else { return };
+    cx.fetch_bytes(&remote::genesis_page_url(page), move |cx, bytes| {
+        cx.postpone_before_draw(move |app: &mut App, cx| {
+            let Some(i) = source_index(app, Kind::Genesis) else { return };
+            let first_time = app.software.sources[i].state == State::Loading;
+            if bytes.is_empty() {
+                // No answer: the kept list stays; with none, the source says so.
+                if first_time && app.software.genesis_fresh.is_empty() {
+                    app.software.sources[i].state = State::Failed("no answer from genesis8bit.fr".into());
+                    app.software.generation += 1;
+                }
+                return;
+            }
+            let (page, _) = remote::GENESIS_PAGES[n];
+            app.software.genesis_fresh.push((page.to_owned(), remote::latin1(&bytes)));
+            let done = n + 1 == remote::GENESIS_PAGES.len();
+            if first_time || done {
+                let entries = genesis_entries(&app.software.genesis_fresh);
+                let source = &mut app.software.sources[i];
+                if first_time || entries.len() != source.entries.len() || entries.iter().zip(&source.entries).any(|(a, b)| a.id != b.id || a.description != b.description) {
+                    source.entries = entries;
+                    app.software.generation += 1;
+                }
+                if done {
+                    app.software.sources[i].state = State::Ready;
+                    if let Ok(json) = serde_json::to_vec(&app.software.genesis_fresh) {
+                        keep_list(list_file(app, GENESIS_LIST), &json);
+                    }
+                }
+            }
+            if !done {
+                genesis_page(cx, n + 1);
+            }
+        });
+    });
 }
 
 fn source_index(app: &App, kind: Kind) -> Option<usize> {
@@ -722,6 +795,33 @@ struct CardHandles {
     count_chip: Handle<SkiaShape>,
     title: Handle<SkiaLabel>,
     meta: Handle<SkiaLabel>,
+    cover: Handle<SkiaShape>,
+    cover_title: Handle<SkiaLabel>,
+}
+
+/// The CPC's own screen colors at power on: yellow on blue.
+const COVER_BACK: u32 = 0xFF00_0080;
+const COVER_TEXT: u32 = 0xFFFF_FF00;
+
+/// A title with no screenshot shows its name in the CPC's screen colors instead.
+fn cover(font_size: f32, title: String, label: &mut Handle<SkiaLabel>) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .fill()
+        .corner_radius(6)
+        .background_color(Color::new(COVER_BACK))
+        .padding(16)
+        .accessibility_role(Aria::PRESENTATION)
+        .children(
+            SkiaLabel::new(title)
+                .font_family(tools::MONO)
+                .font_size(font_size)
+                .text_color(Color::new(COVER_TEXT))
+                .horizontal_text_alignment(TextAlignment::Center)
+                .fill_x()
+                .vertical_options(LayoutOptions::Center)
+                .max_lines(4)
+                .assign(label),
+        )
 }
 
 #[cfg(test)]
@@ -762,6 +862,7 @@ fn card_template() -> (Build<SkiaShape>, CardHandles) {
         .children(SkiaStack::new().spacing(6).fill_x().children((
             // The kind and the number of versions as badges on the screenshot.
             SkiaLayer::new().fill_x().height_request(175.0).children((
+                cover(16.0, String::new(), &mut h.cover_title).is_visible(false).assign(&mut h.cover),
                 SkiaImage::new(String::new()).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION).assign(&mut h.image),
                 badge(&mut h.kind, &mut h.kind_chip).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
                 badge(&mut h.count, &mut h.count_chip).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Start).margin(8),
@@ -802,6 +903,15 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
     };
     text(cx, h.title, entry.title.clone());
     text(cx, h.meta, meta(entry));
+    let no_picture = entry.screenshot.is_empty();
+    if let Some(mut c) = cx.get_mut(h.cover) {
+        c.set_is_visible(no_picture);
+    }
+    if no_picture {
+        if let Some(mut l) = cx.get_mut(h.cover_title) {
+            l.set_text(entry.title.to_uppercase());
+        }
+    }
     text(cx, h.kind, entry.kind.clone());
     text(cx, h.count, format!("×{count}"));
     for (chip, on) in [(h.kind_chip, !entry.kind.is_empty()), (h.count_chip, count > 1)] {
@@ -960,6 +1070,8 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     let page_url = entry.page.clone();
     let is_cpc_power = matches!(entry.remote, Remote::CpcPower(_));
     app.software.extra_shown = None;
+    app.software.choices.clear();
+    app.software.picked.clear();
     // Title, then the buttons at once (they stay put), then what arrives later below them: the
     // status, CPC-Power's disks, the description.
     let mut details: Vec<Detached> = vec![
@@ -1009,7 +1121,11 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
             .spacing(24)
             .fill_x()
             .children((
-                SkiaImage::new(screenshot).width_request(480).height_request(350).aspect(TransformAspect::AspectFit).accessibility_label(format!("{} screenshot", entry.title)).assign(&mut app.software.shot),
+                if entry.screenshot.is_empty() {
+                    Detached::from(SkiaLayer::new().width_request(480).height_request(350).children(cover(28.0, entry.title.to_uppercase(), &mut Handle::default())))
+                } else {
+                    SkiaImage::new(screenshot).width_request(480).height_request(350).aspect(TransformAspect::AspectFit).accessibility_label(format!("{} screenshot", entry.title)).assign(&mut app.software.shot).into()
+                },
                 SkiaStack::new().spacing(10).width_request(420).children(details),
             ))
             .into(),
@@ -1060,7 +1176,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
         }
     }
     let Some((s, e, entry)) = shown_entry(app) else { return };
-    let key = format!("{:?}{}{}{:?}{}", entry.details, entry.description.len(), entry.screenshot, entry.dumps, app.software.pictures.is_some() as u8);
+    let key = format!("{:?}{}{}{:?}{}{}", entry.details, entry.description.len(), entry.screenshot, entry.dumps, app.software.pictures.is_some() as u8, app.software.choices.len());
     if app.software.extra_shown.as_ref() == Some(&key) {
         return;
     }
@@ -1077,6 +1193,20 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
     let shown = picture_source(app, cx, &screenshot, shot);
     if let Some(mut image) = cx.get_mut(shot) {
         image.set_source(shown);
+    }
+    if !app.software.choices.is_empty() {
+        let extra = app.software.extra;
+        cx.clear_children(extra);
+        cx.add_child(extra, tools::page_text("Disks").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
+        for (name, path) in app.software.choices.clone() {
+            cx.add_child(
+                extra,
+                SkiaRow::new().spacing(8).fill_x().children((
+                    button("Play", "Puts this disk in drive A and starts it", move |app: &mut App, cx| play_choice(app, cx, path.clone())).accessibility_label(format!("Play {name}")),
+                    tools::page_text(dump_label(&name.to_lowercase())).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(2),
+                )),
+            );
+        }
     }
     if let Remote::CpcPower(num) = remote {
         let extra = app.software.extra;
@@ -1150,8 +1280,10 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
                 _ => return,
             };
             let Some(dump) = app.software.dump.clone() else { return };
-            match disk_from(&bytes, None) {
-                Ok(image) => {
+            // CPC-Power gives one disk at a time.
+            match disks_from(&bytes, None) {
+                Ok(mut disks) => {
+                    let image = disks.remove(0).1;
                     let path = app.software.cache.as_ref().map(|c| c.join(format!("cpc-power-{num}-{}-{}.dsk", dump.slot, dump.rank)));
                     if let Some(path) = &path {
                         if let Some(folder) = path.parent() {
@@ -1265,6 +1397,11 @@ fn play(app: &mut App, cx: &mut Cx) {
         start(app, cx, image, cached.unwrap());
         return;
     }
+    let kept = disks_folder(app, &entry).map(|f| kept_choices(&f)).unwrap_or_default();
+    if kept.len() > 1 {
+        offer_disks(app, cx, kept);
+        return;
+    }
     let url = app.software.sources[s].resolve(&entry.download);
     app.software.busy = true;
     status(app, cx, "Downloading…");
@@ -1277,28 +1414,50 @@ fn safe_name(id: &str) -> String {
     id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
-/// The disk in `bytes` (a DSK, or a ZIP holding one): `file` names it, else the only DSK.
-pub fn disk_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<u8>, &'static str> {
-    let image = if bytes.starts_with(b"PK") {
-        let names = zip::names(bytes).ok_or("the ZIP file cannot be read")?;
-        let name = match file {
-            Some(f) => names.into_iter().find(|n| n == f).ok_or("the ZIP file does not hold the disk the source names")?,
-            None => {
-                let disks: Vec<String> = names.into_iter().filter(|n| n.to_lowercase().ends_with(".dsk")).collect();
-                if disks.len() != 1 {
-                    return Err("the ZIP file holds no disk, or several and the source names none");
-                }
-                disks.into_iter().next().unwrap()
-            }
-        };
-        zip::read(bytes, &name).ok_or("the disk in the ZIP file cannot be unpacked")?
-    } else {
-        bytes.to_vec()
-    };
-    match ronald_core::system::bus::fdc::dsk_file::Disk::load(image.clone(), PathBuf::new()) {
+/// The disks in `bytes`, with their names: a DSK, or the DSKs of a ZIP (the one `file` names).
+pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u8>)>, &'static str> {
+    let readable = |image: Vec<u8>| match ronald_core::system::bus::fdc::dsk_file::Disk::load(image.clone(), PathBuf::new()) {
         Ok(disk) if !disk.tracks.is_empty() => Ok(image),
         _ => Err("it is not a disk image DrawnCPC can read"),
+    };
+    if !bytes.starts_with(b"PK") {
+        return Ok(vec![(String::new(), readable(bytes.to_vec())?)]);
     }
+    let names = zip::names(bytes).ok_or("the ZIP file cannot be read")?;
+    let mut disks: Vec<String> = match file {
+        Some(f) => vec![names.iter().find(|n| *n == f).cloned().ok_or("the ZIP file does not hold the disk the source names")?],
+        None => names.iter().filter(|n| n.to_lowercase().ends_with(".dsk")).cloned().collect(),
+    };
+    if disks.is_empty() {
+        return Err("the ZIP file holds CPC files but no disk image, and DrawnCPC starts disk images only");
+    }
+    disks.sort();
+    disks
+        .into_iter()
+        .map(|name| {
+            let image = zip::read(bytes, &name).ok_or("the disk in the ZIP file cannot be unpacked (an old packing method)")?;
+            Ok((name, readable(image)?))
+        })
+        .collect()
+}
+
+/// Where the disks of a title whose ZIP holds several are kept: a folder of its own.
+fn disks_folder(app: &App, entry: &Entry) -> Option<PathBuf> {
+    app.software.cache.as_ref().map(|c| c.join(safe_name(&entry.id)))
+}
+
+/// The title's disks to pick from, as kept: none when it has one disk or none is kept.
+fn kept_choices(folder: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let mut list: Vec<(String, PathBuf)> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dsk")))
+        .map(|p| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p))
+        .collect();
+    list.sort();
+    list
 }
 
 fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>, bytes: Vec<u8>) {
@@ -1312,8 +1471,28 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
         status(app, cx, why);
         return;
     }
-    match disk_from(&bytes, entry.file.as_deref()) {
-        Ok(image) => {
+    match disks_from(&bytes, entry.file.as_deref()) {
+        Ok(disks) if disks.len() > 1 => {
+            // Kept in a folder of the title's own; the choice is the user's.
+            let folder = disks_folder(app, entry);
+            let mut choices = Vec::new();
+            for (name, image) in disks {
+                let path = match &folder {
+                    Some(folder) => {
+                        let _ = std::fs::create_dir_all(folder);
+                        let path = folder.join(&name);
+                        let _ = std::fs::write(&path, &image);
+                        path
+                    }
+                    None => PathBuf::from(&name),
+                };
+                app.software.picked.insert(path.clone(), image);
+                choices.push((name, path));
+            }
+            offer_disks(app, cx, choices);
+        }
+        Ok(mut disks) => {
+            let image = disks.remove(0).1;
             let path = match &cached {
                 Some(path) => {
                     if let Some(folder) = path.parent() {
@@ -1327,6 +1506,22 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
             start(app, cx, image, path);
         }
         Err(why) => status(app, cx, &format!("Downloaded, but {why}.")),
+    }
+}
+
+/// The title's disks, each with a Play, under the buttons.
+fn offer_disks(app: &mut App, cx: &mut Cx, choices: Vec<(String, PathBuf)>) {
+    status(app, cx, &format!("It holds {} disks: pick the one to start.", choices.len()));
+    app.software.choices = choices;
+    app.software.extra_shown = None;
+}
+
+/// Disk `path` of the choices into drive A, and started.
+fn play_choice(app: &mut App, cx: &mut Cx, path: PathBuf) {
+    let image = app.software.picked.get(&path).cloned().or_else(|| std::fs::read(&path).ok());
+    match image {
+        Some(image) => start(app, cx, image, path),
+        None => status(app, cx, "That disk is gone from the disk folder: press Play again."),
     }
 }
 
@@ -1352,6 +1547,7 @@ fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
     let title = match source.kind {
         Kind::Archive => format!("{} (built in: archive.org, its CPC software library)", source.name),
         Kind::CpcPower => format!("{} (built in: cpc-power.com, searched by word)", source.name),
+        Kind::Genesis => format!("{} (built in: genesis8bit.fr: free and ex-commercial games, demos, disk zines, music, utilities)", source.name),
         _ => source.name.clone(),
     };
     let mut text: Vec<Detached> = vec![
@@ -1428,8 +1624,10 @@ mod tests {
     use drawnui::App as _;
 
     /// DrawnUI numbers the asset loads from 2^20 on, in the order they are asked for: the
-    /// Internet Archive's list is the first when the screen opens.
+    /// Internet Archive's list is the first when the screen opens, Genesis8bit's first page the
+    /// second; what a test asks for after comes from `FIRST_LOAD + 2` on.
     const FIRST_LOAD: u32 = 1 << 20;
+    const GENESIS_LOAD: u32 = FIRST_LOAD + 1;
 
     /// How many titles the recycled grid is laid out for.
     fn items(h: &drawnui::testing::Headless<App>) -> usize {
@@ -1497,7 +1695,7 @@ mod tests {
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         assert_eq!(h.ui.state.software.sources[s].entries[e].details, Details::Loading, "its details asked for");
         let meta = br#"{"metadata":{"description":"<p>Rockford digs for diamonds.</p>"},"files":[{"name":"Boulder_Dash_III_1986_Prism_Leisure.dsk"},{"name":"Boulder_Dash_III_1986_Prism_Leisure_screenshot.png"}]}"#;
-        h.ui.asset(FIRST_LOAD + 1, meta.to_vec());
+        h.ui.asset(FIRST_LOAD + 2, meta.to_vec());
         run_ms(&mut h, 100.0);
         let entry = &h.ui.state.software.sources[s].entries[e];
         assert_eq!(entry.details, Details::Ready);
@@ -1546,7 +1744,7 @@ mod tests {
         assert!(h.ui.state.software.waiting.get(url).is_some_and(|w| !w.is_empty()), "the card waits for its picture");
         // The picture arrives (the second asset load): kept, and the card shows the kept file.
         let png = std::fs::read("assets/app-icon.png").unwrap();
-        h.ui.asset(FIRST_LOAD + 1, png.clone());
+        h.ui.asset(FIRST_LOAD + 2, png.clone());
         run_ms(&mut h, 100.0);
         let kept = picture_file(&folder, url);
         assert_eq!(std::fs::read(&kept).unwrap(), png);
@@ -1616,13 +1814,13 @@ mod tests {
         let card = h.ui.tree.children(h.ui.state.software.grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 300.0);
-        h.ui.asset(FIRST_LOAD + 1, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
+        h.ui.asset(FIRST_LOAD + 2, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
         run_ms(&mut h, 100.0);
         h.ui.state.software.cache = None;
         let play = h.ui.state.software.play_button;
         click(&mut h, play);
         assert!(h.ui.state.software.busy, "Play did not ask for the download");
-        h.ui.asset(FIRST_LOAD + 2, std::fs::read(path).unwrap());
+        h.ui.asset(FIRST_LOAD + 3, std::fs::read(path).unwrap());
         run_ms(&mut h, 15000.0);
         assert!(!h.ui.state.software.busy);
         assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("traxtor.dsk".into()));
@@ -1643,18 +1841,72 @@ mod tests {
         image.extend([2, 1, 0x4e, 0xe5]); // 512-byte sectors, 1 sector
         image.extend([0, 0, 0xc1, 2, 0, 0, 0, 0]); // C H R N, status
         image.resize(0x400, 0xe5);
-        assert!(disk_from(&image, None).is_ok());
+        assert!(disks_from(&image, None).is_ok());
         if let Ok(path) = std::env::var("DRAWNCPC_DSK") {
-            assert!(disk_from(&std::fs::read(path).unwrap(), None).is_ok());
+            assert!(disks_from(&std::fs::read(path).unwrap(), None).is_ok());
+        }
+    }
+
+    #[test]
+    fn genesis8bit_lists_its_files_and_a_zip_of_two_disks_offers_both() {
+        let mut h = host(1100, 820);
+        h.ui.state.software.cache = None;
+        open_software(&mut h);
+        let page = r#"<table><tr><th>Name</th></tr><tr><td><a href="/frontend/gamecal/16301.zip">16301.zip</a></td><td><p lang="en">The Radical Collection volume 1, ex-commercial games by Rob Buckley, 2 .DSK</p></td></tr><tr><td><a href="/frontend/gamecal/files.zip">files.zip</a></td><td><p lang="en">Loose Files, a BASIC game by Someone</p></td></tr></table>"#;
+        h.ui.asset(GENESIS_LOAD, page.as_bytes().to_vec());
+        run_ms(&mut h, 100.0);
+        let genesis = h.ui.state.software.sources.iter().position(|s| s.kind == Kind::Genesis).unwrap();
+        assert_eq!(h.ui.state.software.sources[genesis].entries.len(), 2);
+        // The next page is asked for, one at a time.
+        assert!(h.ui.state.software.sources[genesis].state == State::Loading);
+        let filter = h.ui.state.software.filters.iter().find(|(f, _)| *f == Some(genesis)).map(|(_, b)| *b).unwrap();
+        click(&mut h, filter);
+        run_ms(&mut h, 300.0);
+        shot(&mut h, "software_genesis");
+        h.ui.state.software.query = "radical".into();
+        run_ms(&mut h, 100.0);
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
+        click(&mut h, card);
+        run_ms(&mut h, 300.0);
+        let play = h.ui.state.software.play_button;
+        click(&mut h, play);
+        assert!(h.ui.state.software.busy, "Play did not ask for the ZIP");
+        // The second page of the list is the next load; the ZIP the one after.
+        h.ui.asset(GENESIS_LOAD + 2, include_bytes!("../tests/fixtures/two-disks.zip").to_vec());
+        run_ms(&mut h, 300.0);
+        let names: Vec<&str> = h.ui.state.software.choices.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["DISKA.DSK", "DISKB.DSK"], "both disks offered, in order");
+        let extra = h.ui.state.software.extra;
+        let rows = h.ui.tree.children(extra).to_vec();
+        assert_eq!(rows.len(), 3, "a heading and a row per disk");
+        shot(&mut h, "software_disks");
+        let second = h.ui.tree.children(rows[2])[0];
+        click(&mut h, second);
+        run_ms(&mut h, 300.0);
+        assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("DISKB.DSK".into()));
+        assert!(h.ui.state.software.page.is_none(), "the CPC shows again");
+    }
+
+    #[test]
+    fn a_zip_of_loose_files_says_it_holds_no_disk() {
+        let zip = include_bytes!("../tests/fixtures/loose-files.zip");
+        assert_eq!(disks_from(zip, None).err(), Some("the ZIP file holds CPC files but no disk image, and DrawnCPC starts disk images only"));
+        assert_eq!(disks_from(include_bytes!("../tests/fixtures/two-disks.zip"), None).map(|d| d.len()), Ok(2));
+        // GENESIS_ZIPS=<folder of ZIPs from genesis8bit.fr>: what each gives.
+        if let Ok(dir) = std::env::var("GENESIS_ZIPS") {
+            for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "zip")) {
+                let got = disks_from(&std::fs::read(file.path()).unwrap(), None).map(|d| d.into_iter().map(|(n, i)| (n, i.len())).collect::<Vec<_>>());
+                eprintln!("ZIP {:?}: {got:?}", file.file_name());
+            }
         }
     }
 
     #[test]
     fn a_zip_gives_its_disk_and_relative_paths_follow_the_index() {
         let zip = include_bytes!("../tests/fixtures/sample.zip");
-        assert!(disk_from(zip, Some("missing.dsk")).is_err());
+        assert!(disks_from(zip, Some("missing.dsk")).is_err());
         // The fixture's DSK is a header only: unpacked, then refused as unreadable.
-        assert!(matches!(disk_from(zip, None), Err("it is not a disk image DrawnCPC can read")));
+        assert!(matches!(disks_from(zip, None), Err("it is not a disk image DrawnCPC can read")));
         let source = Source { kind: Kind::Index, url: Some("https://example.org/cpc/index.json".into()), name: String::new(), entries: Vec::new(), state: State::Ready };
         assert_eq!(source.resolve("shots/a.png"), "https://example.org/cpc/shots/a.png");
         assert_eq!(source.resolve("https://x.org/b.png"), "https://x.org/b.png");
