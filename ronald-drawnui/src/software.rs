@@ -33,6 +33,8 @@ pub struct Index {
 
 /// Titles a page of the grid shows; Show more adds as many.
 const PAGE_SIZE: usize = 60;
+/// Pictures downloaded at once: what a browser does for one site, never a burst.
+const PICTURES_AT_ONCE: usize = 4;
 
 /// Where a title of a big archive is there, to read its details when it is opened.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -144,6 +146,14 @@ pub struct Software {
     /// Where the added sources' addresses are kept, and the downloaded disks.
     file: Option<PathBuf>,
     cache: Option<PathBuf>,
+    /// Pictures from the web, kept on disk (desktop): `thumbs` in the data folder.
+    pictures_folder: Option<PathBuf>,
+    /// Pictures being fetched or waiting: by address, the images that show them.
+    waiting: std::collections::HashMap<String, Vec<Handle<SkiaImage>>>,
+    queue: std::collections::VecDeque<String>,
+    in_flight: usize,
+    /// Addresses that gave nothing this run: not asked again.
+    missing: std::collections::HashSet<String>,
     pub page: Option<Page>,
     pub query: String,
     grid: Handle<SkiaLayout>,
@@ -201,7 +211,8 @@ impl Software {
                 sources.push(Source { kind: Kind::Index, url: Some(url.to_owned()), name: url.to_owned(), entries: Vec::new(), state: State::Loading });
             }
         }
-        Software { sources, file, cache: data.map(|d| d.join("disks")), limit: PAGE_SIZE, ..Default::default() }
+        let pictures_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("thumbs")) };
+        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, limit: PAGE_SIZE, ..Default::default() }
     }
 
     fn save(&self) {
@@ -348,8 +359,13 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 if entries.is_empty() {
                     cx.add_child(grid, caption("Nothing matches. Try another word (Enter searches CPC-Power too), or another source."));
                 }
+                // Pictures of cards no longer shown are not waited for any more.
+                app.software.queue.clear();
+                for images in app.software.waiting.values_mut() {
+                    images.clear();
+                }
                 for (s, e) in entries.iter().take(app.software.limit) {
-                    let card = card(app, *s, *e);
+                    let card = card(app, cx, *s, *e);
                     cx.add_child(grid, card);
                 }
                 let shown = entries.len().min(app.software.limit);
@@ -409,12 +425,83 @@ fn visible(app: &App) -> Vec<(usize, usize)> {
     list
 }
 
+/// Where picture `url` is kept on disk: a stable hash of its address (FNV-1a).
+fn picture_file(folder: &std::path::Path, url: &str) -> PathBuf {
+    let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    folder.join(format!("{hash:016x}.img"))
+}
+
+/// What an image shows for picture `source`: the kept file when there is one; else, for a web
+/// address, nothing yet: it is downloaded (a few at a time), kept, and `image` shows it when it
+/// arrives. Files of the app and the browser (which loads web addresses itself) go as they are.
+fn picture_source(app: &mut App, cx: &mut Cx, source: &str, image: Handle<SkiaImage>) -> String {
+    let Some(folder) = app.software.pictures_folder.clone().filter(|_| source.starts_with("http")) else {
+        return source.to_owned();
+    };
+    let file = picture_file(&folder, source);
+    if file.is_file() {
+        return file.to_string_lossy().into_owned();
+    }
+    if app.software.missing.contains(source) {
+        return String::new();
+    }
+    let waiting = app.software.waiting.entry(source.to_owned()).or_default();
+    if waiting.is_empty() {
+        app.software.queue.push_back(source.to_owned());
+    }
+    waiting.push(image);
+    fetch_pictures(app, cx);
+    String::new()
+}
+
+/// Starts the waiting downloads, up to `PICTURES_AT_ONCE`.
+fn fetch_pictures(app: &mut App, cx: &mut Cx) {
+    while app.software.in_flight < PICTURES_AT_ONCE {
+        let Some(url) = app.software.queue.pop_front() else { return };
+        app.software.in_flight += 1;
+        let asked = url.clone();
+        cx.fetch_bytes(&url, move |cx, bytes| {
+            cx.postpone_before_draw(move |app: &mut App, cx| picture_arrived(app, cx, &asked, bytes));
+        });
+    }
+}
+
+fn picture_arrived(app: &mut App, cx: &mut Cx, url: &str, bytes: Vec<u8>) {
+    app.software.in_flight = app.software.in_flight.saturating_sub(1);
+    let images = app.software.waiting.remove(url).unwrap_or_default();
+    let decodes = drawnui::skia::Image::from_encoded(drawnui::skia::Data::new_copy(&bytes)).is_some();
+    match app.software.pictures_folder.clone() {
+        Some(folder) if decodes => {
+            let file = picture_file(&folder, url);
+            let _ = std::fs::create_dir_all(&folder);
+            if std::fs::write(&file, &bytes).is_ok() {
+                let path = file.to_string_lossy().into_owned();
+                // Images of cards built again meanwhile are gone: they skip.
+                for image in images {
+                    if let Some(mut image) = cx.get_mut(image) {
+                        image.set_source(path.clone());
+                    }
+                }
+            }
+        }
+        _ => {
+            app.software.missing.insert(url.to_owned());
+        }
+    }
+    fetch_pictures(app, cx);
+}
+
 fn meta(entry: &Entry) -> String {
     let year = entry.year.map(|y| y.to_string());
     [year.as_deref(), Some(entry.author.as_str()).filter(|a| !a.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-fn card(app: &App, s: usize, e: usize) -> Build<SkiaShape> {
+fn card(app: &mut App, cx: &mut Cx, s: usize, e: usize) -> Build<SkiaShape> {
+    let mut image = Handle::<SkiaImage>::default();
+    let picture = SkiaImage::new(String::new()).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION).assign(&mut image);
+    let address = app.software.sources[s].resolve(&app.software.sources[s].entries[e].screenshot);
+    let shown = picture_source(app, cx, &address, image);
+    let picture = picture.source(shown);
     let source = &app.software.sources[s];
     let entry = &source.entries[e];
     let label = format!("{}, {}. {}", entry.title, meta(entry), entry.kind);
@@ -433,7 +520,7 @@ fn card(app: &App, s: usize, e: usize) -> Build<SkiaShape> {
         .children(SkiaStack::new().spacing(6).fill_x().children((
             // The kind as a badge on the screenshot.
             SkiaLayer::new().width_request(240).height_request(175).children((
-                SkiaImage::new(source.resolve(&entry.screenshot)).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION),
+                picture,
                 chip(&entry.kind).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
             )),
             SkiaLabel::new(entry.title.clone()).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((4, 2, 4, 0)).accessibility_role(Aria::PRESENTATION),
@@ -545,7 +632,8 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     let Some((source, entry)) = app.software.item.and_then(|(s, e)| Some((app.software.sources.get(s)?, app.software.sources.get(s)?.entries.get(e)?.clone()))) else {
         return page(vec![caption("This title is gone from its source.").into()]);
     };
-    let screenshot = source.resolve(&entry.screenshot);
+    // Set from the frame, through the picture cache (`item_tick`).
+    let screenshot = if source.resolve(&entry.screenshot).starts_with("http") { String::new() } else { source.resolve(&entry.screenshot) };
     let source_name = source.name.clone();
     let page_url = entry.page.clone();
     let is_cpc_power = matches!(entry.remote, Remote::CpcPower(_));
@@ -641,8 +729,10 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
             _ => description,
         });
     }
-    if let Some(mut image) = cx.get_mut(app.software.shot) {
-        image.set_source(screenshot);
+    let shot = app.software.shot;
+    let shown = picture_source(app, cx, &screenshot, shot);
+    if let Some(mut image) = cx.get_mut(shot) {
+        image.set_source(shown);
     }
     if let Remote::CpcPower(num) = remote {
         let extra = app.software.extra;
@@ -1057,6 +1147,38 @@ mod tests {
         assert_eq!(entry.download, "https://archive.org/download/Boulder_Dash_III_1986_Prism_Leisure/Boulder_Dash_III_1986_Prism_Leisure.dsk");
         let description = h.ui.state.software.description;
         assert_eq!(h.ui.tree.find::<SkiaLabel>(description).unwrap().p.text, "Rockford digs for diamonds.");
+    }
+
+    #[test]
+    fn web_pictures_are_downloaded_once_kept_and_read_from_disk_after() {
+        let folder = std::env::temp_dir().join(format!("drawncpc-thumbs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut h = host(1100, 820);
+        h.ui.state.software.pictures_folder = Some(folder.clone());
+        open_software(&mut h);
+        let page = br#"{"response":{"numFound":1,"docs":[{"identifier":"Boulder_Dash_III_1986_Prism_Leisure","title":"Boulder Dash III (1986)(Prism Leisure)"}]}}"#;
+        h.ui.asset(1 << 20, page.to_vec());
+        run_ms(&mut h, 100.0);
+        let url = "https://archive.org/services/img/Boulder_Dash_III_1986_Prism_Leisure";
+        assert!(h.ui.state.software.waiting.get(url).is_some_and(|w| !w.is_empty()), "the card waits for its picture");
+        // The picture arrives (the second asset load): kept, and the card shows the kept file.
+        let png = std::fs::read("assets/software/traxtor.png").unwrap();
+        h.ui.asset((1 << 20) + 1, png.clone());
+        run_ms(&mut h, 100.0);
+        let kept = picture_file(&folder, url);
+        assert_eq!(std::fs::read(&kept).unwrap(), png);
+        let grid = h.ui.state.software.grid;
+        assert_eq!(h.ui.tree.children(grid).len(), 6);
+        let asked = h.deliver_images(|source| std::fs::read(source).ok());
+        assert!(asked.iter().any(|r| std::path::Path::new(&r.source) == kept), "the card loads the kept file: {:?}", asked.iter().map(|r| &r.source).collect::<Vec<_>>());
+        // Next run: the kept file straight away, nothing downloaded.
+        let mut h = host(1100, 820);
+        h.ui.state.software.pictures_folder = Some(folder.clone());
+        open_software(&mut h);
+        h.ui.asset(1 << 20, page.to_vec());
+        run_ms(&mut h, 100.0);
+        assert!(h.ui.state.software.waiting.is_empty() && h.ui.state.software.in_flight == 0, "nothing fetched again");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// RONALD_SOFTWARE_ZIP=<the Traxtor ZIP as its author serves it>: Play unpacks it, puts the
