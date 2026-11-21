@@ -279,6 +279,7 @@ fn genesis_entries(pages: &[(String, String)]) -> Vec<Entry> {
 /// CPC-Power's list (its database export), and the day it was fetched: once a day at most.
 const CPC_POWER_LIST: &str = "cpc-power.json";
 
+#[cfg(not(target_os = "emscripten"))]
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct CpcPowerKept {
     day: u64,
