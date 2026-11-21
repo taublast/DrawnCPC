@@ -1365,6 +1365,7 @@ fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
     #[cfg(not(target_os = "emscripten"))]
     {
         let cached = dump_file(app, num, &dump);
+        app.software.dump = Some(dump.clone());
         if let Some(image) = cached.as_ref().and_then(|p| std::fs::read(p).ok()) {
             if dump.is_tape() {
                 start_tape(app, cx, image, cached.unwrap());
@@ -1752,7 +1753,17 @@ pub fn tape_from(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(image)
 }
 
+/// The name File > Recent shows: the CPC-Power side or disk picked, else the title.
+fn recent_name(app: &App) -> Option<String> {
+    let (_, _, entry) = shown_entry(app)?;
+    match (&entry.remote, &app.software.dump) {
+        (Remote::CpcPower(_), Some(dump)) => Some(dump_label(&dump.name)),
+        _ => Some(entry.title.clone()),
+    }
+}
+
 fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
+    app.next_name = recent_name(app);
     crate::put_in_deck(app, cx, Disk { image, path });
     cx.pop_to_root(app.shell);
 }
@@ -1760,6 +1771,7 @@ fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
 fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     // A music title with no program of its own starts the program that plays it (Start disk).
     app.next_disk_music = shown_entry(app).is_some_and(|(_, _, e)| e.kind.to_lowercase().contains("music"));
+    app.next_name = recent_name(app);
     crate::put_in_drive(app, cx, Disk { image, path });
     cx.pop_to_root(app.shell);
 }

@@ -78,9 +78,9 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     let mut h = host(1280, 800);
     let before = yellow(&mut h);
     assert!(before > 200, "no boot text to clear: {before}");
-    let commands = h.ui.state.menu.titles[1];
+    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
     click(&mut h, commands);
-    assert_eq!(h.ui.state.menu.open, Some(1));
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::MACRO_MENU));
     shot(&mut h, "commands");
     let cls = h.ui.state.menu.items[4];
     click(&mut h, cls);
@@ -98,12 +98,12 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
         assert!(key(&mut h, code));
     }
     assert_eq!(h.ui.state.recent.items, ["cls"]);
-    let recent = h.ui.state.menu.titles[2];
+    let recent = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
     click(&mut h, recent);
     shot(&mut h, "recent");
-    // The line, then Clear recent.
-    assert_eq!(h.ui.state.menu.items.len(), 2);
-    let line = h.ui.state.menu.items[0];
+    // The five macros, the typed line, then Clear typed lines.
+    assert_eq!(h.ui.state.menu.items.len(), 7);
+    let line = h.ui.state.menu.items[5];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
     assert!(h.ui.state.typer.is_idle(), "the recent line was not typed");
@@ -115,11 +115,11 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     let mut h = host(1280, 800);
     // The CPC's text before any menu covers part of it.
     let before = yellow(&mut h);
-    let commands = h.ui.state.menu.titles[1];
+    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Start disk is dimmed with no disk: the lines that act start at Cat.
+    // Macro's lines: Cat, Run, |cpm, List, Cls.
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
@@ -143,7 +143,7 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
 #[test]
 fn escape_leaves_the_menus_and_the_cpc_gets_its_keys_again() {
     let mut h = host(1280, 800);
-    let commands = h.ui.state.menu.titles[1];
+    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
     click(&mut h, commands);
     assert!(h.ui.state.menu.open.is_some());
     key(&mut h, "Escape");
@@ -174,7 +174,7 @@ fn a_narrow_window_shows_the_hamburger_with_every_menu() {
 fn the_drive_led_lights_while_cat_reads_the_disk_and_goes_dim_after() {
     let mut h = host(1280, 800);
     assert!(!h.ui.state.led_lit);
-    let commands = h.ui.state.menu.titles[1];
+    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
     click(&mut h, commands);
     let cat = h.ui.state.menu.items[0];
     click(&mut h, cat);
@@ -244,16 +244,16 @@ fn play_test_makes_the_drive_audible_and_it_stops_after() {
 #[test]
 fn sound_menu_switches_and_the_tuning_panel() {
     let mut h = sound_host();
-    let sound = h.ui.state.menu.titles[crate::menu::SOUND_MENU];
+    let sound = h.ui.state.menu.titles[crate::menu::HARDWARE_MENU];
     click(&mut h, sound);
     shot(&mut h, "sound_menu");
-    // CPC sound, Drive sound, Tune drive sound…
-    assert_eq!(h.ui.state.menu.items.len(), 3);
-    let drive = h.ui.state.menu.items[1];
+    // Reset, the joystick's two, then CPC sound, Drive sound, Tune drive sound…
+    assert_eq!(h.ui.state.menu.items.len(), 6);
+    let drive = h.ui.state.menu.items[4];
     click(&mut h, drive);
     assert!(!h.ui.state.sound.drive_on);
     click(&mut h, sound);
-    let tune = h.ui.state.menu.items[2];
+    let tune = h.ui.state.menu.items[5];
     click(&mut h, tune);
     assert!(h.ui.state.tune.popup.is_some(), "the tuning panel did not open");
     run_ms(&mut h, 100.0);
@@ -281,14 +281,14 @@ fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
     assert!(h.ui.state.joystick.on);
     assert_eq!(h.ui.state.joystick.map("ArrowLeft"), Some("JoystickLeft"));
     // Use joystick switches it off: the arrows are cursor keys again.
-    menu_line(&mut h, crate::menu::JOYSTICK_MENU, "Use joystick");
+    menu_line(&mut h, crate::menu::HARDWARE_MENU, "Use joystick");
     assert!(!h.ui.state.joystick.on);
-    menu_line(&mut h, crate::menu::JOYSTICK_MENU, "Use joystick");
+    menu_line(&mut h, crate::menu::HARDWARE_MENU, "Use joystick");
     assert!(h.ui.state.joystick.on);
     // Assign keys: click Fire 1, press Space.
-    let joystick = h.ui.state.menu.titles[crate::menu::JOYSTICK_MENU];
+    let joystick = h.ui.state.menu.titles[crate::menu::HARDWARE_MENU];
     click(&mut h, joystick);
-    let assign = h.ui.state.menu.items[1];
+    let assign = h.ui.state.menu.items[2];
     click(&mut h, assign);
     assert!(h.ui.state.joystick.popup.is_some(), "the assign panel did not open");
     run_ms(&mut h, 100.0);
@@ -397,7 +397,7 @@ fn start_disk_on_a_real_image() {
     h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
     h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
     run_ms(&mut h, 2000.0);
-    menu_line(&mut h, 1, "Start disk");
+    menu_line(&mut h, crate::menu::FILE_MENU, "Autostart");
     run_ms(&mut h, 3000.0);
     shot(&mut h, "start_typed");
     run_ms(&mut h, 15000.0);
@@ -413,4 +413,22 @@ fn start_disk_on_a_real_image() {
         run_ms(&mut h, 20000.0);
         shot(&mut h, "start_then");
     }
+}
+
+#[test]
+fn file_recent_keeps_the_last_five_disks_and_tapes_newest_first() {
+    let folder = std::env::temp_dir().join(format!("drawncpc-recent-{}", std::process::id()));
+    let file = folder.join("recent-media.txt");
+    let mut recent = crate::RecentMedia::load(Some(file.clone()));
+    for i in 0..7 {
+        recent.add(std::path::Path::new(&format!("d{i}.dsk")), &format!("Disk {i}"));
+    }
+    // Put in again: back on top, once.
+    recent.add(std::path::Path::new("d3.dsk"), "Disk 3");
+    let names: Vec<&str> = recent.items.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(names, ["Disk 3", "Disk 6", "Disk 5", "Disk 4", "Disk 2"]);
+    // Kept across runs.
+    let again = crate::RecentMedia::load(Some(file));
+    assert_eq!(again.items, recent.items);
+    let _ = std::fs::remove_dir_all(folder);
 }

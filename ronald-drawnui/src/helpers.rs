@@ -189,7 +189,7 @@ mod tests {
         h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
         run_ms(&mut h, 2000.0);
         assert!(h.ui.state.joystick.on);
-        crate::tests::menu_line(&mut h, 1, "Start disk");
+        crate::tests::menu_line(&mut h, crate::menu::FILE_MENU, "Autostart");
         run_ms(&mut h, 100.0);
         // The program's ZIP: a disk with its BIN.
         let program = data_disk(&[("ST-128.BIN".into(), with_header(b"ST-128  BIN", 2))]).unwrap();

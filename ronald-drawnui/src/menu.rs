@@ -1,5 +1,5 @@
-//! The top bar's menus, as the DrawnUI Hello app's menu bar: File, Commands and Recent as titles on
-//! a wide window, one hamburger menu holding all three on a narrow one. Mouse, keyboard (Alt alone
+//! The top bar's menus, as the DrawnUI Hello app's menu bar: File, Hardware, Macro and Debug as
+//! titles on a wide window, one hamburger menu holding them all on a narrow one. Mouse, keyboard (Alt alone
 //! or F10 onto the bar, Alt + a first letter, arrows, Enter, Escape) and screen readers.
 
 use drawnui::Detached;
@@ -31,6 +31,8 @@ pub enum Action {
     Type(String),
     /// Types what starts the disk in drive A, or (a tape put in last) |TAPE and RUN".
     StartDisk,
+    /// Puts a disk or tape of File > Recent back in and starts it.
+    OpenRecent(std::path::PathBuf),
     RewindTape,
     EjectTape,
     ClearRecent,
@@ -66,64 +68,65 @@ fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
     Entry::Line { text: text.to_owned(), shortcut, action: Some(action), checked: None }
 }
 
-/// The titles of the bar and the letter that opens each with Alt.
-/// Settings, then the monitor last, as WinAPE's Settings before Debug.
-const TITLES: [(&str, &str); 6] = [("File", "KeyF"), ("Commands", "KeyC"), ("Recent", "KeyR"), ("Joystick", "KeyJ"), ("Sound", "KeyS"), ("Tools", "KeyT")];
-/// The Joystick, Sound and Tools titles.
-pub const JOYSTICK_MENU: usize = 3;
-pub const SOUND_MENU: usize = 4;
-pub const TOOLS_MENU: usize = 5;
+/// The titles of the bar and the letter that opens each with Alt: the software first, then the
+/// machine, what is typed into it, and the monitor last (as WinAPE's Settings before Debug).
+const TITLES: [(&str, &str); 4] = [("File", "KeyF"), ("Hardware", "KeyH"), ("Macro", "KeyM"), ("Debug", "KeyD")];
+pub const FILE_MENU: usize = 0;
+pub const HARDWARE_MENU: usize = 1;
+pub const MACRO_MENU: usize = 2;
+pub const DEBUG_MENU: usize = 3;
 /// `open` for the hamburger menu.
 pub(crate) const HAMBURGER: usize = usize::MAX;
 
 /// The lines of menu `index`, as the app is now.
 fn entries(app: &App, index: usize) -> Vec<Entry> {
     match index {
-        0 => {
-            // Find software first, then a disk of one's own.
+        // Find software, or a disk or tape of one's own; start it; then the last ones put in.
+        FILE_MENU => {
             let mut file = vec![line("From Internet…", "", Action::Software)];
             #[cfg(not(target_os = "emscripten"))]
             file.push(line("Insert disk or tape…", "", Action::InsertDisk));
-            file.push(line("Reset", "", Action::Reset));
+            // Autostart: what was put in last, the disk in drive A or the tape in the deck.
+            let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
+            file.push(Entry::Line { text: "Autostart".into(), shortcut: "", action: start, checked: None });
+            if app.has_tape() {
+                file.extend([line("Rewind tape", "", Action::RewindTape), line("Eject tape", "", Action::EjectTape)]);
+            }
+            if !app.recent_media.items.is_empty() {
+                file.push(Entry::Separator);
+                file.push(Entry::Header("Recent"));
+                file.extend(app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))));
+            }
             #[cfg(not(target_os = "emscripten"))]
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
             file
         }
-        // Start disk first (it finds the right command), then what a CPC user types most, in the
-        // order of a session: see the disk, start it (a BASIC program, or CP/M from a CP/M disk),
-        // read, clear.
-        1 => {
-            // Start: what was put in last, the disk in drive A or the tape in the deck.
-            let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
-            let text = if app.tape_active() { "Start tape" } else { "Start disk" };
-            let mut commands = vec![Entry::Line { text: text.into(), shortcut: "", action: start, checked: None }];
-            // The tape's commands, once one is in the deck.
-            if app.has_tape() {
-                commands.extend([line("Rewind tape", "", Action::RewindTape), line("Eject tape", "", Action::EjectTape)]);
-            }
-            commands.push(Entry::Separator);
-            commands.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
-            commands
-        }
-        2 => {
-            let mut recent: Vec<Entry> = app.recent.items.iter().map(|item| line(item, "", Action::Type(item.clone()))).collect();
-            if recent.is_empty() {
-                recent.push(Entry::Line { text: "No commands typed yet".into(), shortcut: "", action: None, checked: None });
-            }
-            recent.push(Entry::Separator);
-            let clear = (!app.recent.items.is_empty()).then_some(Action::ClearRecent);
-            recent.push(Entry::Line { text: "Clear recent".into(), shortcut: "", action: clear, checked: None });
-            recent
-        }
-        // The switch, then which keys.
-        JOYSTICK_MENU => vec![
-            Entry::Line { text: "Use joystick".into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+        // Reset first; then the joystick, then the sound.
+        HARDWARE_MENU => vec![
+            line("Reset", "", Action::Reset),
             Entry::Separator,
-            line("Assign keys…", "", Action::AssignJoystick),
+            Entry::Line { text: "Use joystick".into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+            line("Assign joystick keys…", "", Action::AssignJoystick),
+            Entry::Separator,
+            Entry::Line { text: "CPC sound".into(), shortcut: "", action: Some(Action::ToggleChipSound), checked: Some(app.sound.chip_on) },
+            Entry::Line { text: "Drive sound".into(), shortcut: "", action: Some(Action::ToggleDriveSound), checked: Some(app.sound.drive_on) },
+            line("Tune drive sound…", "", Action::TuneDriveSound),
         ],
+        // What a CPC user types most, in the order of a session (see the disk, start it, read,
+        // clear); then the lines typed last.
+        MACRO_MENU => {
+            let mut macros: Vec<Entry> = [("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))).collect();
+            if !app.recent.items.is_empty() {
+                macros.push(Entry::Separator);
+                macros.push(Entry::Header("Typed lately"));
+                macros.extend(app.recent.items.iter().map(|item| line(item, "", Action::Type(item.clone()))));
+                macros.push(line("Clear typed lines", "", Action::ClearRecent));
+            }
+            macros
+        }
         // Stop and step the CPC first; then the debugger, the memory, the code in it and the
         // program; the chips last (emulator and demo work).
-        TOOLS_MENU => vec![
+        DEBUG_MENU => vec![
             Entry::Line { text: "Freeze".into(), shortcut: "", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
             Entry::Separator,
             line("Step into", "", Action::StepInto),
@@ -139,13 +142,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             line("Gate Array…", "", Action::GateArray),
             line("Disk controller…", "", Action::Fdc),
         ],
-        // The two sounds, then fine-tuning the drive.
-        _ => vec![
-            Entry::Line { text: "CPC sound".into(), shortcut: "", action: Some(Action::ToggleChipSound), checked: Some(app.sound.chip_on) },
-            Entry::Line { text: "Drive sound".into(), shortcut: "", action: Some(Action::ToggleDriveSound), checked: Some(app.sound.drive_on) },
-            Entry::Separator,
-            line("Tune drive sound…", "", Action::TuneDriveSound),
-        ],
+        _ => Vec::new(),
     }
 }
 
@@ -167,7 +164,7 @@ pub struct MenuState {
     /// The menu of selected page text (Copy), while it is open.
     pub text_popup: Option<PopupId>,
     pub text_copy: Handle<SkiaShape>,
-    pub titles: [Handle<SkiaShape>; 6],
+    pub titles: [Handle<SkiaShape>; 4],
     pub hamburger: Handle<SkiaShape>,
     /// The row of titles, the hamburger and the disk status: one set shows, by the window's width.
     pub bar: Handle<SkiaLayout>,

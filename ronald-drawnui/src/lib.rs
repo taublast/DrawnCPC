@@ -147,6 +147,10 @@ pub struct App {
     /// The line the user is typing, and the lines typed before.
     recorder: LineRecorder,
     recent: Recent,
+    /// File > Recent: the disks and tapes put in last.
+    recent_media: RecentMedia,
+    /// The name File > Recent shows for the next disk or tape put in (From Internet sets it).
+    next_name: Option<String>,
     led: Handle<SkiaShape>,
     led_lit: bool,
     sound: Sound,
@@ -198,6 +202,8 @@ impl App {
             typer: Typer::default(),
             recorder: LineRecorder::default(),
             recent: Recent::load(data.as_ref().map(|d| d.join("recent.txt"))),
+            recent_media: RecentMedia::load(data.as_ref().map(|d| d.join("recent-media.txt"))),
+            next_name: None,
             led: Handle::default(),
             led_lit: false,
             sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
@@ -547,6 +553,7 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
 /// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
 /// it typed once BASIC is ready.
 pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+    remember(app, &disk.path);
     let music = std::mem::take(&mut app.next_disk_music);
     if music {
         app.music_disks.add(&disk.path);
@@ -567,6 +574,7 @@ pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
         cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
         return;
     }
+    remember(app, &tape.path);
     app.tape = Some(tape);
     app.tape_active = true;
     app.reset();
@@ -582,6 +590,72 @@ fn start_tape(app: &mut App) {
     // "Press PLAY then any key:" is on the screen by then.
     app.typer.pause(25);
     app.typer.type_line("");
+}
+
+/// File > Recent keeps a disk or tape put in, under the name From Internet gave it, else its
+/// file's.
+fn remember(app: &mut App, path: &std::path::Path) {
+    let name = app.next_name.take().unwrap_or_else(|| path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    app.recent_media.add(path, &name);
+}
+
+/// File > Recent: a disk or tape put back in, started as when it was first put in.
+fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
+    let Ok(image) = std::fs::read(&path) else {
+        app.recent_media.remove(&path);
+        cx.show_toast(app.shell(), "That file is gone: it is off the Recent list.", 5000.0);
+        return;
+    };
+    // It keeps its name on the list.
+    app.next_name = app.recent_media.items.iter().find(|(p, _)| *p == path).map(|(_, n)| n.clone());
+    let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
+    if tape {
+        put_in_deck(app, cx, Disk { image, path });
+    } else {
+        put_in_drive(app, cx, Disk { image, path });
+    }
+}
+
+/// The disks and tapes put in last, newest first, with the names File > Recent shows; kept in a
+/// file on the desktop ("path<TAB>name" lines).
+#[derive(Default)]
+pub struct RecentMedia {
+    pub items: Vec<(PathBuf, String)>,
+    file: Option<PathBuf>,
+}
+
+const RECENT_MEDIA_MAX: usize = 5;
+
+impl RecentMedia {
+    fn load(file: Option<PathBuf>) -> Self {
+        let items = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|text| text.lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (PathBuf::from(p), n.to_owned())).take(RECENT_MEDIA_MAX).collect())
+            .unwrap_or_default();
+        RecentMedia { items, file }
+    }
+
+    fn add(&mut self, path: &std::path::Path, name: &str) {
+        self.items.retain(|(p, _)| p != path);
+        self.items.insert(0, (path.to_owned(), name.to_owned()));
+        self.items.truncate(RECENT_MEDIA_MAX);
+        self.save();
+    }
+
+    fn remove(&mut self, path: &std::path::Path) {
+        self.items.retain(|(p, _)| p != path);
+        self.save();
+    }
+
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let text: String = self.items.iter().map(|(p, n)| format!("{}\t{n}\n", p.display())).collect();
+        let _ = std::fs::write(file, text);
+    }
 }
 
 fn show_disk(app: &mut App, cx: &mut Cx) {
@@ -699,6 +773,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             }
             app.typer.type_line(&line);
         }
+        Action::OpenRecent(path) => open_recent(app, cx, path),
         Action::StartDisk if app.tape_active() => start_tape(app),
         Action::StartDisk => start_disk(app, cx, false),
         Action::RewindTape => app.driver.rewind_tape(),
@@ -718,7 +793,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.sound.set_drive_on(on);
         }
         Action::TuneDriveSound => {
-            let anchor = menu::panel_anchor(app, menu::SOUND_MENU);
+            let anchor = menu::panel_anchor(app, menu::HARDWARE_MENU);
             tune::open(app, cx, anchor);
         }
         Action::ToggleJoystick => {
@@ -728,7 +803,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.joystick.set_on(on);
         }
         Action::AssignJoystick => {
-            let anchor = menu::panel_anchor(app, menu::JOYSTICK_MENU);
+            let anchor = menu::panel_anchor(app, menu::HARDWARE_MENU);
             joystick::open(app, cx, anchor);
         }
         Action::ToggleFreeze => {
@@ -803,13 +878,12 @@ fn play_button() -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Start disk")
-        .tooltip("Start disk or tape")
+        .accessibility_label("Autostart")
+        .tooltip("Autostart")
         .observe(|me, app: &App| {
             let can_start = app.disk.is_some() || app.tape_active();
             me.set_opacity(if can_start { 1.0 } else { 0.35 });
             me.set_accessibility_can_interact(Some(can_start));
-            me.set_accessibility_label(if app.tape_active() { "Start tape" } else { "Start disk" });
         })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {

@@ -689,7 +689,7 @@ mod tests {
 
     /// Runs line `item` of the Tools menu: 0 Freeze, 5 Hex editor, 6 Disassemble, 7 Listing.
     fn act(h: &mut drawnui::testing::Headless<App>, item: usize) {
-        click(h, h.ui.state.menu.titles[crate::menu::TOOLS_MENU]);
+        click(h, h.ui.state.menu.titles[crate::menu::DEBUG_MENU]);
         click(h, h.ui.state.menu.items[item]);
         run_ms(h, 400.0);
     }
