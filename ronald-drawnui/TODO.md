@@ -44,3 +44,15 @@ Found while building the first version; none of it blocks the main path.
   emulation work (1.5 to 2.9 ms per 20 ms frame, measured release, 2026-11-21); none without one.
 - Debugger: the debugger, chip and hex editor (non-RAM views) screens read the core's full debug
   snapshot once a frame while they show (memory copies of about 300 KB).
+- Emulation bugs found with the Software catalogue (2026-11-21), all free usebox.net games, left out
+  of the built-in source until fixed: Dawn of Kernel and Magica reset to BASIC (Magica after about
+  40 s of its title), Brick Rick and Kitsune's Curse stay black, The Heart of Salamanderland shows
+  stripes instead of its screens. Repro: RONALD_START_DISK=<their DSK> with the start_disk test;
+  compare with the author's screenshots in each ZIP (emulator-repro skill). Their ZIPs:
+  usebox.net/jjm/<name>/<name>.zip.
+- Software: more titles for the built-in source (free-to-share homebrew and author-freed games with
+  a direct download; demos from scene.org once Demozoo access is sorted, its API now needs an
+  account). Mojon Twins and most itch.io releases have no stable direct link.
+- Software: in the browser, downloads work only from sites that allow it (CORS; GitHub does,
+  usebox.net and sean.co.uk do not): those titles say so and offer the author's page.
+- Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.

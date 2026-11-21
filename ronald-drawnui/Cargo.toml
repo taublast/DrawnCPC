@@ -8,7 +8,11 @@ publish = false
 [dependencies]
 ronald-core = { path = "../ronald-core" }
 # The engine; Skia comes with it (drawnui-skia-safe), used as drawnui::skia. Do not add skia-safe.
-drawnui = "1.0"
+drawnui = { version = "1.0", features = ["http"] }
+# Software: index files and ZIP downloads (both already in the build through ronald-core and Skia).
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+miniz_oxide = "0.9"
 # Sound: the DrawnUI audio add-on (DrawnUi.Rust repo on this PC; not published or pushed yet),
 # pinned to a commit so work in progress there never breaks this build.
 # Streams and a generator only: no sound-file decoders (about 650 KB less in the browser).

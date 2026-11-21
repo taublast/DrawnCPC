@@ -78,8 +78,10 @@ fn source_name(source: Source) -> String {
 #[derive(Default)]
 pub struct Tools {
     pub frozen: bool,
-    /// The tool screen showing; `None` while the CPC shows.
+    /// The tool screen showing; `None` while the CPC or a Software screen shows.
     pub view: Option<View>,
+    /// The shell's route now: "" while the CPC shows.
+    pub route: String,
     address_field: Handle<SkiaEditor>,
     pub(crate) freeze_button: Handle<SkiaButton>,
     /// The Freeze button's state shown: set from the frame, as the button's own tap cannot reach
@@ -101,7 +103,7 @@ pub struct Tools {
     badge_label: Handle<SkiaLabel>,
     /// Where the hex editor's view started last frame: it scrolled when that changes.
     grid_start: u16,
-    note: Handle<SkiaLabel>,
+    pub(crate) note: Handle<SkiaLabel>,
     pub badge: Handle<SkiaShape>,
     keywords: Option<Keywords>,
 }
@@ -492,15 +494,18 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
 
 /// The shell's route changed: back on the CPC, it takes the keyboard again.
 pub fn route_changed(app: &mut App, cx: &mut Cx, route: &str) {
+    app.tools.route = route.to_owned();
+    crate::software::route_changed(app, route);
     if route.is_empty() {
         app.tools.view = None;
+        app.software.page = None;
         cx.focus(Some(app.screen));
     }
 }
 
 /// Escape that nothing else took, on a tool screen: back to the CPC.
 pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
-    let back = event.kind == KeyKind::Down && event.key == "Escape" && !event.handled && app.tools.view.is_some();
+    let back = event.kind == KeyKind::Down && event.key == "Escape" && !event.handled && !app.tools.route.is_empty();
     if back {
         cx.go_back(app.shell, true);
     }

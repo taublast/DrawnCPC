@@ -39,6 +39,7 @@ pub enum Action {
     TuneDriveSound,
     ToggleFreeze,
     HexEditor,
+    Software,
     Debugger,
     Crtc,
     GateArray,
@@ -77,7 +78,8 @@ pub(crate) const HAMBURGER: usize = usize::MAX;
 fn entries(app: &App, index: usize) -> Vec<Entry> {
     match index {
         0 => {
-            let mut file = Vec::new();
+            // Find software first, then a disk of one's own.
+            let mut file = vec![line("Software…", "", Action::Software)];
             #[cfg(not(target_os = "emscripten"))]
             file.push(line("Insert disk…", "F3", Action::InsertDisk));
             file.push(line("Reset", "F5", Action::Reset));

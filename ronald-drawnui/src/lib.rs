@@ -10,10 +10,12 @@ mod joystick;
 mod keys;
 mod menu;
 mod screen;
+mod software;
 mod sound;
 mod tools;
 mod tune;
 mod typing;
+mod zip;
 #[cfg(test)]
 mod tests;
 
@@ -144,6 +146,8 @@ pub struct App {
     shell: Handle<SkiaShell>,
     /// The debugger screens' state.
     debugger: debugger::Debugger,
+    /// The Software screens: the sources and their titles.
+    software: software::Software,
     /// The window is in the background (phones): no sound.
     hidden: bool,
 }
@@ -178,6 +182,7 @@ impl App {
             tools: tools::Tools::default(),
             shell: Handle::default(),
             debugger: debugger::Debugger::default(),
+            software: software::Software::load(data.clone()),
             hidden: false,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
@@ -380,6 +385,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         debugger::stopped(app, cx);
     }
     tools::tick(app, cx);
+    software::tick(app, cx);
 
     if let Some(busy) = disk_busy
         && busy != app.led_lit
@@ -433,21 +439,23 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     app.disk_dialog = None;
     let Some(path) = picked else { return };
     match std::fs::read(&path) {
-        Ok(image) => {
-            // A disk just put in starts at once, as on a freshly switched on CPC: reset, then
-            // what starts it typed once BASIC is ready.
-            let start = disk_start::start_line(&image);
-            app.disk = Some(Disk { image, path });
-            app.reset();
-            if let Some(line) = start {
-                app.typer.type_line_after(&line, BOOT_STEPS);
-            }
-            let text = app.disk_text();
-            if let Some(mut label) = cx.get_mut(app.menu.status) {
-                label.set_text(text);
-            }
-        }
+        Ok(image) => put_in_drive(app, cx, Disk { image, path }),
         Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
+    }
+}
+
+/// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
+/// it typed once BASIC is ready.
+pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+    let start = disk_start::start_line(&disk.image);
+    app.disk = Some(disk);
+    app.reset();
+    if let Some(line) = start {
+        app.typer.type_line_after(&line, BOOT_STEPS);
+    }
+    let text = app.disk_text();
+    if let Some(mut label) = cx.get_mut(app.menu.status) {
+        label.set_text(text);
     }
 }
 
@@ -566,6 +574,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             tools::set_frozen(app, cx, frozen);
         }
         Action::HexEditor => tools::open(app, cx, tools::View::Memory),
+        Action::Software => software::open(app, cx),
         Action::Debugger => tools::open(app, cx, tools::View::Cpu),
         Action::Crtc => tools::open(app, cx, tools::View::Crtc),
         Action::GateArray => tools::open(app, cx, tools::View::GateArray),
@@ -648,7 +657,7 @@ fn led_glow() -> SkiaShadow {
 
 fn build(app: &mut App) -> Build<SkiaLayout> {
     // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
-    let shell = tools::routes(SkiaShell::new())
+    let shell = software::routes(tools::routes(SkiaShell::new()))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
         .nav_bar_color(Color::new(tools::NAV))
         .page_background_color(Color::new(tools::PAGE))

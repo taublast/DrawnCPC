@@ -1,0 +1,70 @@
+{
+  "name": "DrawnCPC free software",
+  "format": 1,
+  "entries": [
+    {
+      "id": "traxtor",
+      "title": "The Return of Traxtor",
+      "year": 2016,
+      "author": "Juan J. Martínez (usebox.net)",
+      "kind": "Game",
+      "license": "MIT",
+      "description": "A match-3 puzzle game. Plays with joystick or keyboard, with keys you can redefine.",
+      "screenshot": "traxtor.png",
+      "page": "https://usebox.net/jjm/return-of-traxtor-cpc/",
+      "download": "https://usebox.net/jjm/return-of-traxtor-cpc/traxtor2-cpc.zip",
+      "file": "traxtor2-cpc/traxtor.dsk"
+    },
+    {
+      "id": "golden-tail",
+      "title": "Golden Tail",
+      "year": 2016,
+      "author": "Juan J. Martínez (usebox.net)",
+      "kind": "Game",
+      "license": "CC BY-NC-SA 4.0",
+      "description": "A platform game: the Shogun stole the Golden Tail and used its power to besiege Osaka castle.",
+      "screenshot": "golden-tail.png",
+      "page": "https://usebox.net/jjm/golden-tail/",
+      "download": "https://usebox.net/jjm/golden-tail/golden-tail.zip",
+      "file": "golden-tail/goldent.dsk"
+    },
+    {
+      "id": "space-pest",
+      "title": "Space Pest Control",
+      "year": 2015,
+      "author": "Juan J. Martínez (usebox.net)",
+      "kind": "Game",
+      "license": "MIT",
+      "description": "A jump and shoot platformer, made for the CPCRetroDev 2015 contest.",
+      "screenshot": "space-pest.png",
+      "page": "https://usebox.net/jjm/space-pest-control/",
+      "download": "https://usebox.net/jjm/space-pest-control/space-pest-control-cpcretrodev.zip",
+      "file": "space-pest-control-cpcretrodev/space-pest-control.dsk"
+    },
+    {
+      "id": "sean",
+      "title": "Sean McManus Software Collection",
+      "year": 2024,
+      "author": "Sean McManus",
+      "kind": "Collection",
+      "license": "Free disc from the author",
+      "description": "Most of the games and programs Sean McManus wrote for Amstrad Computer User, Amstrad Action and his book, with some never released before. Pick one from the menu by its letter.",
+      "screenshot": "sean.png",
+      "page": "https://sean.co.uk/books/amstrad/cpcdownload.shtm",
+      "download": "https://sean.co.uk/books/amstrad/emulator/cpc/sean_2024.dsk"
+    },
+    {
+      "id": "diag",
+      "title": "Amstrad Diagnostics",
+      "year": 2022,
+      "author": "Noel Llopis",
+      "kind": "Tool",
+      "license": "MIT",
+      "description": "Tests a CPC's RAM, ROMs, keyboard and joystick, with a soak test, and shows the model, RAM size, CRTC type and disk controller it finds.",
+      "screenshot": "diag.png",
+      "page": "https://github.com/llopis/amstrad-diagnostics",
+      "download": "https://github.com/llopis/amstrad-diagnostics/releases/download/v1.3/AmstradDiag.zip",
+      "file": "AmstradDiag.dsk"
+    }
+  ]
+}
