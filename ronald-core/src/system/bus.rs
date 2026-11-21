@@ -16,7 +16,7 @@ pub mod keyboard; // TODO: refactor to not use pub
 mod ppi;
 mod psg;
 pub mod screen; // TODO: refactor to not use pub
-mod tape;
+pub mod tape;
 
 use crtc::CrtController;
 use fdc::FloppyDiskController;
@@ -48,6 +48,18 @@ pub trait Bus: Default {
     fn set_key(&mut self, line: usize, bit: u8);
     fn unset_key(&mut self, line: usize, bit: u8);
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf);
+    /// Puts a tape (its pulses, see `tape::read_cdt`) in the deck, at its start; an empty one
+    /// takes the tape out.
+    fn insert_tape(&mut self, _pulses: Vec<u32>) {}
+    fn rewind_tape(&mut self) {}
+    /// How far the tape has played (0 to 1); None with no tape in the deck.
+    fn tape_progress(&self) -> Option<f32> {
+        None
+    }
+    /// Whether the CPC runs the tape motor (the tape plays).
+    fn tape_motor_on(&self) -> bool {
+        false
+    }
     /// Whether the floppy disk controller processed a command since the last call.
     fn take_disk_activity(&mut self) -> bool {
         false
@@ -149,6 +161,7 @@ where
         master_clock: MasterClockTick,
     ) -> bool {
         self.fdc.step(master_clock);
+        self.tape.step();
         self.psg.step(audio);
         self.crtc.step(master_clock);
         self.gate_array
@@ -169,6 +182,22 @@ where
 
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         self.fdc.load_disk(drive, rom, path);
+    }
+
+    fn insert_tape(&mut self, pulses: Vec<u32>) {
+        self.tape.insert(pulses);
+    }
+
+    fn rewind_tape(&mut self) {
+        self.tape.rewind();
+    }
+
+    fn tape_progress(&self) -> Option<f32> {
+        self.tape.progress()
+    }
+
+    fn tape_motor_on(&self) -> bool {
+        self.tape.motor_on()
     }
 
     fn take_disk_activity(&mut self) -> bool {

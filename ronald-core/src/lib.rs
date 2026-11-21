@@ -149,6 +149,31 @@ impl Driver {
         self.system.load_disk(drive, rom, path)
     }
 
+    /// Puts a tape image (.cdt / .tzx) in the deck, at its start. It plays whenever the CPC runs
+    /// the tape motor, as if PLAY were pressed.
+    pub fn insert_tape(&mut self, cdt: &[u8]) -> Result<(), String> {
+        self.system.insert_tape(system::bus::tape::read_cdt(cdt)?);
+        Ok(())
+    }
+
+    pub fn eject_tape(&mut self) {
+        self.system.insert_tape(Vec::new());
+    }
+
+    pub fn rewind_tape(&mut self) {
+        self.system.rewind_tape();
+    }
+
+    /// How far the tape has played (0 to 1); None with no tape in the deck.
+    pub fn tape_progress(&self) -> Option<f32> {
+        self.system.tape_progress()
+    }
+
+    /// Whether the CPC runs the tape motor: the tape is playing.
+    pub fn tape_motor_on(&self) -> bool {
+        self.system.tape_motor_on()
+    }
+
     pub fn get_json_snapshot(&self) -> serde_json::Result<String> {
         serde_json::to_string(&self.system)
     }
