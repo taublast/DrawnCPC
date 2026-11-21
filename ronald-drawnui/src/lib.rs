@@ -227,6 +227,13 @@ impl App {
             });
         }
         app.insert_disk();
+        // File > Recent's first entry: the disk in drive A, from before Recent was kept.
+        if app.recent_media.items.is_empty()
+            && let Some(disk) = &app.disk
+        {
+            let name = disk.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            app.recent_media.add(&disk.path.clone(), &name);
+        }
         app
     }
 

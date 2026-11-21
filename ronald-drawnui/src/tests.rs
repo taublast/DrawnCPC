@@ -432,3 +432,41 @@ fn file_recent_keeps_the_last_five_disks_and_tapes_newest_first() {
     assert_eq!(again.items, recent.items);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn file_recent_is_a_submenu_by_mouse_and_by_keyboard() {
+    let mut h = host(1280, 800);
+    h.ui.state.recent_media.items = vec![("a.dsk".into(), "Disk A".into()), ("b.cdt".into(), "Tape B".into())];
+    let file = h.ui.state.menu.titles[crate::menu::FILE_MENU];
+    click(&mut h, file);
+    let lines = h.ui.state.menu.action_lines();
+    let recent = lines.iter().position(|l| l == "Recent").expect("File has no Recent");
+    // The mouse on Recent opens its submenu, its lines the disks and tapes.
+    let line = h.ui.state.menu.items[recent];
+    let r = h.rect(line);
+    h.hover(r.center_x(), r.center_y());
+    run_ms(&mut h, 100.0);
+    assert_eq!(h.ui.state.menu.sub_items.len(), 2, "the submenu did not open under the mouse");
+    shot(&mut h, "file_recent");
+    // The submenu opens to the right of its line, level with it.
+    let sub = h.rect(h.ui.state.menu.sub_items[0]);
+    assert!(sub.left >= r.right - 12.0 && (sub.top - r.top).abs() < 12.0, "submenu at {sub:?}, its line at {r:?}");
+    // The keyboard: Right goes in, Down lights the tape, Left comes back, Escape closes all.
+    key(&mut h, "Escape");
+    h.leave();
+    click(&mut h, file);
+    for _ in 0..=recent {
+        key(&mut h, "ArrowDown");
+    }
+    assert_eq!(h.ui.state.menu.highlighted, Some(recent));
+    key(&mut h, "ArrowRight");
+    assert_eq!(h.ui.state.menu.sub_highlighted, Some(0), "Right did not go into the submenu");
+    key(&mut h, "ArrowDown");
+    assert_eq!(h.ui.state.menu.sub_highlighted, Some(1));
+    key(&mut h, "ArrowLeft");
+    assert!(h.ui.state.menu.sub_items.is_empty(), "Left did not close the submenu");
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::FILE_MENU), "Left closed the menu too");
+    key(&mut h, "Escape");
+    assert_eq!(h.ui.state.menu.open, None);
+    assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+}

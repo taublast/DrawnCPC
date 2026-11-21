@@ -62,6 +62,22 @@ enum Entry {
     Separator,
     /// A section's name in the hamburger menu.
     Header(&'static str),
+    /// A line that opens a menu of its own to its right.
+    Sub { text: String, entries: Vec<Entry> },
+}
+
+/// Heights in a menu, in points: the lines are this high so a submenu knows where its line is.
+const ROW: f32 = 32.0;
+const SEPARATOR: f32 = 9.0;
+const HEADER: f32 = 24.0;
+const PANEL_PADDING: f32 = 4.0;
+const PANEL_WIDTH: f32 = 260.0;
+
+/// What a line that acts does: runs its action, or opens its submenu (the entry's index).
+#[derive(Clone)]
+enum Use {
+    Run(Action),
+    Open,
 }
 
 fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
@@ -92,11 +108,13 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             if app.has_tape() {
                 file.extend([line("Rewind tape", "", Action::RewindTape), line("Eject tape", "", Action::EjectTape)]);
             }
-            if !app.recent_media.items.is_empty() {
-                file.push(Entry::Separator);
-                file.push(Entry::Header("Recent"));
-                file.extend(app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))));
+            // The disks and tapes put in last.
+            let mut recent: Vec<Entry> = app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))).collect();
+            if recent.is_empty() {
+                recent.push(Entry::Line { text: "No disks or tapes yet".into(), shortcut: "", action: None, checked: None });
             }
+            file.push(Entry::Separator);
+            file.push(Entry::Sub { text: "Recent".into(), entries: recent });
             #[cfg(not(target_os = "emscripten"))]
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
             file
@@ -191,6 +209,16 @@ pub struct MenuState {
     keys_moves: u32,
     /// Where the keyboard was before the bar took it (the CPC screen).
     bar_return: Option<Option<ControlId>>,
+    /// The open submenu: the menu line that opened it, its popup, its lines, its lit line, and
+    /// whether the keyboard is in it.
+    sub_line: Option<usize>,
+    sub_popup: Option<PopupId>,
+    sub_entries: Vec<Entry>,
+    pub(crate) sub_items: Vec<Handle<SkiaShape>>,
+    pub(crate) sub_highlighted: Option<usize>,
+    in_sub: bool,
+    /// Escape closed the submenu only: the menu stays.
+    sub_escaped: bool,
 }
 
 impl MenuState {
@@ -202,16 +230,21 @@ impl MenuState {
         (self.keys, self.keys_moves) = (true, self.pointer_moves);
     }
 
-    /// The lines that act: (entry index, action).
-    fn usable(&self) -> Vec<(usize, Action)> {
-        self.entries
+    /// The lines that act in `entries`: (entry index, what it does).
+    fn usable_in(entries: &[Entry]) -> Vec<(usize, Use)> {
+        entries
             .iter()
             .enumerate()
             .filter_map(|(i, e)| match e {
-                Entry::Line { action: Some(action), .. } => Some((i, action.clone())),
+                Entry::Line { action: Some(action), .. } => Some((i, Use::Run(action.clone()))),
+                Entry::Sub { .. } => Some((i, Use::Open)),
                 _ => None,
             })
             .collect()
+    }
+
+    fn usable(&self) -> Vec<(usize, Use)> {
+        Self::usable_in(&self.entries)
     }
 }
 
@@ -397,41 +430,8 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
         HAMBURGER => (all_entries(app), "Menu", app.menu.hamburger),
         _ => (entries(app, index), TITLES[index].0, app.menu.titles[index]),
     };
-    let mut items: Vec<Handle<SkiaShape>> = Vec::new();
-    let mut lines: Vec<Detached> = Vec::new();
-    for entry in &entries {
-        lines.push(match entry {
-            Entry::Separator => Detached::from(SkiaShape::new().height_request(1).fill_x().background_color(Color::new(EDGE)).margin((8, 4))),
-            Entry::Header(text) => Detached::from(
-                SkiaLabel::new(*text)
-                    .font_size(11)
-                    .font_attributes(FontAttributes::Bold)
-                    .text_transform(TextTransform::Uppercase)
-                    .text_color(Color::new(ACCENT))
-                    .margin((12, 6, 12, 2))
-                    .accessibility_role(Aria::HEADING),
-            ),
-            Entry::Line { text, shortcut, action: Some(_), checked } => {
-                let mut handle = Handle::default();
-                let line = menu_line(text, shortcut, *checked, items.len()).assign(&mut handle);
-                items.push(handle);
-                Detached::from(line)
-            }
-            Entry::Line { text, action: None, .. } => Detached::from(dimmed_line(text)),
-        });
-    }
-    let content = SkiaShape::new()
-        .corner_radius(8)
-        .background_color(Color::new(PANEL))
-        .stroke_color(Color::new(EDGE))
-        .stroke_width(1.5)
-        .width_request(260)
-        .padding(4)
-        .accessibility_role(Aria::MENU)
-        .accessibility_label(label)
-        .keyboard_wrap(true)
-        .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
-        .children(SkiaStack::new().spacing(0).children(lines));
+    close_sub(app, cx);
+    let (content, items) = panel(&entries, label, 0);
     app.menu.popup = Some(cx.open_popup_window(content, anchor, menu_window()));
     // The keys leave the CPC while a menu is open, also one opened with the mouse: Escape closes
     // it instead of reaching the CPC. Closing gives them back (`leave_bar`).
@@ -443,6 +443,109 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
     if keyboard {
         light(app, cx, Some(0));
     }
+}
+
+/// A menu's panel (`level` 0) or a submenu's (1), and the handles of its lines that act.
+fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Handle<SkiaShape>>) {
+    let mut items: Vec<Handle<SkiaShape>> = Vec::new();
+    let mut lines: Vec<Detached> = Vec::new();
+    for entry in entries {
+        lines.push(match entry {
+            Entry::Separator => Detached::from(SkiaShape::new().height_request(1).fill_x().background_color(Color::new(EDGE)).margin((8, 4))),
+            Entry::Header(text) => Detached::from(
+                SkiaLabel::new(*text)
+                    .font_size(11)
+                    .font_attributes(FontAttributes::Bold)
+                    .text_transform(TextTransform::Uppercase)
+                    .text_color(Color::new(ACCENT))
+                    .height_request(HEADER)
+                    .padding((12, 8, 12, 0))
+                    .accessibility_role(Aria::HEADING),
+            ),
+            Entry::Line { text, shortcut, action: Some(_), checked } => {
+                let mut handle = Handle::default();
+                let line = menu_line(text, shortcut, *checked, items.len(), level, false).assign(&mut handle);
+                items.push(handle);
+                Detached::from(line)
+            }
+            Entry::Sub { text, .. } => {
+                let mut handle = Handle::default();
+                let line = menu_line(text, "", None, items.len(), level, true).assign(&mut handle);
+                items.push(handle);
+                Detached::from(line)
+            }
+            Entry::Line { text, action: None, .. } => Detached::from(dimmed_line(text)),
+        });
+    }
+    let content = SkiaShape::new()
+        .corner_radius(8)
+        .background_color(Color::new(PANEL))
+        .stroke_color(Color::new(EDGE))
+        .stroke_width(1.5)
+        .width_request(PANEL_WIDTH)
+        .padding(PANEL_PADDING)
+        .accessibility_role(Aria::MENU)
+        .accessibility_label(label)
+        .keyboard_wrap(true)
+        .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
+        .children(SkiaStack::new().spacing(0).children(lines));
+    (content, items)
+}
+
+/// Opens the submenu of line `line` (among the lines that act) to the right of that line.
+/// `keyboard`: the keyboard goes into it, on its first line.
+fn open_sub(app: &mut App, cx: &mut Cx, line: usize, keyboard: bool) {
+    let Some((index, Use::Open)) = app.menu.usable().get(line).cloned() else { return };
+    if app.menu.sub_line == Some(line) && app.menu.sub_popup.is_some() {
+        if keyboard {
+            enter_sub(app, cx);
+        }
+        return;
+    }
+    close_sub(app, cx);
+    let Some(Entry::Sub { text, entries }) = app.menu.entries.get(index).cloned() else { return };
+    let Some(open) = app.menu.open else { return };
+    // The menu opens under its title (or the hamburger), left edges together: the line's place
+    // follows from the heights of the rows above it.
+    let anchor = if open == HAMBURGER { app.menu.hamburger.into() } else { ControlId::from(app.menu.titles[open]) };
+    let Some(base) = cx.base(anchor) else { return };
+    let scale = base.scale.max(0.1);
+    let (left, bottom) = (base.rect.left / scale, base.rect.bottom / scale);
+    let mut top = bottom + PANEL_PADDING;
+    for entry in &app.menu.entries[..index] {
+        top += match entry {
+            Entry::Separator => SEPARATOR,
+            Entry::Header(_) => HEADER,
+            _ => ROW,
+        };
+    }
+    let at = drawnui::skia::Point::new(left + PANEL_WIDTH - 4.0, top - PANEL_PADDING);
+    let (content, items) = panel(&entries, &text, 1);
+    app.menu.sub_popup = Some(cx.open_popup_window(content, at, menu_window()));
+    (app.menu.sub_line, app.menu.sub_entries, app.menu.sub_items, app.menu.sub_highlighted) = (Some(line), entries, items, None);
+    if keyboard {
+        enter_sub(app, cx);
+    }
+}
+
+/// The keyboard goes into the open submenu, on its first line.
+fn enter_sub(app: &mut App, cx: &mut Cx) {
+    app.menu.in_sub = true;
+    app.menu.keys_on();
+    let first = (!app.menu.sub_items.is_empty()).then_some(0);
+    app.menu.sub_highlighted = first;
+    if let Some(item) = first.and_then(|l| app.menu.sub_items.get(l).copied()) {
+        cx.set_accessibility_focus(item);
+    }
+}
+
+fn close_sub(app: &mut App, cx: &mut Cx) {
+    if let Some(popup) = app.menu.sub_popup.take() {
+        cx.close_popup_window(popup);
+    }
+    (app.menu.sub_line, app.menu.sub_highlighted, app.menu.in_sub) = (None, None, false);
+    app.menu.sub_items.clear();
+    app.menu.sub_entries.clear();
 }
 
 /// The keyboard lights line `line` of the open menu; screen readers follow it.
@@ -467,8 +570,9 @@ fn step(count: usize, from: Option<usize>, key: &str) -> Option<usize> {
 
 /// A line that acts: its text, its shortcut at the right. Lit by the keyboard: the selected look;
 /// under the mouse: the hover look.
-fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize) -> Build<SkiaShape> {
+fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize, level: u8, opens: bool) -> Build<SkiaShape> {
     let right = match (checked, shortcut) {
+        _ if opens => "›".to_owned(),
         (Some(on), "") => (if on { "On" } else { "Off" }).to_owned(),
         (Some(on), key) => format!("{}  ·  {key}", if on { "On" } else { "Off" }),
         (None, key) => key.to_owned(),
@@ -476,15 +580,21 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
     SkiaShape::new()
         .corner_radius(6)
         .fill_x()
-        .padding((12, 7))
+        .height_request(ROW)
+        .padding((12, 0))
         .stroke_width(1)
         .accessibility_role(if checked.is_some() { Aria::MENU_ITEM_CHECKBOX } else { Aria::MENU_ITEM })
         .accessibility_is_pressed(checked)
         .accessibility_can_interact(Some(true))
         .accessibility_label(text)
         .observe(move |me, app: &App| {
-            let lit = app.menu.highlighted == Some(line);
-            let selected = lit && app.menu.keys;
+            let state = &app.menu;
+            let lit = if level == 0 { state.highlighted == Some(line) || (opens && state.sub_line == Some(line)) } else { state.sub_highlighted == Some(line) };
+            let keys_here = state.keys && (level == 1) == state.in_sub;
+            let selected = lit && keys_here;
+            if opens {
+                me.set_accessibility_is_expanded(Some(state.sub_line == Some(line)));
+            }
             me.set_background_color(match () {
                 _ if selected => Color::new(SELECTED),
                 _ if lit => Color::new(HIGHLIGHT),
@@ -492,20 +602,42 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
             });
             me.set_stroke_color(if selected { Color::new(ACCENT) } else { Color::TRANSPARENT });
         })
-        .on_hovered(move |_me, app: &mut App, _cx, on| {
+        .on_hovered(move |_me, app: &mut App, cx, on| {
             if on && app.menu.mouse_takes_over() {
                 app.menu.keys = false;
-                app.menu.highlighted = Some(line);
+                if level == 0 {
+                    app.menu.highlighted = Some(line);
+                    app.menu.in_sub = false;
+                    // The mouse on a submenu's line opens it; on another line, the one open closes.
+                    if opens {
+                        open_sub(app, cx, line, false);
+                    } else {
+                        close_sub(app, cx);
+                    }
+                } else {
+                    app.menu.in_sub = true;
+                    app.menu.sub_highlighted = Some(line);
+                }
             }
         })
         .on_tapped(move |_me, app: &mut App, cx| {
-            if primary(cx) {
+            if !primary(cx) {
+                return;
+            }
+            if level == 0 {
                 run_line(app, cx, line);
+            } else {
+                run_sub_line(app, cx, line);
             }
         })
         .children((
-            SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).accessibility_role(Aria::PRESENTATION),
-            SkiaLabel::new(right).font_size(13).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::End).accessibility_role(Aria::PRESENTATION),
+            SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
+            SkiaLabel::new(right)
+                .font_size(if opens { 16 } else { 13 })
+                .text_color(Color::new(MUTED))
+                .horizontal_options(LayoutOptions::End)
+                .vertical_options(LayoutOptions::Center)
+                .accessibility_role(Aria::PRESENTATION),
         ))
 }
 
@@ -513,14 +645,16 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
 fn dimmed_line(text: &str) -> Build<SkiaShape> {
     SkiaShape::new()
         .fill_x()
-        .padding((12, 7))
+        .height_request(ROW)
+        .padding((12, 0))
         .accessibility_role(Aria::MENU_ITEM)
         .accessibility_can_interact(Some(false))
         .accessibility_label(text)
-        .children(SkiaLabel::new(text).font_size(14).text_color(Color::new(MUTED)).opacity(0.6).accessibility_role(Aria::PRESENTATION))
+        .children(SkiaLabel::new(text).font_size(14).text_color(Color::new(MUTED)).opacity(0.6).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION))
 }
 
 fn close_menu(app: &mut App, cx: &mut Cx) {
+    close_sub(app, cx);
     if let Some(popup) = app.menu.popup.take() {
         cx.close_popup_window(popup);
     }
@@ -551,9 +685,21 @@ fn light_title(app: &mut App, cx: &mut Cx, index: usize) {
     cx.set_accessibility_focus(app.menu.titles[index]);
 }
 
-/// Runs usable line `line` of the open menu.
+/// Runs usable line `line` of the open menu, or opens its submenu with the keyboard in it.
 fn run_line(app: &mut App, cx: &mut Cx, line: usize) {
-    if let Some((_, action)) = app.menu.usable().get(line).cloned() {
+    match app.menu.usable().get(line).cloned() {
+        Some((_, Use::Run(action))) => {
+            leave_bar(app, cx);
+            crate::run_action(app, cx, action);
+        }
+        Some((_, Use::Open)) => open_sub(app, cx, line, true),
+        None => {}
+    }
+}
+
+/// Runs usable line `line` of the open submenu.
+fn run_sub_line(app: &mut App, cx: &mut Cx, line: usize) {
+    if let Some((_, Use::Run(action))) = MenuState::usable_in(&app.menu.sub_entries).get(line).cloned() {
         leave_bar(app, cx);
         crate::run_action(app, cx, action);
     }
@@ -567,7 +713,7 @@ impl MenuState {
         self.entries
             .iter()
             .filter_map(|e| match e {
-                Entry::Line { text, action: Some(_), .. } => Some(text.clone()),
+                Entry::Line { text, action: Some(_), .. } | Entry::Sub { text, .. } => Some(text.clone()),
                 _ => None,
             })
             .collect()
@@ -575,6 +721,13 @@ impl MenuState {
 }
 
 pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
+    // The submenu alone closed (Escape, a click on its menu): the menu stays, the keyboard on it.
+    if app.menu.sub_popup == Some(id) {
+        app.menu.sub_popup = None;
+        app.menu.sub_escaped = true;
+        close_sub(app, cx);
+        return;
+    }
     if app.menu.popup == Some(id) {
         app.menu.popup = None;
         leave_bar(app, cx);
@@ -641,6 +794,9 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     if event.handled && matches!(event.key, "Enter" | "NumpadEnter" | "Space") {
         return false;
     }
+    if event.key == "Escape" && std::mem::take(&mut app.menu.sub_escaped) && app.menu.open.is_some() {
+        return true;
+    }
     if event.key == "Escape" && event.handled && app.menu.open.is_some() {
         leave_bar(app, cx);
         return true;
@@ -662,6 +818,39 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         return false;
     }
     enter_bar(app, cx);
+    // In the submenu: its lines; Left or Escape back to the menu.
+    if app.menu.in_sub && app.menu.sub_popup.is_some() {
+        match event.key {
+            "ArrowLeft" | "Escape" => {
+                close_sub(app, cx);
+                if let Some(item) = app.menu.highlighted.and_then(|l| app.menu.items.get(l).copied()) {
+                    cx.set_accessibility_focus(item);
+                }
+            }
+            "Enter" | "NumpadEnter" | "Space" => {
+                if let Some(line) = app.menu.sub_highlighted {
+                    run_sub_line(app, cx, line);
+                }
+            }
+            "ArrowRight" => {}
+            key => {
+                let to = step(app.menu.sub_items.len(), app.menu.sub_highlighted, key);
+                app.menu.sub_highlighted = to;
+                if let Some(item) = to.and_then(|l| app.menu.sub_items.get(l).copied()) {
+                    cx.set_accessibility_focus(item);
+                }
+            }
+        }
+        return true;
+    }
+    // Right on a submenu's line opens it.
+    if event.key == "ArrowRight"
+        && let Some(line) = app.menu.highlighted
+        && matches!(app.menu.usable().get(line), Some((_, Use::Open)))
+    {
+        open_sub(app, cx, line, true);
+        return true;
+    }
     match event.key {
         "ArrowRight" if open != HAMBURGER => open_menu(app, cx, (open + 1) % n, true),
         "ArrowLeft" if open != HAMBURGER => open_menu(app, cx, (open + n - 1) % n, true),

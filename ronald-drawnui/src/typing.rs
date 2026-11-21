@@ -182,7 +182,7 @@ pub struct Recent {
     file: Option<PathBuf>,
 }
 
-const RECENT_MAX: usize = 12;
+const RECENT_MAX: usize = 6;
 
 impl Recent {
     /// Recent lines kept in `file` (`None`: for this run only).
