@@ -1571,7 +1571,7 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
             return Err("its files are not CPC files but files for a PC program (such as .YM tunes for STSound)");
         }
         // More than a disk holds (178 KB): made for a hard disk or an M4 card.
-        let image = crate::disk_start::data_disk(&files).ok_or("its files are more than a floppy disk holds: it is made for a hard disk or an M4 card (and often a RAM expansion), which DrawnCPC does not emulate")?;
+        let image = crate::disk_start::data_disk(&files).ok_or("this release needs a hard disk or an M4 card (and often a RAM expansion), which DrawnCPC does not support for now")?;
         return Ok(vec![("files.dsk".into(), image)]);
     }
     disks.sort();
