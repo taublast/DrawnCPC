@@ -174,6 +174,18 @@ pub fn cpc_power_export(html: &str) -> Vec<Entry> {
 
 /// A title's page: its description (the site writes them in French).
 pub fn cpc_power_description(html: &str) -> String {
+    // Its own paragraph, after the "- DESCRIPTION -" heading: what follows it (scripts, a form)
+    // is not the description.
+    if let Some(at) = html.find("- DESCRIPTION -</div>") {
+        let rest = &html[at..];
+        if let Some(open) = rest.find("class=\"paragraphe\">").or_else(|| rest.find("class='paragraphe'>"))
+            && let Some(close) = rest[open..].find("</div>")
+        {
+            let inner = &rest[open..open + close];
+            let inner = &inner[inner.find('>').map_or(0, |i| i + 1)..];
+            return html_text(&inner.replace("<br />", "\n").replace("<br>", "\n")).trim().to_owned();
+        }
+    }
     let text = html_text(&html.replace("<br />", "\n"));
     let Some(at) = text.find("- DESCRIPTION -") else { return String::new() };
     let rest = &text[at + "- DESCRIPTION -".len()..];
@@ -486,6 +498,15 @@ pub fn pouet_entry(p: &PouetProd) -> Entry {
 
 /// Text of an HTML fragment: tags out, entities decoded, blank runs folded.
 pub fn html_text(html: &str) -> String {
+    // Scripts and styles are code, not text.
+    let mut html = html.to_owned();
+    for tag in ["script", "style"] {
+        while let Some(start) = html.to_lowercase().find(&format!("<{tag}")) {
+            let end = html.to_lowercase()[start..].find(&format!("</{tag}>")).map_or(html.len(), |e| start + e + tag.len() + 3);
+            html.replace_range(start..end, " ");
+        }
+    }
+    let html = html.as_str();
     let mut text = String::new();
     let mut in_tag = false;
     for c in html.chars() {
@@ -758,6 +779,10 @@ mod tests {
         assert_eq!((list[1].year, list[1].author.as_str(), list[1].kind.as_str()), (None, "Public Domain", "Compilation"));
         let detail = "<b>- DESCRIPTION -</b><br />Vous incarnez un b&eacute;ret vert.<br />- DIVERS -<br />x";
         assert_eq!(cpc_power_description(detail), "Vous incarnez un béret vert.");
+        // The page as it is now: the description in its own paragraph, a script after it.
+        let detail = "<div class='soustitre'>- DESCRIPTION -</div><div class=\"paragraphe\">#PIRATE est une Compilation<br />de Logiciels Divers...</div><p>x</p><script type=\"text/javascript\">var origL=384; function ZoomOui(monID) {}</script>";
+        assert_eq!(cpc_power_description(detail), "#PIRATE est une Compilation\nde Logiciels Divers...");
+        assert_eq!(html_text("a<script>var x = 1;</script>b<style>p {}</style>c"), "a b c");
         let dumps = "<a href=\"#\" onClick=\"popup_download_part(1009,10,0);return false;\"><img /></a> Green Beret (UK) (1986) [Original].dsk<br /> <a onClick=\"popup_download_part(1009,20,0);return false;\"><img /></a> Green Beret (Face A).cdt<br />";
         let list = cpc_power_dumps(1009, dumps);
         assert_eq!(list.len(), 1);
