@@ -38,8 +38,7 @@ pub enum Action {
     ToggleDriveSound,
     TuneDriveSound,
     ToggleFreeze,
-    Peek,
-    Poke,
+    HexEditor,
     Disassemble,
     Listing,
 }
@@ -104,12 +103,11 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             Entry::Separator,
             line("Assign keys…", "", Action::AssignJoystick),
         ],
-        // Stop the CPC first, then look (memory before changing it), then the code and the program.
+        // Stop the CPC first, then the memory, the code in it and the program.
         TOOLS_MENU => vec![
             Entry::Line { text: "Freeze".into(), shortcut: "F8", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
             Entry::Separator,
-            line("Peek…", "", Action::Peek),
-            line("Poke…", "", Action::Poke),
+            line("Hex editor…", "", Action::HexEditor),
             line("Disassemble…", "", Action::Disassemble),
             line("Listing…", "", Action::Listing),
         ],

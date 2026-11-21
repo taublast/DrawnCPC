@@ -4,6 +4,7 @@
 mod basic;
 mod disk_start;
 mod drive_sound;
+mod hexedit;
 mod joystick;
 mod keys;
 mod menu;
@@ -553,11 +554,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             let frozen = !app.tools.frozen;
             tools::set_frozen(app, cx, frozen);
         }
-        Action::Peek => tools::open(app, cx, tools::View::Memory),
-        Action::Poke => {
-            tools::open(app, cx, tools::View::Memory);
-            tools::focus_poke(cx);
-        }
+        Action::HexEditor => tools::open(app, cx, tools::View::Memory),
         Action::Disassemble => tools::open(app, cx, tools::View::Code),
         Action::Listing => tools::open(app, cx, tools::View::Listing),
     }

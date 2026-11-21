@@ -1,6 +1,6 @@
-//! The Tools menu, a monitor as on a Multiface: Freeze stops the CPC where it is, Peek shows the
-//! memory (and Poke changes it), Disassemble shows the Z80 code, Listing the BASIC program in
-//! memory, a protected one too. Each tool is a screen of the app's shell, under the top bar: it
+//! The Tools menu, a monitor as on a Multiface: Freeze stops the CPC where it is, the hex editor
+//! shows the memory and changes it in place, Disassemble shows the Z80 code, Listing the BASIC
+//! program in memory, a protected one too. Each tool is a screen of the app's shell, under the top bar: it
 //! stays while the window is in the background, and the menus keep working over it.
 
 use drawnui::Detached;
@@ -8,6 +8,7 @@ use drawnui::prelude::*;
 
 use crate::App;
 use crate::basic::{self, Keywords};
+use crate::hexedit::HexGrid;
 use crate::menu::BUTTON_HOVER;
 
 /// The tool screens and their nav bar.
@@ -22,8 +23,7 @@ const FIELD: u32 = 0xFF1A1D27;
 const BADGE: u32 = 0xE61E3A66;
 pub const MONO: &str = "Mono";
 
-/// Memory rows of 16 bytes, and lines of code, a panel shows.
-const MEMORY_ROWS: u16 = 16;
+/// Lines of code a screen shows.
 const CODE_LINES: usize = 20;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,7 +34,7 @@ pub enum View {
 }
 
 /// Each tool's screen: its route and title.
-const ROUTES: [(View, &str, &str); 3] = [(View::Memory, "memory", "Memory"), (View::Code, "code", "Disassembly"), (View::Listing, "listing", "BASIC listing")];
+const ROUTES: [(View, &str, &str); 3] = [(View::Memory, "hex", "Hex editor"), (View::Code, "code", "Disassembly"), (View::Listing, "listing", "BASIC listing")];
 
 #[derive(Default)]
 pub struct Tools {
@@ -48,11 +48,9 @@ pub struct Tools {
     body: Handle<SkiaLabel>,
     /// The body's text now, to set it only when it changes.
     shown: String,
-    poke_address: Handle<SkiaEditor>,
-    poke_button: Handle<SkiaButton>,
-    /// What the Poke fields hold.
-    poke_at: String,
-    poke_bytes: String,
+    grid: Handle<HexGrid>,
+    /// Where the hex editor's view started last frame: it scrolled when that changes.
+    grid_start: u16,
     note: Handle<SkiaLabel>,
     pub badge: Handle<SkiaShape>,
     keywords: Option<Keywords>,
@@ -71,12 +69,6 @@ fn parse_hex(text: &str) -> Option<u32> {
     u32::from_str_radix(digits, 16).ok()
 }
 
-/// Bytes typed as hex, separated by spaces or commas: "3E 00 C9".
-fn parse_bytes(text: &str) -> Option<Vec<u8>> {
-    let bytes: Option<Vec<u8>> = text.split([' ', ',']).filter(|s| !s.is_empty()).map(|s| parse_hex(s).filter(|v| *v <= 0xFF).map(|v| v as u8)).collect();
-    bytes.filter(|b| !b.is_empty())
-}
-
 /// Columns: a label folds runs of spaces into one, no-break spaces keep them.
 const GAP: char = '\u{A0}';
 
@@ -87,28 +79,6 @@ fn assembler(instruction: &str) -> String {
         Some((mnemonic, operands)) => format!("{mnemonic:<5}{GAP}{operands}").replace(' ', &GAP.to_string()),
         None => text,
     }
-}
-
-fn memory_text(app: &App) -> String {
-    let mut text = String::new();
-    for row in 0..MEMORY_ROWS {
-        let start = app.tools.address.wrapping_add(row * 16);
-        let bytes: Vec<u8> = (0..16).map(|i| app.driver.peek(start.wrapping_add(i))).collect();
-        text += &format!("{start:04X}{GAP}");
-        for (i, b) in bytes.iter().enumerate() {
-            text.push(GAP);
-            if i == 8 {
-                text.push(GAP);
-            }
-            text += &format!("{b:02X}");
-        }
-        text.extend([GAP, GAP]);
-        text.extend(bytes.iter().map(|b| if (0x20..0x7F).contains(b) { *b as char } else { '·' }));
-        if row + 1 < MEMORY_ROWS {
-            text.push('\n');
-        }
-    }
-    text
 }
 
 fn program_counter(app: &mut App) -> u16 {
@@ -140,9 +110,8 @@ fn listing_text(app: &mut App) -> String {
 /// The body's text as the CPC is now; the listing only when asked (`Refresh`).
 fn body_text(app: &mut App) -> Option<String> {
     match app.tools.view? {
-        View::Memory => Some(memory_text(app)),
         View::Code => Some(code_text(app)),
-        View::Listing => None,
+        View::Memory | View::Listing => None,
     }
 }
 
@@ -164,9 +133,39 @@ fn set_note(app: &App, cx: &mut Cx, text: &str) {
 
 /// Every frame: the open view follows the CPC (memory and code change as it runs).
 pub fn tick(app: &mut App, cx: &mut Cx) {
-    if let Some(text) = body_text(app)
-    {
+    if app.tools.view == Some(View::Memory) {
+        hex_tick(app, cx);
+    } else if let Some(text) = body_text(app) {
         set_body(app, cx, text);
+    }
+}
+
+/// The hex editor's bytes typed go into RAM; it shows RAM as it is now, and its address field
+/// follows where it scrolled.
+fn hex_tick(app: &mut App, cx: &mut Cx) {
+    let Some(mut grid) = cx.get_mut(app.tools.grid) else { return };
+    let g = grid.control_mut();
+    for (address, value) in std::mem::take(&mut g.writes) {
+        app.driver.poke(address, value);
+    }
+    let start = g.start;
+    let bytes: Vec<u8> = (0..crate::hexedit::ROWS * 16).map(|i| app.driver.peek(start.wrapping_add(i))).collect();
+    let changed = bytes != g.bytes;
+    if changed {
+        g.bytes = bytes;
+    }
+    let description = g.describe();
+    if changed {
+        grid.mark(Dirty::DRAW);
+    }
+    grid.set_accessibility_label(description);
+    drop(grid);
+    if start != app.tools.grid_start {
+        app.tools.grid_start = start;
+        app.tools.address = start;
+        if let Some(mut field) = cx.get_mut(app.tools.address_field) {
+            field.set_text(format!("&{start:04X}"));
+        }
     }
 }
 
@@ -199,9 +198,12 @@ fn show_address(app: &mut App, cx: &mut Cx, address: u16) {
     if let Some(mut field) = cx.get_mut(app.tools.address_field) {
         field.set_text(format!("&{address:04X}"));
     }
-    if let Some(text) = body_text(app) {
-        set_body(app, cx, text);
+    app.tools.grid_start = address;
+    if let Some(mut grid) = cx.get_mut(app.tools.grid) {
+        grid.control_mut().go_to(address);
+        grid.mark(Dirty::DRAW);
     }
+    tick(app, cx);
 }
 
 /// The badge over the CPC screen while it is frozen.
@@ -259,11 +261,9 @@ fn address_row(app: &mut App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLay
     let mut row: Vec<Detached> = vec![
         Detached::from(caption("Address")),
         Detached::from(field(format!("&{:04X}", app.tools.address), "Address, in hex", 90.0).on_text_changed(|_me, app: &mut App, cx, text| {
-            if let Some(address) = parse_hex(text).filter(|a| *a <= 0xFFFF) {
-                app.tools.address = address as u16;
-                if let Some(text) = body_text(app) {
-                    set_body(app, cx, text);
-                }
+            // The field set to where the view scrolled says the same address: nothing to do.
+            if let Some(address) = parse_hex(text).filter(|a| *a <= 0xFFFF && *a as u16 != app.tools.address) {
+                show_address(app, cx, address as u16);
             }
         })
         .assign(&mut app.tools.address_field)),
@@ -296,8 +296,12 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
     }
     let route = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, route, _)| route);
     cx.go_to(app.shell, route, true);
-    // The keyboard leaves the CPC while a tool shows (Escape goes back, not the CPC's ESC).
+    // The keyboard leaves the CPC while a tool shows (Escape goes back, not the CPC's ESC); the
+    // hex editor takes it, to type at once.
     cx.focus(None::<ControlId>);
+    if view == View::Memory {
+        cx.postpone_before_draw(|app: &mut App, cx| cx.focus(Some(app.tools.grid)));
+    }
 }
 
 /// The shell's route changed: back on the CPC, it takes the keyboard again.
@@ -319,13 +323,10 @@ pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
 
 /// The screen of `view`, built by the shell when it is navigated to.
 fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
-    if app.tools.poke_at.is_empty() {
-        app.tools.poke_at = format!("&{:04X}", app.tools.address);
-    }
     app.tools.view = Some(view);
     let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| title);
     let hint = match view {
-        View::Memory => "RAM in hex. The view follows the CPC while it runs. The mouse wheel scrolls.",
+        View::Memory => "Click a byte or use the arrows, then type hex digits to change it; Tab switches to the text. Changed bytes show in blue.",
         View::Code => "Z80 code from the address. > marks where the CPC stands while frozen. The mouse wheel scrolls.",
         View::Listing => "The program in memory, protected or not.",
     };
@@ -354,18 +355,8 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     match view {
         View::Memory => {
             rows.push(Detached::from(address_row(app, None)));
-            rows.push(Detached::from(body.consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g, 16))));
-            rows.push(Detached::from(SkiaRow::new().spacing(8).children((
-                caption("Poke"),
-                field(app.tools.poke_at.clone(), "Poke address, in hex", 90.0)
-                    .on_text_changed(|_me, app: &mut App, _cx, text| app.tools.poke_at = text.to_owned())
-                    .assign(&mut app.tools.poke_address),
-                field(app.tools.poke_bytes.clone(), "Bytes to poke, in hex", 150.0)
-                    .placeholder_text("3E 00 C9")
-                    .on_text_changed(|_me, app: &mut App, _cx, text| app.tools.poke_bytes = text.to_owned())
-                    .on_text_submitted(|_me, app: &mut App, cx, _| poke(app, cx)),
-                button("Poke", "Writes the bytes into RAM at the address", poke).assign(&mut app.tools.poke_button),
-            ))));
+            app.tools.grid_start = app.tools.address;
+            rows.push(Detached::from(HexGrid::new(app.tools.address).assign(&mut app.tools.grid)));
         }
         View::Code => {
             rows.push(Detached::from(address_row(
@@ -375,7 +366,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
                     show_address(app, cx, pc);
                 })),
             )));
-            rows.push(Detached::from(body.consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g, 0))));
+            rows.push(Detached::from(body.consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g))));
         }
         View::Listing => {
             rows.push(Detached::from(SkiaRow::new().spacing(8).children((
@@ -398,16 +389,14 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(820).children(rows))
 }
 
-/// The wheel over the memory (`row` bytes a notch) or the code (one instruction a notch).
-fn scroll(app: &mut App, cx: &mut Cx, g: &Gesture, row: u16) -> bool {
+/// The wheel over the code: one instruction a notch.
+fn scroll(app: &mut App, cx: &mut Cx, g: &Gesture) -> bool {
     if g.kind != GestureKind::Wheel || g.wheel_horizontal {
         return false;
     }
     let notches = (-g.wheel).round() as i32 * 3;
     let address = app.tools.address;
-    let to = if row > 0 {
-        address.wrapping_add((notches * row as i32) as u16)
-    } else if notches > 0 {
+    let to = if notches > 0 {
         // Down: the code from the instruction `notches` on.
         let code = app.driver.disassemble(address, notches as usize + 1);
         code.last().map_or(address, |i| i.address)
@@ -417,26 +406,6 @@ fn scroll(app: &mut App, cx: &mut Cx, g: &Gesture, row: u16) -> bool {
     };
     show_address(app, cx, to);
     true
-}
-
-/// Poke from the menu: the keyboard in the Poke address field, once its screen is built.
-pub fn focus_poke(cx: &mut Cx) {
-    cx.postpone_before_draw(|app: &mut App, cx| cx.focus(Some(app.tools.poke_address)));
-}
-
-/// Poke: the bytes typed go into RAM at the address typed; the memory view shows them.
-fn poke(app: &mut App, cx: &mut Cx) {
-    let address = parse_hex(&app.tools.poke_at).filter(|a| *a <= 0xFFFF);
-    let bytes = parse_bytes(&app.tools.poke_bytes);
-    let (Some(address), Some(bytes)) = (address, bytes) else {
-        set_note(app, cx, "Type an address (&4000) and bytes in hex (3E 00 C9).");
-        return;
-    };
-    for (i, b) in bytes.iter().enumerate() {
-        app.driver.poke((address as u16).wrapping_add(i as u16), *b);
-    }
-    set_note(app, cx, &format!("Poked {} byte{} at &{address:04X}.", bytes.len(), if bytes.len() == 1 { "" } else { "s" }));
-    show_address(app, cx, address as u16);
 }
 
 #[cfg(test)]
@@ -455,7 +424,7 @@ mod tests {
         run_ms(h, 500.0);
     }
 
-    /// Runs line `item` of the Tools menu: 0 Freeze, 1 Peek, 2 Poke, 3 Disassemble, 4 Listing.
+    /// Runs line `item` of the Tools menu: 0 Freeze, 1 Hex editor, 2 Disassemble, 3 Listing.
     fn act(h: &mut drawnui::testing::Headless<App>, item: usize) {
         click(h, h.ui.state.menu.titles[crate::menu::TOOLS_MENU]);
         click(h, h.ui.state.menu.items[item]);
@@ -482,12 +451,12 @@ mod tests {
         // RUN turns the GOTO targets into line addresses: still listed as numbers.
         type_lines(&mut h, &["run"]);
         assert_eq!(listing_text(&mut h.ui.state), expected);
-        act(&mut h, 4);
+        act(&mut h, 3);
         shot(&mut h, "tools_listing");
     }
 
     #[test]
-    fn freeze_stops_the_cpc_and_poke_writes_memory() {
+    fn freeze_stops_the_cpc_and_the_hex_editor_writes_memory() {
         let mut h = host(900, 700);
         act(&mut h, 0);
         assert!(shown(&h, h.ui.state.tools.badge));
@@ -495,19 +464,26 @@ mod tests {
         run_ms(&mut h, 500.0);
         assert_eq!(format!("{:?}", h.ui.state.driver.debug_view().master_clock), clock);
 
-        act(&mut h, 2);
-        assert_eq!(h.ui.focused(), Some(ControlId::from(h.ui.state.tools.poke_address)), "Poke did not put the keyboard in its field");
-        h.ui.state.tools.poke_at = "&4000".into();
-        h.ui.state.tools.poke_bytes = "3E 2A C9".into();
-        let poke_button = h.ui.state.tools.poke_button;
-        click(&mut h, poke_button);
-        assert_eq!((0..3).map(|i| h.ui.state.driver.peek(0x4000 + i)).collect::<Vec<_>>(), [0x3E, 0x2A, 0xC9]);
+        h.ui.state.tools.address = 0x4000;
+        act(&mut h, 1);
+        let grid = h.ui.state.tools.grid;
+        assert_eq!(h.ui.focused(), Some(ControlId::from(grid)), "the hex editor did not take the keyboard");
+        // Two digits a byte, the cursor moving on; Tab, then text.
+        h.type_text("3E2AC9");
+        crate::tests::key(&mut h, "Tab");
+        h.type_text("HI");
         run_ms(&mut h, 100.0);
-        assert!(h.ui.state.tools.shown.replace(GAP, " ").starts_with("4000  3E 2A C9"), "{}", h.ui.state.tools.shown);
+        assert_eq!((0..5).map(|i| h.ui.state.driver.peek(0x4000 + i)).collect::<Vec<_>>(), [0x3E, 0x2A, 0xC9, b'H', b'I']);
+        // Arrows move the cursor; a digit then changes the high half of the byte.
+        crate::tests::key(&mut h, "Tab");
+        crate::tests::key(&mut h, "ArrowLeft");
+        h.type_text("5");
+        run_ms(&mut h, 100.0);
+        assert_eq!(h.ui.state.driver.peek(0x4004), 0x59);
         shot(&mut h, "tools_memory");
 
         // Another tool from the menu takes the screen's place.
-        act(&mut h, 3);
+        act(&mut h, 2);
         assert!(h.ui.state.tools.view == Some(View::Code));
         assert!(h.ui.state.tools.shown.starts_with('>'), "{}", h.ui.state.tools.shown);
         shot(&mut h, "tools_code");
@@ -529,9 +505,6 @@ mod tests {
         for text in ["&C000", "#C000", "$c000", "0xC000", "C000", " c000 "] {
             assert_eq!(parse_hex(text), Some(0xC000), "{text}");
         }
-        assert_eq!(parse_bytes("3E 00,C9"), Some(vec![0x3E, 0x00, 0xC9]));
-        assert_eq!(parse_bytes("3E 100"), None);
-        assert_eq!(parse_bytes(""), None);
         assert_eq!(assembler("call 0x1E9D").replace(GAP, " "), "CALL  &1E9D");
         assert_eq!(assembler("jr nc,0x1D22").replace(GAP, " "), "JR    NC,&1D22");
         assert_eq!(assembler("ret"), "RET");
