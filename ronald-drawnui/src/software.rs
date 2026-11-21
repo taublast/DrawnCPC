@@ -31,8 +31,11 @@ pub struct Index {
     pub entries: Vec<Entry>,
 }
 
-/// Titles a page of the grid shows; Show more adds as many.
+/// Cards the grid adds at a time, as the list nears its end: whole rows at 3, 4, 5 or 6 columns
+/// (a page ending mid-row would lay every card out again).
 const PAGE_SIZE: usize = 60;
+/// Points before the end where the next cards are asked for: about two screens ahead.
+const LOAD_MORE_OFFSET: f32 = 1200.0;
 /// Pictures downloaded at once: what a browser does for one site, never a burst.
 const PICTURES_AT_ONCE: usize = 4;
 
@@ -158,7 +161,10 @@ pub struct Software {
     pub query: String,
     grid: Handle<SkiaLayout>,
     /// What the grid shows now: search, source filter, sources' state and page size.
-    grid_shown: Option<(String, Option<usize>, u64, usize)>,
+    grid_shown: Option<(String, Option<usize>, u64)>,
+    /// The cards' groups for what the grid shows, and how many of them are in it.
+    groups: Vec<Vec<(usize, usize)>>,
+    in_grid: usize,
     /// The sources changed (titles came in): the grid builds again.
     generation: u64,
     /// The source the grid shows (`None`: all), and its buttons.
@@ -166,7 +172,6 @@ pub struct Software {
     filters: Vec<(Option<usize>, Handle<SkiaButton>)>,
     filter_shown: Option<Option<usize>>,
     limit: usize,
-    more: Handle<SkiaButton>,
     count: Handle<SkiaLabel>,
     searching: Handle<SkiaLabel>,
     archive_asked: bool,
@@ -350,13 +355,15 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
     check_tick(app, cx);
     match app.software.page {
         Some(Page::List) => {
-            let key = (app.software.query.clone(), app.software.filter, app.software.generation, app.software.limit);
+            let key = (app.software.query.clone(), app.software.filter, app.software.generation);
+            let grid = app.software.grid;
             if app.software.grid_shown.as_ref() != Some(&key) {
                 app.software.grid_shown = Some(key);
-                let entries = visible(app);
-                let grid = app.software.grid;
+                app.software.groups = visible(app);
+                app.software.in_grid = 0;
+                app.software.limit = app.software.limit.max(PAGE_SIZE);
                 cx.clear_children(grid);
-                if entries.is_empty() {
+                if app.software.groups.is_empty() {
                     cx.add_child(grid, caption("Nothing matches. Try another word (Enter searches CPC-Power too), or another source."));
                 }
                 // Pictures of cards no longer shown are not waited for any more.
@@ -364,16 +371,20 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 for images in app.software.waiting.values_mut() {
                     images.clear();
                 }
-                for (s, e) in entries.iter().take(app.software.limit) {
-                    let card = card(app, cx, *s, *e);
+            }
+            // The next page, appended to the cards already there.
+            let wanted = app.software.limit.min(app.software.groups.len());
+            if app.software.in_grid < wanted {
+                for i in app.software.in_grid..wanted {
+                    let group = app.software.groups[i].clone();
+                    let card = card(app, cx, &group);
                     cx.add_child(grid, card);
                 }
-                let shown = entries.len().min(app.software.limit);
+                app.software.in_grid = wanted;
+                let total: usize = app.software.groups.iter().map(Vec::len).sum();
+                let titles = app.software.groups.len();
                 if let Some(mut label) = cx.get_mut(app.software.count) {
-                    label.set_text(format!("{shown} of {} titles", entries.len()));
-                }
-                if let Some(mut more) = cx.get_mut(app.software.more) {
-                    more.set_is_visible(entries.len() > shown);
+                    label.set_text(if total > titles { format!("{titles} titles ({total} versions)") } else { format!("{titles} titles") });
                 }
             }
             if app.software.filter_shown != Some(app.software.filter) {
@@ -406,7 +417,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
 }
 
 /// The titles shown: every ready source's, matching the search in title, author, kind or text.
-fn visible(app: &App) -> Vec<(usize, usize)> {
+fn visible(app: &App) -> Vec<Vec<(usize, usize)>> {
     let query = app.software.query.trim().to_lowercase();
     let mut list = Vec::new();
     for (s, source) in app.software.sources.iter().enumerate() {
@@ -422,6 +433,49 @@ fn visible(app: &App) -> Vec<(usize, usize)> {
     }
     // The app's own list first, then by title.
     list.sort_by_cached_key(|(s, e)| (*s != 0, app.software.sources[*s].entries[*e].title.to_lowercase()));
+    if app.software.filter.is_some() {
+        return list.into_iter().map(|x| vec![x]).collect();
+    }
+    // All sources: one card for a title several of them carry (or one carries in versions),
+    // the first source's in front.
+    let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (s, e) in list {
+        let name = same_name(&app.software.sources[s].entries[e].title);
+        match by_name.get(&name) {
+            Some(&i) => groups[i].push((s, e)),
+            None => {
+                by_name.insert(name, groups.len());
+                groups.push(vec![(s, e)]);
+            }
+        }
+    }
+    groups
+}
+
+/// A title as it compares with the same title elsewhere: letters and digits only, lower case,
+/// a leading or trailing "the" left out.
+fn same_name(title: &str) -> String {
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let words: Vec<&String> = words.iter().enumerate().filter(|(i, w)| !(w.as_str() == "the" && (*i == 0 || *i + 1 == words.len()))).map(|(_, w)| w).collect();
+    words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join("")
+}
+
+/// The other versions of the title shown: same name, in any source.
+fn versions(app: &App, s: usize, e: usize) -> Vec<(usize, usize)> {
+    let name = same_name(&app.software.sources[s].entries[e].title);
+    let mut list = Vec::new();
+    for (si, source) in app.software.sources.iter().enumerate() {
+        for (ei, entry) in source.entries.iter().enumerate() {
+            if (si, ei) != (s, e) && same_name(&entry.title) == name {
+                list.push((si, ei));
+            }
+        }
+    }
     list
 }
 
@@ -496,7 +550,16 @@ fn meta(entry: &Entry) -> String {
     [year.as_deref(), Some(entry.author.as_str()).filter(|a| !a.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-fn card(app: &mut App, cx: &mut Cx, s: usize, e: usize) -> Build<SkiaShape> {
+fn card(app: &mut App, cx: &mut Cx, group: &[(usize, usize)]) -> Build<SkiaShape> {
+    let (s, e) = group[0];
+    let count = group.len();
+    let mut places: Vec<String> = Vec::new();
+    for (gs, _) in group {
+        let name = &app.software.sources[*gs].name;
+        if !places.contains(name) {
+            places.push(name.clone());
+        }
+    }
     let mut image = Handle::<SkiaImage>::default();
     let picture = SkiaImage::new(String::new()).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION).assign(&mut image);
     let address = app.software.sources[s].resolve(&app.software.sources[s].entries[e].screenshot);
@@ -504,7 +567,8 @@ fn card(app: &mut App, cx: &mut Cx, s: usize, e: usize) -> Build<SkiaShape> {
     let picture = picture.source(shown);
     let source = &app.software.sources[s];
     let entry = &source.entries[e];
-    let label = format!("{}, {}. {}", entry.title, meta(entry), entry.kind);
+    let versions = if count > 1 { format!(". {count} versions, from {}", places.join(", ")) } else { String::new() };
+    let label = format!("{}, {}. {}{versions}", entry.title, meta(entry), entry.kind);
     SkiaShape::new()
         .corner_radius(10)
         .background_color(Color::new(CARD))
@@ -522,6 +586,7 @@ fn card(app: &mut App, cx: &mut Cx, s: usize, e: usize) -> Build<SkiaShape> {
             SkiaLayer::new().width_request(240).height_request(175).children((
                 picture,
                 chip(&entry.kind).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
+                chip(&if count > 1 { format!("×{count}") } else { String::new() }).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Start).margin(8),
             )),
             SkiaLabel::new(entry.title.clone()).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((4, 2, 4, 0)).accessibility_role(Aria::PRESENTATION),
             SkiaLabel::new(meta(entry)).font_size(12).text_color(Color::new(MUTED)).max_lines(1).margin((4, 0, 4, 4)).accessibility_role(Aria::PRESENTATION),
@@ -554,6 +619,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
     app.tools.view = None;
     app.software.page = Some(Page::List);
     app.software.grid_shown = None;
+    app.software.limit = PAGE_SIZE;
     app.software.filter_shown = None;
     let mut filters: Vec<Option<usize>> = vec![None];
     filters.extend((0..app.software.sources.len()).map(Some));
@@ -593,7 +659,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 .into()
         })
         .collect();
-    page(vec![
+    let rows: Vec<Detached> = vec![
         SkiaRow::new()
             .spacing(10)
             .fill_x()
@@ -618,12 +684,21 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             ))
             .into(),
         SkiaWrap::new().spacing(14).fill_x().accessibility_role(Aria::LIST).accessibility_label("Software").assign(&mut app.software.grid).into(),
-        button("Show more", "Shows the next titles", |app: &mut App, _cx| app.software.limit += PAGE_SIZE)
-            .horizontal_options(LayoutOptions::Center)
-            .is_visible(false)
-            .assign(&mut app.software.more)
-            .into(),
-    ])
+    ];
+    SkiaScroll::new()
+        .fill()
+        .background_color(Color::new(tools::PAGE))
+        // A thin bar that shows while the list moves and fades a second after; the mouse can drag it.
+        .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
+        .load_more_offset(LOAD_MORE_OFFSET)
+        // The next page joins on the frame (`tick`); the scroll asks again once the content grew
+        // when the end is still near, so a short list fills the window by itself.
+        .on_load_more(|_me, app: &mut App, _cx| {
+            if app.software.in_grid >= app.software.limit && app.software.limit < app.software.groups.len() {
+                app.software.limit += PAGE_SIZE;
+            }
+        })
+        .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(1100).children(rows))
 }
 
 fn item_page(app: &mut App) -> Build<SkiaScroll> {
@@ -660,6 +735,26 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     details.push(SkiaLabel::new("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.software.status).into());
     // CPC-Power: its disks, and the site's download check once one is picked.
     details.push(SkiaStack::new().spacing(8).fill_x().assign(&mut app.software.extra).into());
+    let (s0, e0) = app.software.item.unwrap_or((0, 0));
+    let others = versions(app, s0, e0);
+    if !others.is_empty() {
+        details.push(SkiaLabel::new("Other versions").font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING).into());
+        for (s, e) in others {
+            let source = &app.software.sources[s];
+            let entry = &source.entries[e];
+            let text = [source.name.clone(), meta(entry)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+            details.push(
+                SkiaRow::new()
+                    .spacing(8)
+                    .fill_x()
+                    .children((
+                        button("Open", "Shows this version", move |app: &mut App, cx| show_item(app, cx, s, e)).accessibility_label(format!("Open {text}")),
+                        SkiaLabel::new(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).max_lines(1),
+                    ))
+                    .into(),
+            );
+        }
+    }
     page(vec![
         SkiaWrap::new()
             .spacing(24)
@@ -1179,6 +1274,39 @@ mod tests {
         run_ms(&mut h, 100.0);
         assert!(h.ui.state.software.waiting.is_empty() && h.ui.state.software.in_flight == 0, "nothing fetched again");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_list_groups_versions_and_loads_more_near_its_end() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        // 130 titles, "3D Voicechess" three times (versions of one game).
+        let mut docs: Vec<String> = (0..127).map(|i| format!(r#"{{"identifier":"g{i:03}","title":"Game {i:03} (1986)(Someone)"}}"#)).collect();
+        for (i, flags) in ["", "[a]", "[cr X]"].iter().enumerate() {
+            docs.push(format!(r#"{{"identifier":"v{i}","title":"3D Voicechess (1985)(Rainbird){flags}"}}"#));
+        }
+        let page = format!(r#"{{"response":{{"numFound":130,"docs":[{}]}}}}"#, docs.join(","));
+        h.ui.asset(1 << 20, page.into_bytes());
+        run_ms(&mut h, 200.0);
+        let grid = h.ui.state.software.grid;
+        // 5 + 127 + 1 group: 133 titles; a page of 60 first.
+        assert_eq!(h.ui.state.software.groups.len(), 133);
+        assert_eq!(h.ui.tree.children(grid).len(), 60);
+        let chess = h.ui.state.software.groups.iter().find(|g| g.len() > 1).unwrap();
+        assert_eq!(chess.len(), 3, "the three versions are one card");
+        // Scrolled to its end: the next pages join, the cards already there stay.
+        let first = h.ui.tree.children(grid)[0];
+        for _ in 0..40 {
+            h.wheel(550.0, 500.0, -10.0);
+            run_ms(&mut h, 50.0);
+        }
+        assert!(h.ui.tree.children(grid).len() > 60, "more cards near the end: {}", h.ui.tree.children(grid).len());
+        assert_eq!(h.ui.tree.children(grid)[0], first, "appended, not built again");
+        // One source alone shows every version.
+        h.ui.state.software.filter = Some(1);
+        run_ms(&mut h, 100.0);
+        assert_eq!(h.ui.state.software.groups.len(), 130);
+        shot(&mut h, "software_more");
     }
 
     /// RONALD_SOFTWARE_ZIP=<the Traxtor ZIP as its author serves it>: Play unpacks it, puts the
