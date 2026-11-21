@@ -1446,7 +1446,7 @@ fn send_check(app: &mut App, cx: &mut Cx) {
             return;
         }
         app.software.check = Some(remote::check_answer(app.software.cookie.clone(), letters));
-        status(app, cx, "Checking the letters…");
+        status(app, cx, "Checking the letters; the download starts a few seconds after…");
     }
     #[cfg(target_os = "emscripten")]
     let _ = (app, cx);

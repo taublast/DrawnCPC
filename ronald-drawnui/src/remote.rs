@@ -647,20 +647,50 @@ pub fn check_start(num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
     rx
 }
 
-/// Sends the letters typed for the download check, on a thread.
+/// What the site answers to the letters: the file (a DSK, or a ZIP holding one), a page that
+/// starts the download in a few seconds, or the check again (the letters were wrong).
+#[derive(Debug, PartialEq)]
+pub enum CheckReply {
+    File,
+    StartsSoon,
+    Wrong,
+}
+
+pub fn check_reply(body: &[u8]) -> CheckReply {
+    if body.starts_with(b"PK") || body.starts_with(b"MV - CPC") || body.starts_with(b"EXTENDED") {
+        return CheckReply::File;
+    }
+    if String::from_utf8_lossy(body).contains("DOWNLOAD start") {
+        return CheckReply::StartsSoon;
+    }
+    CheckReply::Wrong
+}
+
+/// Sends the letters typed for the download check, on a thread. Right letters answer with a page
+/// that refreshes after 5 seconds, as a browser would; the same address asked again in the
+/// checked session gives the file.
 #[cfg(not(target_os = "emscripten"))]
 pub fn check_answer(cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let run = || -> Result<Check, String> {
-            let mut response = ureq::post(format!("{CPC_POWER}extraZipDownloadPart.php?test=1"))
+            let url = format!("{CPC_POWER}extraZipDownloadPart.php?test=1");
+            let mut response = ureq::post(&url)
                 .header("User-Agent", "Mozilla/5.0 DrawnCPC")
                 .header("Accept-Language", "en")
                 .header("Cookie", &cookie)
                 .send_form([("visualkey", letters.as_str())])
                 .map_err(|e| e.to_string())?;
-            let body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
-            Ok(if body.starts_with(b"PK") { Check::Disk(body) } else { Check::Wrong })
+            let mut body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
+            if check_reply(&body) == CheckReply::StartsSoon {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                body = agent_get(&url, Some(&cookie))?.1;
+            }
+            Ok(match check_reply(&body) {
+                CheckReply::File => Check::Disk(body),
+                CheckReply::StartsSoon => Check::Failed("the site did not start the download".into()),
+                CheckReply::Wrong => Check::Wrong,
+            })
         };
         let _ = tx.send(run().unwrap_or_else(Check::Failed));
     });
@@ -783,6 +813,11 @@ mod tests {
         let detail = "<div class='soustitre'>- DESCRIPTION -</div><div class=\"paragraphe\">#PIRATE est une Compilation<br />de Logiciels Divers...</div><p>x</p><script type=\"text/javascript\">var origL=384; function ZoomOui(monID) {}</script>";
         assert_eq!(cpc_power_description(detail), "#PIRATE est une Compilation\nde Logiciels Divers...");
         assert_eq!(html_text("a<script>var x = 1;</script>b<style>p {}</style>c"), "a b c");
+        // The download check's answers.
+        assert_eq!(check_reply(b"EXTENDED CPC DSK File\r\nDisk-Info\r\n"), CheckReply::File);
+        assert_eq!(check_reply(b"PK\x03\x04"), CheckReply::File);
+        assert_eq!(check_reply(b"<html><head><meta http-equiv=\"refresh\" content=\"5\"></head><body>DOWNLOAD start in 5 seconds</body></html>"), CheckReply::StartsSoon);
+        assert_eq!(check_reply(b"<form name=\"fuckspam\"><input name=\"visualkey\" /></form>"), CheckReply::Wrong);
         let dumps = "<a href=\"#\" onClick=\"popup_download_part(1009,10,0);return false;\"><img /></a> Green Beret (UK) (1986) [Original].dsk<br /> <a onClick=\"popup_download_part(1009,20,0);return false;\"><img /></a> Green Beret (Face A).cdt<br />";
         let list = cpc_power_dumps(1009, dumps);
         assert_eq!(list.len(), 1);
