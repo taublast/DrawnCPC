@@ -39,6 +39,13 @@ pub enum Action {
     TuneDriveSound,
     ToggleFreeze,
     HexEditor,
+    Debugger,
+    Crtc,
+    GateArray,
+    Fdc,
+    StepInto,
+    StepOver,
+    StepOut,
     Disassemble,
     Listing,
 }
@@ -103,13 +110,23 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             Entry::Separator,
             line("Assign keys…", "", Action::AssignJoystick),
         ],
-        // Stop the CPC first, then the memory, the code in it and the program.
+        // Stop and step the CPC first; then the debugger, the memory, the code in it and the
+        // program; the chips last (emulator and demo work).
         TOOLS_MENU => vec![
             Entry::Line { text: "Freeze".into(), shortcut: "F8", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
             Entry::Separator,
+            line("Step into", "F7", Action::StepInto),
+            line("Step over", "F6", Action::StepOver),
+            line("Step out", "Shift+F7", Action::StepOut),
+            Entry::Separator,
+            line("Debugger…", "", Action::Debugger),
             line("Hex editor…", "", Action::HexEditor),
             line("Disassemble…", "", Action::Disassemble),
             line("Listing…", "", Action::Listing),
+            Entry::Separator,
+            line("CRTC…", "", Action::Crtc),
+            line("Gate Array…", "", Action::GateArray),
+            line("Disk controller…", "", Action::Fdc),
         ],
         // The two sounds, then fine-tuning the drive.
         _ => vec![

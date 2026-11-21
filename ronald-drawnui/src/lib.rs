@@ -2,6 +2,7 @@
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
 mod basic;
+mod debugger;
 mod disk_start;
 mod drive_sound;
 mod hexedit;
@@ -141,6 +142,8 @@ pub struct App {
     tools: tools::Tools,
     /// The CPC, with the tool screens over it.
     shell: Handle<SkiaShell>,
+    /// The debugger screens' state.
+    debugger: debugger::Debugger,
     /// The window is in the background (phones): no sound.
     hidden: bool,
 }
@@ -174,6 +177,7 @@ impl App {
             drive_test: None,
             tools: tools::Tools::default(),
             shell: Handle::default(),
+            debugger: debugger::Debugger::default(),
             hidden: false,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
@@ -343,10 +347,14 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         steps = app.sound.pace(steps);
     }
     let mut disk_busy = None;
+    let mut breakpoint = false;
     for _ in 0..steps {
+        if breakpoint {
+            break;
+        }
         app.typer.step(&mut app.driver);
         let mut sink = app.sound.sink();
-        app.driver.step(STEP_US as usize, &mut app.video, &mut sink);
+        breakpoint = app.driver.step(STEP_US as usize, &mut app.video, &mut sink);
         // Lit for a frame in which the controller ran a command: it flickers with the commands as
         // the real LED does. Taken every step, so a command never lights the next frame too.
         let active = app.driver.take_disk_activity();
@@ -367,6 +375,9 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     if !app.tools.frozen {
         app.sound.stepped();
+    }
+    if breakpoint {
+        debugger::stopped(app, cx);
     }
     tools::tick(app, cx);
 
@@ -555,6 +566,13 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             tools::set_frozen(app, cx, frozen);
         }
         Action::HexEditor => tools::open(app, cx, tools::View::Memory),
+        Action::Debugger => tools::open(app, cx, tools::View::Cpu),
+        Action::Crtc => tools::open(app, cx, tools::View::Crtc),
+        Action::GateArray => tools::open(app, cx, tools::View::GateArray),
+        Action::Fdc => tools::open(app, cx, tools::View::Fdc),
+        Action::StepInto => debugger::step(app, cx, debugger::Step::Into),
+        Action::StepOver => debugger::step(app, cx, debugger::Step::Over),
+        Action::StepOut => debugger::step(app, cx, debugger::Step::Out),
         Action::Disassemble => tools::open(app, cx, tools::View::Code),
         Action::Listing => tools::open(app, cx, tools::View::Listing),
     }
@@ -666,7 +684,7 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
-        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || tools::escape(app, event, cx))
+        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || debugger::key(app, event, cx) || tools::escape(app, event, cx))
         .on_key_up(|app: &mut App, event, cx| menu::key(app, event, cx))
         .on_popup_window_closed(|app: &mut App, id, cx| {
             menu::popup_closed(app, id, cx);

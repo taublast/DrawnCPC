@@ -17,7 +17,9 @@ pub const NAV: u32 = 0xFF1A1D27;
 const EDGE: u32 = 0xFF3B4256;
 const TEXT: u32 = 0xFFE7EAF3;
 const MUTED: u32 = 0xFF9AA1B5;
-const ACCENT: u32 = 0xFF6EA8FE;
+pub(crate) const ACCENT: u32 = 0xFF6EA8FE;
+const SELECTED: u32 = 0xFF1E3A66;
+const HOVER_ROW: u32 = 0xFF2B3042;
 const BUTTON: u32 = 0xFF2B3042;
 const FIELD: u32 = 0xFF1A1D27;
 const BADGE: u32 = 0xE61E3A66;
@@ -28,13 +30,50 @@ const CODE_LINES: usize = 20;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum View {
+    /// The debugger: registers, stepping, breakpoints.
+    Cpu,
     Memory,
     Code,
     Listing,
+    Crtc,
+    GateArray,
+    Fdc,
 }
 
 /// Each tool's screen: its route and title.
-const ROUTES: [(View, &str, &str); 3] = [(View::Memory, "hex", "Hex editor"), (View::Code, "code", "Disassembly"), (View::Listing, "listing", "BASIC listing")];
+const ROUTES: [(View, &str, &str); 7] = [
+    (View::Cpu, "debugger", "Debugger"),
+    (View::Memory, "hex", "Hex editor"),
+    (View::Code, "code", "Disassembly"),
+    (View::Listing, "listing", "BASIC listing"),
+    (View::Crtc, "crtc", "CRTC"),
+    (View::GateArray, "gate-array", "Gate Array"),
+    (View::Fdc, "fdc", "Disk controller"),
+];
+
+/// What the hex editor shows: RAM (which it edits), memory as the CPU reads it (ROMs over RAM),
+/// the 6128's extra 64 KB, or one ROM.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Source {
+    #[default]
+    Ram,
+    Cpu,
+    Extended,
+    LowerRom,
+    UpperRom(u8),
+}
+
+fn source_name(source: Source) -> String {
+    match source {
+        Source::Ram => "RAM".into(),
+        Source::Cpu => "As the CPU reads it".into(),
+        Source::Extended => "Extra 64K".into(),
+        Source::LowerRom => "Lower ROM".into(),
+        Source::UpperRom(0) => "BASIC ROM".into(),
+        Source::UpperRom(7) => "AMSDOS ROM".into(),
+        Source::UpperRom(n) => format!("ROM {n}"),
+    }
+}
 
 #[derive(Default)]
 pub struct Tools {
@@ -48,7 +87,15 @@ pub struct Tools {
     body: Handle<SkiaLabel>,
     /// The body's text now, to set it only when it changes.
     shown: String,
-    grid: Handle<HexGrid>,
+    pub(crate) grid: Handle<HexGrid>,
+    pub source: Source,
+    pub(crate) sources: Vec<(Source, Handle<SkiaButton>)>,
+    paging: Handle<SkiaLabel>,
+    paging_shown: String,
+    /// The disassembly's lines: their labels, and the address and text each shows.
+    code_rows: Vec<Handle<SkiaLabel>>,
+    code_lines: Vec<(u16, String)>,
+    badge_label: Handle<SkiaLabel>,
     /// Where the hex editor's view started last frame: it scrolled when that changes.
     grid_start: u16,
     note: Handle<SkiaLabel>,
@@ -57,7 +104,7 @@ pub struct Tools {
 }
 
 /// A hex number as people type it on a CPC or a PC: &C000, #C000, $C000, 0xC000 or C000.
-fn parse_hex(text: &str) -> Option<u32> {
+pub(crate) fn parse_hex(text: &str) -> Option<u32> {
     let text = text.trim();
     let digits = text
         .strip_prefix('&')
@@ -70,7 +117,7 @@ fn parse_hex(text: &str) -> Option<u32> {
 }
 
 /// Columns: a label folds runs of spaces into one, no-break spaces keep them.
-const GAP: char = '\u{A0}';
+pub(crate) const GAP: char = '\u{A0}';
 
 /// An instruction as CPC assemblers write it: upper case, hex as &, the operands in a column.
 fn assembler(instruction: &str) -> String {
@@ -85,19 +132,35 @@ fn program_counter(app: &mut App) -> u16 {
     app.driver.debug_view().cpu.register_pc
 }
 
-fn code_text(app: &mut App) -> String {
+/// The disassembly's lines: ● a breakpoint, ▶ where the CPC stands while frozen.
+fn code_lines(app: &mut App) -> Vec<(u16, String)> {
     let pc = app.tools.frozen.then(|| program_counter(app));
+    let breakpoints = crate::debugger::pc_breakpoints(app);
     let mut code = app.driver.disassemble(app.tools.address, CODE_LINES);
     // The core puts the instruction run last before the ones asked for.
     let extra = code.len().saturating_sub(CODE_LINES);
     code.drain(..extra);
     code.iter()
         .map(|i| {
-            let mark = if Some(i.address) == pc { '>' } else { GAP };
-            format!("{mark}{GAP}{:04X}{GAP}{GAP}{}", i.address, assembler(&i.instruction.to_string()))
+            let stop = if breakpoints.contains(&i.address) { '●' } else { GAP };
+            let mark = if Some(i.address) == pc { '▶' } else { GAP };
+            (i.address, format!("{stop}{mark}{GAP}{:04X}{GAP}{GAP}{}", i.address, assembler(&i.instruction.to_string())))
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
+}
+
+/// The disassembly follows the CPC: each line set when its text changes.
+fn code_tick(app: &mut App, cx: &mut Cx) {
+    let lines = code_lines(app);
+    for (i, line) in lines.iter().enumerate() {
+        if app.tools.code_lines.get(i) != Some(line)
+            && let Some(mut label) = app.tools.code_rows.get(i).and_then(|h| cx.get_mut(*h))
+        {
+            label.set_text(line.1.clone());
+        }
+    }
+    app.tools.shown = lines.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n");
+    app.tools.code_lines = lines;
 }
 
 fn listing_text(app: &mut App) -> String {
@@ -108,11 +171,8 @@ fn listing_text(app: &mut App) -> String {
 }
 
 /// The body's text as the CPC is now; the listing only when asked (`Refresh`).
-fn body_text(app: &mut App) -> Option<String> {
-    match app.tools.view? {
-        View::Code => Some(code_text(app)),
-        View::Memory | View::Listing => None,
-    }
+fn body_text(_app: &mut App) -> Option<String> {
+    None
 }
 
 fn set_body(app: &mut App, cx: &mut Cx, text: String) {
@@ -124,7 +184,7 @@ fn set_body(app: &mut App, cx: &mut Cx, text: String) {
     }
 }
 
-fn set_note(app: &App, cx: &mut Cx, text: &str) {
+pub(crate) fn set_note(app: &App, cx: &mut Cx, text: &str) {
     if let Some(mut note) = cx.get_mut(app.tools.note) {
         note.set_text(text.to_owned());
         note.set_is_visible(true);
@@ -133,10 +193,11 @@ fn set_note(app: &App, cx: &mut Cx, text: &str) {
 
 /// Every frame: the open view follows the CPC (memory and code change as it runs).
 pub fn tick(app: &mut App, cx: &mut Cx) {
-    if app.tools.view == Some(View::Memory) {
-        hex_tick(app, cx);
-    } else if let Some(text) = body_text(app) {
-        set_body(app, cx, text);
+    match app.tools.view {
+        Some(View::Memory) => hex_tick(app, cx),
+        Some(View::Code) => code_tick(app, cx),
+        Some(View::Listing) | None => {}
+        Some(view) => crate::debugger::tick(app, cx, view),
     }
 }
 
@@ -149,10 +210,33 @@ fn hex_tick(app: &mut App, cx: &mut Cx) {
         app.driver.poke(address, value);
     }
     let start = g.start;
-    let bytes: Vec<u8> = (0..crate::hexedit::ROWS * 16).map(|i| app.driver.peek(start.wrapping_add(i))).collect();
-    let changed = bytes != g.bytes;
+    let count = crate::hexedit::ROWS * 16;
+    let (bytes, rom, paging): (Vec<u8>, Vec<bool>, String) = match app.tools.source {
+        Source::Ram => ((0..count).map(|i| app.driver.peek(start.wrapping_add(i))).collect(), vec![false; count as usize], paging_text(app)),
+        source => {
+            let paging = paging_text(app);
+            let m = &app.driver.debug_view().memory;
+            let empty = Vec::new();
+            let data = match source {
+                Source::Cpu => &m.composite_rom_ram,
+                Source::Extended => &m.extended_ram,
+                Source::LowerRom => &m.lower_rom,
+                Source::UpperRom(n) => m.upper_roms.get(&n).unwrap_or(&empty),
+                Source::Ram => unreachable!(),
+            };
+            let at = |a: u16| if data.is_empty() { 0 } else { data[a as usize % data.len()] };
+            let from_rom = |a: u16| match source {
+                Source::Cpu => (a < 0x4000 && m.lower_rom_enabled) || (a >= 0xC000 && m.upper_rom_enabled),
+                _ => source != Source::Extended,
+            };
+            let addresses: Vec<u16> = (0..count).map(|i| start.wrapping_add(i)).collect();
+            (addresses.iter().map(|a| at(*a)).collect(), addresses.iter().map(|a| from_rom(*a)).collect(), paging)
+        }
+    };
+    let changed = bytes != g.bytes || rom != g.rom;
     if changed {
         g.bytes = bytes;
+        g.rom = rom;
     }
     let description = g.describe();
     if changed {
@@ -160,6 +244,12 @@ fn hex_tick(app: &mut App, cx: &mut Cx) {
     }
     grid.set_accessibility_label(description);
     drop(grid);
+    if paging != app.tools.paging_shown
+        && let Some(mut label) = cx.get_mut(app.tools.paging)
+    {
+        label.set_text(paging.clone());
+        app.tools.paging_shown = paging;
+    }
     if start != app.tools.grid_start {
         app.tools.grid_start = start;
         app.tools.address = start;
@@ -169,10 +259,91 @@ fn hex_tick(app: &mut App, cx: &mut Cx) {
     }
 }
 
+/// Which ROMs and RAM banks the CPU sees now.
+fn paging_text(app: &mut App) -> String {
+    let m = &app.driver.debug_view().memory;
+    let upper = if m.upper_rom_enabled { format!("ROM {} on", m.selected_upper_rom) } else { "off".into() };
+    format!(
+        "Now: lower ROM {}, upper {upper}, RAM configuration {} (bank {}). ROM bytes show in amber.",
+        if m.lower_rom_enabled { "on" } else { "off" },
+        m.extended_ram_config,
+        m.extended_ram_bank
+    )
+}
+
+/// The hex editor shows `source`; only RAM can be typed into.
+fn set_source(app: &mut App, cx: &mut Cx, source: Source) {
+    app.tools.source = source;
+    if let Some(mut grid) = cx.get_mut(app.tools.grid) {
+        grid.control_mut().read_only = source != Source::Ram;
+        grid.mark(Dirty::DRAW);
+    }
+    for (s, handle) in app.tools.sources.clone() {
+        if let Some(mut b) = cx.get_mut(handle) {
+            b.set_background_color(Color::new(if s == source { SELECTED } else { BUTTON }));
+            b.set_stroke_color(if s == source { Color::new(ACCENT) } else { Color::TRANSPARENT });
+            b.set_accessibility_is_pressed(Some(s == source));
+        }
+    }
+    tick(app, cx);
+}
+
+/// The source buttons over the hex editor, the one shown lit.
+fn source_row(app: &mut App) -> Build<SkiaLayout> {
+    let mut sources = vec![Source::Ram, Source::Cpu, Source::Extended, Source::LowerRom];
+    let mut uppers: Vec<u8> = app.driver.debug_view().memory.upper_roms.keys().copied().collect();
+    uppers.sort();
+    sources.extend(uppers.into_iter().map(Source::UpperRom));
+    let current = app.tools.source;
+    app.tools.sources = sources.iter().map(|s| (*s, Handle::default())).collect();
+    let buttons: Vec<Detached> = app
+        .tools
+        .sources
+        .iter_mut()
+        .map(|(source, handle)| {
+            let source = *source;
+            let on = source == current;
+            SkiaButton::new(source_name(source))
+                .font_size(13)
+                .text_color(Color::new(TEXT))
+                .background_color(Color::new(if on { SELECTED } else { BUTTON }))
+                .stroke_color(if on { Color::new(ACCENT) } else { Color::TRANSPARENT })
+                .stroke_width(1)
+                .corner_radius(6)
+                .height_request(30)
+                .padding((12, 0))
+                .accessibility_role(Aria::RADIO)
+                .accessibility_is_pressed(Some(on))
+                .on_hovered(move |me, app: &mut App, _cx, hover| {
+                    let on = app.tools.source == source;
+                    me.set_background_color(Color::new(if on { SELECTED } else if hover { BUTTON_HOVER } else { BUTTON }));
+                })
+                .on_tapped(move |_me, app: &mut App, cx| set_source(app, cx, source))
+                .assign(handle)
+                .into()
+        })
+        .collect();
+    SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label("Memory to show").children(buttons)
+}
+
+/// The badge over the CPC screen: frozen, or where a breakpoint stopped it.
+pub fn badge_text(app: &mut App, cx: &mut Cx) {
+    let text = match &app.debugger.stopped {
+        Some(_) => format!("Stopped at &{:04X} · F8 resumes", program_counter(app)),
+        None => "Frozen · F8 resumes".to_owned(),
+    };
+    if let Some(mut label) = cx.get_mut(app.tools.badge_label) {
+        label.set_text(text);
+    }
+}
+
 /// Freeze on or off: the CPC stops where it is, the sound with it; keys held let go.
 pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
     app.release_all();
     app.tools.frozen = frozen;
+    if !frozen {
+        app.debugger.stopped = None;
+    }
     app.pending_us = 0.0;
     app.apply_paused();
     if let Some(mut badge) = cx.get_mut(app.tools.badge) {
@@ -186,6 +357,7 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
         let pc = program_counter(app);
         show_address(app, cx, pc);
     }
+    badge_text(app, cx);
 }
 
 fn freeze_text(frozen: bool) -> &'static str {
@@ -218,11 +390,11 @@ pub fn badge(app: &mut App) -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Start)
         .is_visible(false)
         .accessibility_live(Aria::LIVE_POLITE)
-        .children(SkiaLabel::new("Frozen · F8 resumes").font_size(13).text_color(Color::new(TEXT)))
+        .children(SkiaLabel::new("Frozen · F8 resumes").font_size(13).text_color(Color::new(TEXT)).assign(&mut app.tools.badge_label))
         .assign(&mut app.tools.badge)
 }
 
-fn button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaButton> {
+pub(crate) fn button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaButton> {
     SkiaButton::new(text)
         .font_size(13)
         .text_color(Color::new(TEXT))
@@ -236,7 +408,7 @@ fn button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'static) -> 
         .on_tapped(move |_me, app: &mut App, cx| run(app, cx))
 }
 
-fn field(text: String, label: &str, width: f32) -> Build<SkiaEditor> {
+pub(crate) fn field(text: String, label: &str, width: f32) -> Build<SkiaEditor> {
     SkiaEditor::new()
         .text(text)
         .accessibility_label(label)
@@ -252,7 +424,7 @@ fn field(text: String, label: &str, width: f32) -> Build<SkiaEditor> {
         .corner_radius(6)
 }
 
-fn caption(text: &str) -> Build<SkiaLabel> {
+pub(crate) fn caption(text: &str) -> Build<SkiaLabel> {
     SkiaLabel::new(text).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION)
 }
 
@@ -327,8 +499,12 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| title);
     let hint = match view {
         View::Memory => "Click a byte or use the arrows, then type hex digits to change it; Tab switches to the text. Changed bytes show in blue.",
-        View::Code => "Z80 code from the address. > marks where the CPC stands while frozen. The mouse wheel scrolls.",
+        View::Code => "Click a line to set or clear a breakpoint (●). ▶ marks where the CPC stands while frozen. The mouse wheel scrolls.",
         View::Listing => "The program in memory, protected or not.",
+        View::Cpu => "The Z80's registers. Step while frozen; the CPC stops by itself at a breakpoint.",
+        View::Crtc => "The video chip: its 18 registers, where it is in the frame, its signals.",
+        View::GateArray => "Screen mode, the inks and the interrupts the Gate Array makes.",
+        View::Fdc => "The disk controller: its phase, the command it runs and its bytes.",
     };
     let text = match view {
         View::Listing => listing_text(app),
@@ -354,9 +530,13 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     )))];
     match view {
         View::Memory => {
+            rows.push(Detached::from(source_row(app)));
+            app.tools.paging_shown = paging_text(app);
+            rows.push(Detached::from(caption(&app.tools.paging_shown.clone()).fill_x().assign(&mut app.tools.paging)));
             rows.push(Detached::from(address_row(app, None)));
             app.tools.grid_start = app.tools.address;
-            rows.push(Detached::from(HexGrid::new(app.tools.address).assign(&mut app.tools.grid)));
+            let read_only = app.tools.source != Source::Ram;
+            rows.push(Detached::from(HexGrid::new(app.tools.address, read_only).assign(&mut app.tools.grid)));
         }
         View::Code => {
             rows.push(Detached::from(address_row(
@@ -366,8 +546,37 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
                     show_address(app, cx, pc);
                 })),
             )));
-            rows.push(Detached::from(body.consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g))));
+            app.tools.code_lines = code_lines(app);
+            app.tools.code_rows = vec![Handle::default(); CODE_LINES];
+            let lines: Vec<Detached> = app
+                .tools
+                .code_rows
+                .iter_mut()
+                .enumerate()
+                .map(|(i, handle)| {
+                    let text = app.tools.code_lines.get(i).map(|(_, t)| t.clone()).unwrap_or_default();
+                    SkiaLabel::new(text)
+                        .font_family(MONO)
+                        .font_size(14)
+                        .padding((4, 2))
+                        .text_color(Color::new(TEXT))
+                        .fill_x()
+                        .accessibility_role(Aria::BUTTON)
+                        .accessibility_hint("Sets or clears a breakpoint on this instruction")
+                        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(HOVER_ROW) } else { Color::TRANSPARENT }))
+                        .on_tapped(move |_me, app: &mut App, cx| {
+                            if let Some((address, _)) = app.tools.code_lines.get(i).cloned() {
+                                crate::debugger::toggle_pc_breakpoint(app, address);
+                                code_tick(app, cx);
+                            }
+                        })
+                        .assign(handle)
+                        .into()
+                })
+                .collect();
+            rows.push(Detached::from(SkiaStack::new().spacing(0).fill_x().children(lines).consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g))));
         }
+        view @ (View::Cpu | View::Crtc | View::GateArray | View::Fdc) => rows.extend(crate::debugger::rows(app, view)),
         View::Listing => {
             rows.push(Detached::from(SkiaRow::new().spacing(8).children((
                 button("Copy", "Puts the listing on the clipboard", |app: &mut App, cx| {
@@ -424,7 +633,7 @@ mod tests {
         run_ms(h, 500.0);
     }
 
-    /// Runs line `item` of the Tools menu: 0 Freeze, 1 Hex editor, 2 Disassemble, 3 Listing.
+    /// Runs line `item` of the Tools menu: 0 Freeze, 5 Hex editor, 6 Disassemble, 7 Listing.
     fn act(h: &mut drawnui::testing::Headless<App>, item: usize) {
         click(h, h.ui.state.menu.titles[crate::menu::TOOLS_MENU]);
         click(h, h.ui.state.menu.items[item]);
@@ -451,7 +660,7 @@ mod tests {
         // RUN turns the GOTO targets into line addresses: still listed as numbers.
         type_lines(&mut h, &["run"]);
         assert_eq!(listing_text(&mut h.ui.state), expected);
-        act(&mut h, 3);
+        act(&mut h, 7);
         shot(&mut h, "tools_listing");
     }
 
@@ -465,7 +674,7 @@ mod tests {
         assert_eq!(format!("{:?}", h.ui.state.driver.debug_view().master_clock), clock);
 
         h.ui.state.tools.address = 0x4000;
-        act(&mut h, 1);
+        act(&mut h, 5);
         let grid = h.ui.state.tools.grid;
         assert_eq!(h.ui.focused(), Some(ControlId::from(grid)), "the hex editor did not take the keyboard");
         // Two digits a byte, the cursor moving on; Tab, then text.
@@ -483,9 +692,9 @@ mod tests {
         shot(&mut h, "tools_memory");
 
         // Another tool from the menu takes the screen's place.
-        act(&mut h, 2);
+        act(&mut h, 6);
         assert!(h.ui.state.tools.view == Some(View::Code));
-        assert!(h.ui.state.tools.shown.starts_with('>'), "{}", h.ui.state.tools.shown);
+        assert!(h.ui.state.tools.shown.lines().next().is_some_and(|l| l.contains('▶')), "{}", h.ui.state.tools.shown);
         shot(&mut h, "tools_code");
 
         act(&mut h, 0);

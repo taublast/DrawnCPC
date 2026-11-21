@@ -40,3 +40,9 @@ Found while building the first version; none of it blocks the main path.
   Escape goes back to the CPC.
 - Tools: Listing is checked against the 6128 BASIC ROM; a 464 ROM needs its own keyword table
   check when the 464 comes.
+- Debugger: registers and flags are shown, not editable (ronald-core has no register write yet;
+  a core branch would add one). The R register reads 0: ronald-core does not count it.
+- Debugger: while any breakpoint exists the core records its debug events, about twice the
+  emulation work (1.5 to 2.9 ms per 20 ms frame, measured release, 2026-11-21); none without one.
+- Debugger: the debugger, chip and hex editor (non-RAM views) screens read the core's full debug
+  snapshot once a frame while they show (memory copies of about 300 KB).

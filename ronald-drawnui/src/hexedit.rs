@@ -26,12 +26,16 @@ const MUTED: u32 = 0xFF9AA1B5;
 const ACCENT: u32 = 0xFF6EA8FE;
 const CURSOR: u32 = 0xFF1E3A66;
 const HOVER: u32 = 0xFF2B3042;
+const ROM: u32 = 0xFFE0B060;
 
 pub struct HexGrid {
     /// The first address shown.
     pub start: u16,
-    /// The bytes from `start` on, as the app read them.
+    /// The bytes from `start` on, as the app read them, and which of them come from a ROM.
     pub bytes: Vec<u8>,
+    pub rom: Vec<bool>,
+    /// A ROM or the CPU's view shows: nothing can be typed in.
+    pub read_only: bool,
     pub cursor: u16,
     /// The high digit of the cursor's byte was typed: the next digit is the low one.
     low: bool,
@@ -49,14 +53,16 @@ pub struct HexGrid {
 
 impl HexGrid {
     #[allow(clippy::new_ret_no_self)]
-    pub fn new(start: u16) -> Build<HexGrid> {
-        Build::new(Self::at(start)).can_be_focused(true).height_request(ROWS as f32 * FONT_SIZE * LINE).width_request(COLUMNS * FONT_SIZE * 0.6)
+    pub fn new(start: u16, read_only: bool) -> Build<HexGrid> {
+        Build::new(HexGrid { read_only, ..Self::at(start) }).can_be_focused(true).height_request(ROWS as f32 * FONT_SIZE * LINE).width_request(COLUMNS * FONT_SIZE * 0.6)
     }
 
     fn at(start: u16) -> HexGrid {
         HexGrid {
             start,
             bytes: Vec::new(),
+            rom: Vec::new(),
+            read_only: false,
             cursor: start,
             low: false,
             text_side: false,
@@ -184,7 +190,8 @@ impl Control for HexGrid {
                         cx.canvas.draw_rect(Rect::from_xywh(r.left + x * w, r.top + (row + 1) as f32 * h - 2.0 * cx.scale, w, 2.0 * cx.scale), &paint);
                     }
                 }
-                paint.set_color(Color::new(if self.edited.contains(&address) { ACCENT } else { TEXT }));
+                let from_rom = self.rom.get(address.wrapping_sub(self.start) as usize).copied().unwrap_or(false);
+                paint.set_color(Color::new(if self.edited.contains(&address) { ACCENT } else if from_rom { ROM } else { TEXT }));
                 cx.canvas.draw_str(format!("{b:02X}"), (r.left + hex_x(i) * w, y), &font, &paint);
                 cx.canvas.draw_str(printable(b).to_string(), (r.left + (TEXT_COLUMN + i as f32) * w, y), &font, &paint);
             }
@@ -257,6 +264,7 @@ impl Control for HexGrid {
                     _ => false,
                 }
             }
+            KeyKind::Char if self.read_only => false,
             KeyKind::Char => {
                 let Some(c) = event.text.chars().next() else { return false };
                 let old = self.byte(self.cursor).unwrap_or(0);
