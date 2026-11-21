@@ -35,21 +35,43 @@ pub fn archive_list(json: &[u8]) -> Option<(usize, Vec<Entry>)> {
         .filter_map(|doc| {
             let id = doc.get("identifier")?.as_str()?.to_owned();
             let full = doc.get("title").and_then(|t| t.as_str()).unwrap_or(&id).trim().to_owned();
-            let (title, year, author) = tosec(&full);
-            Some(Entry {
-                screenshot: archive_thumbnail(&id),
-                page: format!("https://archive.org/details/{id}"),
-                remote: Remote::Archive(id.clone()),
-                details: Details::Wanted,
-                id,
-                title,
-                year,
-                author,
-                ..Default::default()
-            })
+            Some(archive_entry(id, &full))
         })
         .collect();
     Some((total, entries))
+}
+
+/// An item of the Internet Archive's library, from its identifier and its TOSEC title.
+pub fn archive_entry(id: String, full_title: &str) -> Entry {
+    let (title, year, author) = tosec(full_title);
+    Entry {
+        screenshot: archive_thumbnail(&id),
+        page: format!("https://archive.org/details/{id}"),
+        remote: Remote::Archive(id.clone()),
+        details: Details::Wanted,
+        full_title: full_title.to_owned(),
+        id,
+        title,
+        year,
+        author,
+        ..Default::default()
+    }
+}
+
+/// A title of CPC-Power, from what its search page shows.
+pub fn cpc_power_entry(num: u32, title: String, year: Option<u32>, author: String, kind: String) -> Entry {
+    Entry {
+        id: format!("cpc-power-{num}"),
+        title,
+        year,
+        author,
+        kind,
+        screenshot: cpc_power_screenshot(num, 2),
+        page: cpc_power_detail_url(num),
+        remote: Remote::CpcPower(num),
+        details: Details::Wanted,
+        ..Default::default()
+    }
 }
 
 /// A TOSEC name, "Title (1986)(Publisher)[flags]": the title, the year, the publisher.
@@ -142,18 +164,7 @@ pub fn cpc_power_results(html: &str) -> Vec<Entry> {
                 .find_map(|t| t.rsplit_once("->"))
                 .map(|(_, k)| decode_entities(k.trim()))
                 .unwrap_or_default();
-            Some(Entry {
-                id: format!("cpc-power-{num}"),
-                title,
-                year,
-                author,
-                kind,
-                screenshot: cpc_power_screenshot(num, 2),
-                page: cpc_power_detail_url(num),
-                remote: Remote::CpcPower(num),
-                details: Details::Wanted,
-                ..Default::default()
-            })
+            Some(cpc_power_entry(num, title, year, author, kind))
         })
         .collect()
 }

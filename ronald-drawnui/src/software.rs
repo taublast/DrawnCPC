@@ -1,8 +1,8 @@
-//! Software: a catalogue of CPC disks, as a Linux software centre, from several sources: the app's
-//! own list of software free to share (`assets/software`), the Internet Archive's CPC library and
-//! CPC-Power (`remote`), and index files the user adds by address (JSON, `Index`). Play downloads
-//! the disk from where the source has it (a ZIP or a bare DSK), keeps it in the data folder and
-//! starts it.
+//! Software ("From Internet"): a catalogue of CPC disks, as a Linux software centre, from sources
+//! on the web: the Internet Archive's CPC library and CPC-Power (`remote`), and index files the
+//! user adds by address (JSON, `Index`). Every list fetched is kept in the data folder: the screen
+//! opens with the lists of last time and takes the new ones as they arrive. Play downloads the
+//! disk from where the source has it (a ZIP or a bare DSK), keeps it and starts it.
 
 use std::path::PathBuf;
 
@@ -20,9 +20,6 @@ const CARD_HOVER: u32 = 0xFF2F3548;
 const EDGE: u32 = 0xFF3B4256;
 const CHIP: u32 = 0xFF1E3A66;
 
-/// The source that comes with the app.
-const BUILT_IN: &str = include_str!("../assets/software/index.json");
-const BUILT_IN_FOLDER: &str = "assets/software/";
 
 /// A source's index file.
 #[derive(Deserialize, Clone)]
@@ -99,8 +96,12 @@ pub struct Entry {
     pub details: Details,
     #[serde(skip)]
     pub dumps: Vec<Dump>,
+    /// The Internet Archive's own title ("Name (1986)(Publisher)"), kept with its list.
+    #[serde(skip)]
+    pub full_title: String,
 }
 
+#[derive(PartialEq)]
 pub enum State {
     Loading,
     Ready,
@@ -130,7 +131,7 @@ impl Source {
             return path.to_owned();
         }
         match &self.url {
-            None => format!("{BUILT_IN_FOLDER}{path}"),
+            None => path.to_owned(),
             Some(url) => match url.rfind('/') {
                 Some(i) => format!("{}{path}", &url[..=i]),
                 None => path.to_owned(),
@@ -208,27 +209,72 @@ pub struct Software {
     list: Handle<SkiaLayout>,
     list_shown: Option<String>,
     new_source: String,
+    /// Where the lists fetched are kept (desktop): `lists` in the data folder.
+    lists_folder: Option<PathBuf>,
+    /// The Internet Archive's list being fetched again, page by page, and the line saying so.
+    archive_fresh: Vec<Entry>,
+    progress: Handle<SkiaLabel>,
+    progress_text: String,
+    /// Added sources asked for in this run.
+    asked: std::collections::HashSet<String>,
+}
+
+/// A stable hash of a text (FNV-1a), for file names.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// The list kept for `name` in the lists folder.
+fn list_file(app: &App, name: &str) -> Option<PathBuf> {
+    app.software.lists_folder.as_ref().map(|f| f.join(name))
+}
+
+fn keep_list(file: Option<PathBuf>, bytes: &[u8]) {
+    let Some(file) = file else { return };
+    if let Some(folder) = file.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::write(file, bytes);
+}
+
+const ARCHIVE_LIST: &str = "internet-archive.json";
+
+fn cpc_power_list(query: &str) -> String {
+    format!("cpc-power-{:016x}.json", fnv(&query.trim().to_lowercase()))
+}
+
+fn source_list(url: &str) -> String {
+    format!("source-{:016x}.json", fnv(url))
 }
 
 impl Software {
-    /// The built-in source, then the addresses kept in `data` (loaded when the screen opens).
+    /// The internet sources and the ones the user added (their addresses kept in `data`), each
+    /// with the list kept from last time; the new lists are fetched when the screen opens.
     pub fn load(data: Option<PathBuf>) -> Self {
+        let lists_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("lists")) };
+        let kept = |name: &str| lists_folder.as_ref().and_then(|f| std::fs::read(f.join(name)).ok());
         let mut sources = Vec::new();
-        if let Ok(index) = serde_json::from_str::<Index>(BUILT_IN) {
-            sources.push(Source { kind: Kind::Index, url: None, name: index.name, entries: index.entries, state: State::Ready });
-        }
-        sources.push(Source { kind: Kind::Archive, url: None, name: "Internet Archive".into(), entries: Vec::new(), state: State::Loading });
+        let archive: Vec<Entry> = kept(ARCHIVE_LIST)
+            .and_then(|b| serde_json::from_slice::<Vec<(String, String)>>(&b).ok())
+            .map(|list| list.into_iter().map(|(id, title)| remote::archive_entry(id, &title)).collect())
+            .unwrap_or_default();
+        let state = if archive.is_empty() { State::Loading } else { State::Ready };
+        sources.push(Source { kind: Kind::Archive, url: None, name: "Internet Archive".into(), entries: archive, state });
         // Its pages cannot be read by a browser page (no cross-origin answers): desktop only.
         #[cfg(not(target_os = "emscripten"))]
         sources.push(Source { kind: Kind::CpcPower, url: None, name: "CPC-Power".into(), entries: Vec::new(), state: State::Ready });
         let file = data.as_ref().map(|d| d.join("sources.txt"));
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for url in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                sources.push(Source { kind: Kind::Index, url: Some(url.to_owned()), name: url.to_owned(), entries: Vec::new(), state: State::Loading });
+                let index = kept(&source_list(url)).and_then(|b| serde_json::from_slice::<Index>(&b).ok());
+                sources.push(match index {
+                    Some(index) => Source { kind: Kind::Index, url: Some(url.to_owned()), name: index.name, entries: index.entries, state: State::Ready },
+                    None => Source { kind: Kind::Index, url: Some(url.to_owned()), name: url.to_owned(), entries: Vec::new(), state: State::Loading },
+                });
             }
         }
         let pictures_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("thumbs")) };
-        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, limit: PAGE_SIZE, ..Default::default() }
+        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, ..Default::default() }
     }
 
     fn save(&self) {
@@ -251,10 +297,12 @@ pub fn route_changed(app: &mut App, route: &str) {
     };
 }
 
-/// Asks for every added source's index that is not here yet, and the Internet Archive's list.
+/// Asks once a run for the lists of every source: the kept ones show until the new ones are here.
 fn load_sources(app: &mut App, cx: &mut Cx) {
     for (i, source) in app.software.sources.iter().enumerate() {
-        if let (Some(url), State::Loading) = (&source.url, &source.state) {
+        if let Some(url) = &source.url
+            && app.software.asked.insert(url.clone())
+        {
             let url = url.clone();
             cx.fetch_bytes(&url.clone(), move |cx, bytes| {
                 cx.postpone_before_draw(move |app: &mut App, _cx| source_arrived(app, i, &url, bytes));
@@ -262,6 +310,7 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
         }
     }
     if !std::mem::replace(&mut app.software.archive_asked, true) {
+        app.software.archive_fresh.clear();
         archive_page(cx, 1);
     }
 }
@@ -270,22 +319,53 @@ fn source_index(app: &App, kind: Kind) -> Option<usize> {
     app.software.sources.iter().position(|s| s.kind == kind)
 }
 
-/// Page `page` of the Internet Archive's CPC library; the next one asked for when it arrives.
+/// Page `page` of the Internet Archive's CPC library; the next one asked for when it arrives. With
+/// no list kept, each page shows as it comes; with one, the new list takes its place once whole
+/// (and only when it differs), then is kept.
 fn archive_page(cx: &mut Cx, page: usize) {
     cx.fetch_bytes(&remote::archive_search_url(page), move |cx, bytes| {
         cx.postpone_before_draw(move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Archive) else { return };
             let Some((total, entries)) = remote::archive_list(&bytes) else {
-                app.software.sources[i].state = State::Failed("no answer from archive.org".into());
-                app.software.generation += 1;
+                app.software.progress_text.clear();
+                if app.software.sources[i].entries.is_empty() {
+                    app.software.sources[i].state = State::Failed("no answer from archive.org".into());
+                    app.software.generation += 1;
+                }
                 return;
             };
-            let source = &mut app.software.sources[i];
-            source.entries.extend(entries);
-            let done = source.entries.len() >= total || page * remote::ARCHIVE_PAGE >= total;
-            source.state = State::Ready;
-            app.software.generation += 1;
-            if !done {
+            app.software.archive_fresh.extend(entries);
+            let fetched = app.software.archive_fresh.len();
+            let done = fetched >= total || page * remote::ARCHIVE_PAGE >= total;
+            let first_time = app.software.sources[i].state == State::Loading;
+            if first_time || done {
+                let same = !first_time && {
+                    let now = &app.software.sources[i].entries;
+                    now.len() == fetched && now.iter().zip(&app.software.archive_fresh).all(|(a, b)| a.id == b.id)
+                };
+                if !same {
+                    app.software.sources[i].entries = app.software.archive_fresh.clone();
+                    app.software.generation += 1;
+                }
+                if first_time && !done {
+                    app.software.sources[i].state = State::Loading;
+                } else {
+                    app.software.sources[i].state = State::Ready;
+                }
+            }
+            app.software.progress_text = if done {
+                String::new()
+            } else if first_time {
+                format!("Loading the Internet Archive's list: {fetched} of {total}…")
+            } else {
+                "Updating the Internet Archive's list…".into()
+            };
+            if done {
+                let kept: Vec<(&str, String)> = app.software.archive_fresh.iter().map(|e| (e.id.as_str(), e.full_title.clone())).collect();
+                if let Ok(json) = serde_json::to_vec(&kept) {
+                    keep_list(list_file(app, ARCHIVE_LIST), &json);
+                }
+            } else {
                 archive_page(cx, page + 1);
             }
         });
@@ -299,7 +379,16 @@ fn search_cpc_power(app: &mut App, cx: &mut Cx) {
     if query.is_empty() {
         return;
     }
-    app.software.sources[i].state = State::Loading;
+    let kept = list_file(app, &cpc_power_list(&query))
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice::<Vec<(u32, String, Option<u32>, String, String)>>(&b).ok());
+    match kept {
+        Some(list) => {
+            app.software.sources[i].entries = list.into_iter().map(|(num, title, year, author, kind)| remote::cpc_power_entry(num, title, year, author, kind)).collect();
+            app.software.sources[i].state = State::Ready;
+        }
+        None => app.software.sources[i].state = State::Loading,
+    }
     app.software.generation += 1;
     if let Some(mut label) = cx.get_mut(app.software.searching) {
         label.set_text(format!("Searching CPC-Power for “{query}”…"));
@@ -309,11 +398,26 @@ fn search_cpc_power(app: &mut App, cx: &mut Cx) {
         cx.postpone_before_draw(move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::CpcPower) else { return };
             let found = remote::cpc_power_results(&remote::latin1(&bytes));
-            let source = &mut app.software.sources[i];
-            source.state = if bytes.is_empty() { State::Failed("no answer from cpc-power.com".into()) } else { State::Ready };
             let text = if bytes.is_empty() { "CPC-Power did not answer.".to_owned() } else { format!("CPC-Power: {} titles for “{query}”.", found.len()) };
-            source.entries = found;
-            app.software.generation += 1;
+            if !bytes.is_empty() {
+                let kept: Vec<(u32, &str, Option<u32>, &str, &str)> = found
+                    .iter()
+                    .filter_map(|e| match e.remote {
+                        Remote::CpcPower(num) => Some((num, e.title.as_str(), e.year, e.author.as_str(), e.kind.as_str())),
+                        _ => None,
+                    })
+                    .collect();
+                if let Ok(json) = serde_json::to_vec(&kept) {
+                    keep_list(list_file(app, &cpc_power_list(&query)), &json);
+                }
+                let source = &mut app.software.sources[i];
+                source.state = State::Ready;
+                source.entries = found;
+                app.software.generation += 1;
+            } else if app.software.sources[i].entries.is_empty() {
+                app.software.sources[i].state = State::Failed("no answer from cpc-power.com".into());
+                app.software.generation += 1;
+            }
             if let Some(mut label) = cx.get_mut(app.software.searching) {
                 label.set_text(text);
             }
@@ -322,19 +426,22 @@ fn search_cpc_power(app: &mut App, cx: &mut Cx) {
 }
 
 fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
+    let file = list_file(app, &source_list(url));
     let Some(source) = app.software.sources.get_mut(i).filter(|s| s.url.as_deref() == Some(url)) else { return };
-    if bytes.is_empty() {
-        source.state = State::Failed("no answer from that address".into());
-        return;
-    }
-    match serde_json::from_slice::<Index>(&bytes) {
+    // No answer, or no index: the kept list stays when there is one.
+    let index = serde_json::from_slice::<Index>(&bytes);
+    match index {
         Ok(index) => {
             source.name = index.name;
             source.entries = index.entries;
             source.state = State::Ready;
+            keep_list(file, &bytes);
         }
+        Err(_) if !source.entries.is_empty() => {}
+        Err(_) if bytes.is_empty() => source.state = State::Failed("no answer from that address".into()),
         Err(error) => source.state = State::Failed(format!("not a DrawnCPC index ({error})")),
     }
+    app.software.generation += 1;
 }
 
 /// The routes of the Software screens.
@@ -387,6 +494,12 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 if let Some(mut label) = cx.get_mut(app.software.count) {
                     label.set_text(if total > titles { format!("{titles} titles ({total} versions)") } else { format!("{titles} titles") });
                 }
+            }
+            let progress = app.software.progress_text.clone();
+            if let Some(mut label) = cx.get_mut(app.software.progress)
+                && label.p.text != progress
+            {
+                label.set_text(progress);
             }
             // As many columns of cards as the window's width holds.
             let width = (cx.canvas_size().width - 48.0).min(1100.0 - 48.0);
@@ -445,8 +558,7 @@ fn visible(app: &App) -> Vec<Vec<(usize, usize)>> {
             }
         }
     }
-    // The app's own list first, then by title.
-    list.sort_by_cached_key(|(s, e)| (*s != 0, app.software.sources[*s].entries[*e].title.to_lowercase()));
+    list.sort_by_cached_key(|(s, e)| app.software.sources[*s].entries[*e].title.to_lowercase());
     if app.software.filter.is_some() {
         return list.into_iter().map(|x| vec![x]).collect();
     }
@@ -789,6 +901,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             .children((
                 caption("").assign(&mut app.software.count),
                 caption("").is_visible(false).assign(&mut app.software.searching),
+                caption("").assign(&mut app.software.progress),
             ))
             .into(),
     ];
@@ -1235,7 +1348,6 @@ fn state_text(source: &Source) -> String {
 fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
     let source = &app.software.sources[i];
     let title = match source.kind {
-        Kind::Index if source.url.is_none() => format!("{} (comes with DrawnCPC)", source.name),
         Kind::Archive => format!("{} (built in: archive.org, its CPC software library)", source.name),
         Kind::CpcPower => format!("{} (built in: cpc-power.com, searched by word)", source.name),
         _ => source.name.clone(),
@@ -1313,6 +1425,10 @@ mod tests {
     use crate::tests::{click, host, run_ms, shot};
     use drawnui::App as _;
 
+    /// DrawnUI numbers the asset loads from 2^20 on, in the order they are asked for: the
+    /// Internet Archive's list is the first when the screen opens.
+    const FIRST_LOAD: u32 = 1 << 20;
+
     /// How many titles the recycled grid is laid out for.
     fn items(h: &drawnui::testing::Headless<App>) -> usize {
         h.ui.tree.find::<SkiaLayout>(h.ui.state.software.grid).map_or(0, |l| l.items_count())
@@ -1324,29 +1440,38 @@ mod tests {
         run_ms(h, 500.0);
     }
 
+    /// The Internet Archive's answer for these (identifier, title) pairs, all on one page.
+    fn archive_page(docs: &[(&str, &str)]) -> Vec<u8> {
+        let docs: Vec<String> = docs.iter().map(|(id, title)| format!(r#"{{"identifier":"{id}","title":"{title}"}}"#)).collect();
+        format!(r#"{{"response":{{"numFound":{},"docs":[{}]}}}}"#, docs.len(), docs.join(",")).into_bytes()
+    }
+
+    const THREE: [(&str, &str); 3] = [
+        ("Boulder_Dash_III_1986_Prism_Leisure", "Boulder Dash III (1986)(Prism Leisure)"),
+        ("Ramdos_1988_KDS", "Ramdos (1988)(KDS Electronics)"),
+        ("Gryzor_1987_Ocean", "Gryzor (1987)(Ocean)"),
+    ];
+
     #[test]
-    fn the_catalogue_lists_searches_and_shows_a_title() {
+    fn there_is_no_built_in_list_only_the_internet_sources() {
         let mut h = host(1100, 820);
         open_software(&mut h);
         assert_eq!(h.ui.state.software.page, Some(Page::List));
-        let grid = h.ui.state.software.grid;
-        assert_eq!(items(&h), 5, "every built-in title as a card");
-        // The screenshots, read from the app's folder as the desktop host reads them.
-        let asked = h.deliver_images(|source| std::fs::read(source).ok());
-        assert_eq!(asked.iter().filter(|r| r.source.starts_with("assets/software/")).count(), 5, "a screenshot for every card");
-        run_ms(&mut h, 800.0);
+        assert_eq!(items(&h), 0, "nothing until a source answers");
+        assert!(h.ui.state.software.sources.iter().all(|s| s.kind != Kind::Index), "no list of the app's own");
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 200.0);
+        assert_eq!(items(&h), 3);
         shot(&mut h, "software_list");
-        h.ui.state.software.query = "puzzle".into();
+        h.ui.state.software.query = "boulder".into();
         run_ms(&mut h, 100.0);
-        assert_eq!(items(&h), 1, "the search finds the match-3 puzzle game only");
-        let card = h.ui.tree.children(grid)[0];
+        assert_eq!(items(&h), 1, "the search finds Boulder Dash III only");
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 500.0);
         assert_eq!(h.ui.state.software.page, Some(Page::Item));
         let (s, e) = h.ui.state.software.item.unwrap();
-        assert_eq!(h.ui.state.software.sources[s].entries[e].id, "traxtor");
-        h.deliver_images(|source| std::fs::read(source).ok());
-        run_ms(&mut h, 200.0);
+        assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         shot(&mut h, "software_item");
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
@@ -1354,27 +1479,23 @@ mod tests {
     }
 
     #[test]
-    fn the_internet_archive_lists_its_titles_and_reads_one_when_opened() {
+    fn the_internet_archive_reads_a_title_when_opened() {
         let mut h = host(1100, 820);
         open_software(&mut h);
-        // Its list, as archive.org answers the first asset load (2^20).
-        let page = br#"{"response":{"numFound":2,"docs":[{"identifier":"Boulder_Dash_III_1986_Prism_Leisure","title":"Boulder Dash III (1986)(Prism Leisure)"},{"identifier":"Ramdos_1988_KDS","title":"Ramdos (1988)(KDS Electronics)"}]}}"#;
-        h.ui.asset(1 << 20, page.to_vec());
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..2]));
         run_ms(&mut h, 100.0);
-        let grid = h.ui.state.software.grid;
-        assert_eq!(items(&h), 7, "5 of the app's own and 2 of the archive");
-        let archive = h.ui.state.software.filters.iter().find(|(f, _)| *f == Some(1)).map(|(_, b)| *b).unwrap();
+        let archive = h.ui.state.software.filters.iter().find(|(f, _)| *f == Some(0)).map(|(_, b)| *b).unwrap();
         click(&mut h, archive);
         run_ms(&mut h, 100.0);
-        assert_eq!(items(&h), 2, "the Internet Archive's only");
-        let card = h.ui.tree.children(grid)[0];
+        assert_eq!(items(&h), 2, "the Internet Archive's");
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 300.0);
         let (s, e) = h.ui.state.software.item.unwrap();
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         assert_eq!(h.ui.state.software.sources[s].entries[e].details, Details::Loading, "its details asked for");
         let meta = br#"{"metadata":{"description":"<p>Rockford digs for diamonds.</p>"},"files":[{"name":"Boulder_Dash_III_1986_Prism_Leisure.dsk"},{"name":"Boulder_Dash_III_1986_Prism_Leisure_screenshot.png"}]}"#;
-        h.ui.asset((1 << 20) + 1, meta.to_vec());
+        h.ui.asset(FIRST_LOAD + 1, meta.to_vec());
         run_ms(&mut h, 100.0);
         let entry = &h.ui.state.software.sources[s].entries[e];
         assert_eq!(entry.details, Details::Ready);
@@ -1384,24 +1505,50 @@ mod tests {
     }
 
     #[test]
+    fn fetched_lists_are_kept_and_shown_at_once_next_time() {
+        let data = std::env::temp_dir().join(format!("drawncpc-lists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        // First time: the list comes from the network, and is kept.
+        let mut h = host(1100, 820);
+        h.ui.state.software = Software::load(Some(data.clone()));
+        open_software(&mut h);
+        assert_eq!(items(&h), 0);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 100.0);
+        assert_eq!(items(&h), 3);
+        assert!(data.join("lists").join(ARCHIVE_LIST).is_file(), "the list is kept");
+        // Next time: the kept list shows before the network answers; the new one replaces it.
+        let mut h = host(1100, 820);
+        h.ui.state.software = Software::load(Some(data.clone()));
+        open_software(&mut h);
+        assert_eq!(items(&h), 3, "the kept list, at once");
+        let (s, e) = (0, 0);
+        assert_eq!(h.ui.state.software.sources[s].entries[e].remote, Remote::Archive("Boulder_Dash_III_1986_Prism_Leisure".into()));
+        assert_eq!(h.ui.state.software.sources[s].entries[e].year, Some(1986));
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..2]));
+        run_ms(&mut h, 100.0);
+        assert_eq!(items(&h), 2, "the new list takes its place");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn web_pictures_are_downloaded_once_kept_and_read_from_disk_after() {
         let folder = std::env::temp_dir().join(format!("drawncpc-thumbs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let mut h = host(1100, 820);
         h.ui.state.software.pictures_folder = Some(folder.clone());
         open_software(&mut h);
-        let page = br#"{"response":{"numFound":1,"docs":[{"identifier":"Boulder_Dash_III_1986_Prism_Leisure","title":"Boulder Dash III (1986)(Prism Leisure)"}]}}"#;
-        h.ui.asset(1 << 20, page.to_vec());
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
         run_ms(&mut h, 100.0);
         let url = "https://archive.org/services/img/Boulder_Dash_III_1986_Prism_Leisure";
         assert!(h.ui.state.software.waiting.get(url).is_some_and(|w| !w.is_empty()), "the card waits for its picture");
         // The picture arrives (the second asset load): kept, and the card shows the kept file.
-        let png = std::fs::read("assets/software/traxtor.png").unwrap();
-        h.ui.asset((1 << 20) + 1, png.clone());
+        let png = std::fs::read("assets/app-icon.png").unwrap();
+        h.ui.asset(FIRST_LOAD + 1, png.clone());
         run_ms(&mut h, 100.0);
         let kept = picture_file(&folder, url);
         assert_eq!(std::fs::read(&kept).unwrap(), png);
-        assert_eq!(items(&h), 6);
+        assert_eq!(items(&h), 1);
         run_ms(&mut h, 100.0);
         let asked = h.deliver_images(|source| std::fs::read(source).ok());
         assert!(asked.iter().any(|r| std::path::Path::new(&r.source) == kept), "the card loads the kept file: {:?}", asked.iter().map(|r| &r.source).collect::<Vec<_>>());
@@ -1409,7 +1556,7 @@ mod tests {
         let mut h = host(1100, 820);
         h.ui.state.software.pictures_folder = Some(folder.clone());
         open_software(&mut h);
-        h.ui.asset(1 << 20, page.to_vec());
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
         run_ms(&mut h, 100.0);
         assert!(h.ui.state.software.waiting.is_empty() && h.ui.state.software.in_flight == 0, "nothing fetched again");
         let _ = std::fs::remove_dir_all(&folder);
@@ -1420,22 +1567,22 @@ mod tests {
         let mut h = host(1100, 820);
         open_software(&mut h);
         // 130 titles, "3D Voicechess" three times (versions of one game).
-        let mut docs: Vec<String> = (0..127).map(|i| format!(r#"{{"identifier":"g{i:03}","title":"Game {i:03} (1986)(Someone)"}}"#)).collect();
+        let mut docs: Vec<(String, String)> = (0..127).map(|i| (format!("g{i:03}"), format!("Game {i:03} (1986)(Someone)"))).collect();
         for (i, flags) in ["", "[a]", "[cr X]"].iter().enumerate() {
-            docs.push(format!(r#"{{"identifier":"v{i}","title":"3D Voicechess (1985)(Rainbird){flags}"}}"#));
+            docs.push((format!("v{i}"), format!("3D Voicechess (1985)(Rainbird){flags}")));
         }
-        let page = format!(r#"{{"response":{{"numFound":130,"docs":[{}]}}}}"#, docs.join(","));
-        h.ui.asset(1 << 20, page.into_bytes());
+        let docs: Vec<(&str, &str)> = docs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        h.ui.asset(FIRST_LOAD, archive_page(&docs));
         run_ms(&mut h, 200.0);
         let grid = h.ui.state.software.grid;
-        // 5 + 127 + 1 group: 133 titles; a page of 60 first.
-        assert_eq!(h.ui.state.software.groups.len(), 133);
+        // 127 + 1 group: 128 titles; a page of 60 first.
+        assert_eq!(h.ui.state.software.groups.len(), 128);
         assert_eq!(items(&h), 60);
         let made = CARDS_MADE.with(|c| c.get());
         assert!(made < 60, "cards for the rows on screen only, not one per title: {made}");
         let chess = h.ui.state.software.groups.iter().find(|g| g.len() > 1).unwrap();
         assert_eq!(chess.len(), 3, "the three versions are one card");
-        // Scrolled to its end: the next pages join, the cards already there stay.
+        // Scrolled to its end: the next pages join.
         let _ = grid;
         for _ in 0..40 {
             h.wheel(550.0, 500.0, -10.0);
@@ -1448,50 +1595,37 @@ mod tests {
         assert!(at.top < 200.0 && !at.is_empty(), "the search bar stays at the top: {at:?}");
         let after = CARDS_MADE.with(|c| c.get());
         assert!(after < items(&h), "the cards are recycled: {after} made for {} titles", items(&h));
-        eprintln!("CARDS made {made} at first, {after} after scrolling through {} titles", items(&h));
         // One source alone shows every version.
-        h.ui.state.software.filter = Some(1);
+        h.ui.state.software.filter = Some(0);
         run_ms(&mut h, 100.0);
         assert_eq!(h.ui.state.software.groups.len(), 130);
         shot(&mut h, "software_more");
     }
 
-    /// RONALD_SOFTWARE_ZIP=<the Traxtor ZIP as its author serves it>: Play unpacks it, puts the
-    /// disk in drive A and the game starts.
+    /// RONALD_SOFTWARE_ZIP=<a ZIP holding one DSK, e.g. Traxtor's as its author serves it>: Play
+    /// downloads the title's disk, unpacks it, puts it in drive A and the game starts.
     #[test]
     fn play_unpacks_the_download_and_starts_the_game() {
         let Ok(path) = std::env::var("RONALD_SOFTWARE_ZIP") else { return };
         let mut h = host(1100, 820);
         open_software(&mut h);
-        h.ui.state.software.query = "traxtor".into();
+        h.ui.asset(FIRST_LOAD, archive_page(&[("traxtor", "The Return of Traxtor (2016)(usebox)")]));
         run_ms(&mut h, 100.0);
         let card = h.ui.tree.children(h.ui.state.software.grid)[0];
         click(&mut h, card);
-        run_ms(&mut h, 500.0);
+        run_ms(&mut h, 300.0);
+        h.ui.asset(FIRST_LOAD + 1, br#"{"metadata":{},"files":[{"name":"traxtor2-cpc.zip"}]}"#.to_vec());
+        run_ms(&mut h, 100.0);
         h.ui.state.software.cache = None;
-        let (s, e) = h.ui.state.software.item.unwrap();
-        let entry = h.ui.state.software.sources[s].entries[e].clone();
         let play = h.ui.state.software.play_button;
         click(&mut h, play);
         assert!(h.ui.state.software.busy, "Play did not ask for the download");
-        // DrawnUI numbers the asset loads from 2^20 on: the Internet Archive's list was the first.
-        let id = (1 << 20) + 1;
-        h.ui.asset(id, std::fs::read(path).unwrap());
+        h.ui.asset(FIRST_LOAD + 2, std::fs::read(path).unwrap());
         run_ms(&mut h, 15000.0);
         assert!(!h.ui.state.software.busy);
-        assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some(format!("{}.dsk", entry.id)));
+        assert_eq!(h.ui.state.disk.as_ref().map(|d| d.path.to_string_lossy().into_owned()), Some("traxtor.dsk".into()));
         assert!(h.ui.state.software.page.is_none(), "the CPC shows again");
         shot(&mut h, "software_played");
-    }
-
-    #[test]
-    fn the_built_in_source_reads_and_every_title_has_its_screenshot() {
-        let index: Index = serde_json::from_str(BUILT_IN).unwrap();
-        assert!(index.entries.len() >= 5);
-        for entry in &index.entries {
-            assert!(std::path::Path::new(&format!("{BUILT_IN_FOLDER}{}", entry.screenshot)).exists(), "{}", entry.id);
-            assert!(entry.download.starts_with("https://"), "{}", entry.id);
-        }
     }
 
     #[test]
@@ -1503,7 +1637,5 @@ mod tests {
         let source = Source { kind: Kind::Index, url: Some("https://example.org/cpc/index.json".into()), name: String::new(), entries: Vec::new(), state: State::Ready };
         assert_eq!(source.resolve("shots/a.png"), "https://example.org/cpc/shots/a.png");
         assert_eq!(source.resolve("https://x.org/b.png"), "https://x.org/b.png");
-        let built_in = Source { kind: Kind::Index, url: None, name: String::new(), entries: Vec::new(), state: State::Ready };
-        assert_eq!(built_in.resolve("a.png"), "assets/software/a.png");
     }
 }

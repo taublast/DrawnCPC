@@ -31,7 +31,6 @@ Found while building the first version; none of it blocks the main path.
   NOT READY paths and data register reads, gate array and PSG port modes, some Z80 operand forms,
   instruction decoding). Interrupt modes 0/2 were one (Boulder Dash crash, fixed on
   core/interrupt-modes). Fix each the moment a program hits it (crash.log names it), or audit them.
-- drawnui-audio is pinned to a DrawnUi.Rust commit (git file:// dependency, now f55a26c, no file decoders): move the pin when the add-on changes.
 - A disk image the core refuses (damaged file) still shows its name in the top bar: the core reports no load result yet.
 - Tools: the disassembly has no bytes column (the core reads code as the CPU sees it, ROM
   included; Driver::peek reads RAM only). Wheel up steps back 2 bytes a notch (Z80 instructions
@@ -44,8 +43,7 @@ Found while building the first version; none of it blocks the main path.
   emulation work (1.5 to 2.9 ms per 20 ms frame, measured release, 2026-11-21); none without one.
 - Debugger: the debugger, chip and hex editor (non-RAM views) screens read the core's full debug
   snapshot once a frame while they show (memory copies of about 300 KB).
-- Emulation bugs found with the Software catalogue (2026-11-21), all free usebox.net games, left out
-  of the built-in source until fixed: Dawn of Kernel and Magica reset to BASIC (Magica after about
+- Emulation bugs found with the Software catalogue (2026-11-21), all free usebox.net games: Dawn of Kernel and Magica reset to BASIC (Magica after about
   40 s of its title), Brick Rick and Kitsune's Curse stay black, The Heart of Salamanderland shows
   stripes instead of its screens. Repro: RONALD_START_DISK=<their DSK> with the start_disk test;
   compare with the author's screenshots in each ZIP (emulator-repro skill). Their ZIPs:
@@ -58,4 +56,3 @@ Found while building the first version; none of it blocks the main path.
 - Software: in the browser, downloads work only from sites that allow it (CORS; GitHub does,
   usebox.net and sean.co.uk do not): those titles say so and offer the author's page.
 - Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.
-- drawnui is pinned to DrawnUi.Rust 8c51c26 (git file://, instant popup windows, web pictures in SkiaImage): back to `version = "1.0"` from crates.io once the next release carries them.
