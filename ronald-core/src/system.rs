@@ -96,6 +96,22 @@ where
         self.bus.load_disk(drive, rom, path);
     }
 
+    pub fn insert_tape(&mut self, pulses: Vec<u32>) {
+        self.bus.insert_tape(pulses);
+    }
+
+    pub fn rewind_tape(&mut self) {
+        self.bus.rewind_tape();
+    }
+
+    pub fn tape_progress(&self) -> Option<f32> {
+        self.bus.tape_progress()
+    }
+
+    pub fn tape_motor_on(&self) -> bool {
+        self.bus.tape_motor_on()
+    }
+
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }
