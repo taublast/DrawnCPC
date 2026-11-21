@@ -36,6 +36,9 @@ pub struct Index {
 const PAGE_SIZE: usize = 60;
 /// Points before the end where the next cards are asked for: about two screens ahead.
 const LOAD_MORE_OFFSET: f32 = 1200.0;
+/// A card's width and the room between cards: the columns follow from the window's width.
+const CARD_WIDTH: f32 = 252.0;
+const CARD_GAP: f32 = 14.0;
 /// Pictures downloaded at once: what a browser does for one site, never a burst.
 const PICTURES_AT_ONCE: usize = 4;
 
@@ -160,11 +163,18 @@ pub struct Software {
     pub page: Option<Page>,
     pub query: String,
     grid: Handle<SkiaLayout>,
+    /// Shown when nothing matches (the recycled grid holds cards only).
+    nothing: Handle<SkiaLabel>,
+    /// The grid's columns now.
+    columns: i32,
+    /// Pictures the cards bound this frame ask for (the bind sees the app read-only), and the
+    /// picture each card image waits for now: a recycled card takes only its current title's.
+    wanted: std::cell::RefCell<Vec<(String, Handle<SkiaImage>)>>,
+    bound: std::cell::RefCell<std::collections::HashMap<ControlId, String>>,
     /// What the grid shows now: search, source filter, sources' state and page size.
     grid_shown: Option<(String, Option<usize>, u64)>,
-    /// The cards' groups for what the grid shows, and how many of them are in it.
+    /// The cards' groups for what the grid shows (the grid has `limit` of them at most).
     groups: Vec<Vec<(usize, usize)>>,
-    in_grid: usize,
     /// The sources changed (titles came in): the grid builds again.
     generation: u64,
     /// The source the grid shows (`None`: all), and its buttons.
@@ -360,32 +370,35 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
             if app.software.grid_shown.as_ref() != Some(&key) {
                 app.software.grid_shown = Some(key);
                 app.software.groups = visible(app);
-                app.software.in_grid = 0;
                 app.software.limit = app.software.limit.max(PAGE_SIZE);
-                cx.clear_children(grid);
-                if app.software.groups.is_empty() {
-                    cx.add_child(grid, caption("Nothing matches. Try another word (Enter searches CPC-Power too), or another source."));
-                }
                 // Pictures of cards no longer shown are not waited for any more.
                 app.software.queue.clear();
                 for images in app.software.waiting.values_mut() {
                     images.clear();
                 }
-            }
-            // The next page, appended to the cards already there.
-            let wanted = app.software.limit.min(app.software.groups.len());
-            if app.software.in_grid < wanted {
-                for i in app.software.in_grid..wanted {
-                    let group = app.software.groups[i].clone();
-                    let card = card(app, cx, &group);
-                    cx.add_child(grid, card);
+                cx.items_reset(grid);
+                let empty = app.software.groups.is_empty();
+                if let Some(mut label) = cx.get_mut(app.software.nothing) {
+                    label.set_is_visible(empty);
                 }
-                app.software.in_grid = wanted;
                 let total: usize = app.software.groups.iter().map(Vec::len).sum();
                 let titles = app.software.groups.len();
                 if let Some(mut label) = cx.get_mut(app.software.count) {
                     label.set_text(if total > titles { format!("{titles} titles ({total} versions)") } else { format!("{titles} titles") });
                 }
+            }
+            // As many columns of cards as the window's width holds.
+            let width = (cx.canvas_size().width - 48.0).min(1100.0 - 48.0);
+            let columns = (((width + CARD_GAP) / (CARD_WIDTH + CARD_GAP)).floor() as i32).max(1);
+            if columns != app.software.columns {
+                app.software.columns = columns;
+                if let Some(mut layout) = cx.get_mut(grid) {
+                    layout.set_split(columns);
+                }
+            }
+            let wanted = std::mem::take(&mut *app.software.wanted.borrow_mut());
+            for (url, image) in wanted {
+                ask_picture(app, cx, url, image);
             }
             if app.software.filter_shown != Some(app.software.filter) {
                 app.software.filter_shown = Some(app.software.filter);
@@ -485,6 +498,36 @@ fn picture_file(folder: &std::path::Path, url: &str) -> PathBuf {
     folder.join(format!("{hash:016x}.img"))
 }
 
+/// The picture a card image shows for `source`, from the bind (the app read-only): the kept file,
+/// the address itself where pictures are not kept (the browser loads it), or nothing yet, the
+/// download asked for on the frame (`tick`).
+fn bound_picture(app: &App, source: &str, image: Handle<SkiaImage>) -> String {
+    app.software.bound.borrow_mut().insert(image.into(), source.to_owned());
+    let Some(folder) = app.software.pictures_folder.as_ref().filter(|_| source.starts_with("http")) else {
+        return source.to_owned();
+    };
+    let file = picture_file(folder, source);
+    if file.is_file() {
+        return file.to_string_lossy().into_owned();
+    }
+    if !app.software.missing.contains(source) {
+        app.software.wanted.borrow_mut().push((source.to_owned(), image));
+    }
+    String::new()
+}
+
+/// A card image waits for picture `url`: queued once, however many cards ask.
+fn ask_picture(app: &mut App, cx: &mut Cx, url: String, image: Handle<SkiaImage>) {
+    let waiting = app.software.waiting.entry(url.clone()).or_default();
+    if waiting.is_empty() {
+        app.software.queue.push_back(url);
+    }
+    if !waiting.iter().any(|w| ControlId::from(*w) == ControlId::from(image)) {
+        waiting.push(image);
+    }
+    fetch_pictures(app, cx);
+}
+
 /// What an image shows for picture `source`: the kept file when there is one; else, for a web
 /// address, nothing yet: it is downloaded (a few at a time), kept, and `image` shows it when it
 /// arrives. Files of the app and the browser (which loads web addresses itself) go as they are.
@@ -530,8 +573,13 @@ fn picture_arrived(app: &mut App, cx: &mut Cx, url: &str, bytes: Vec<u8>) {
             let _ = std::fs::create_dir_all(&folder);
             if std::fs::write(&file, &bytes).is_ok() {
                 let path = file.to_string_lossy().into_owned();
-                // Images of cards built again meanwhile are gone: they skip.
+                // A recycled card image shows it only while its title still wants it; images of
+                // pages gone meanwhile skip.
                 for image in images {
+                    let current = app.software.bound.borrow().get(&ControlId::from(image)).cloned();
+                    if current.as_deref().is_some_and(|c| c != url) {
+                        continue;
+                    }
                     if let Some(mut image) = cx.get_mut(image) {
                         image.set_source(path.clone());
                     }
@@ -550,47 +598,104 @@ fn meta(entry: &Entry) -> String {
     [year.as_deref(), Some(entry.author.as_str()).filter(|a| !a.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-fn card(app: &mut App, cx: &mut Cx, group: &[(usize, usize)]) -> Build<SkiaShape> {
-    let (s, e) = group[0];
-    let count = group.len();
-    let mut places: Vec<String> = Vec::new();
-    for (gs, _) in group {
-        let name = &app.software.sources[*gs].name;
-        if !places.contains(name) {
-            places.push(name.clone());
-        }
-    }
-    let mut image = Handle::<SkiaImage>::default();
-    let picture = SkiaImage::new(String::new()).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION).assign(&mut image);
-    let address = app.software.sources[s].resolve(&app.software.sources[s].entries[e].screenshot);
-    let shown = picture_source(app, cx, &address, image);
-    let picture = picture.source(shown);
-    let source = &app.software.sources[s];
-    let entry = &source.entries[e];
-    let versions = if count > 1 { format!(". {count} versions, from {}", places.join(", ")) } else { String::new() };
-    let label = format!("{}, {}. {}{versions}", entry.title, meta(entry), entry.kind);
-    SkiaShape::new()
+/// The parts of a card the bind fills.
+#[derive(Default)]
+struct CardHandles {
+    card: Handle<SkiaShape>,
+    image: Handle<SkiaImage>,
+    kind: Handle<SkiaLabel>,
+    kind_chip: Handle<SkiaShape>,
+    count: Handle<SkiaLabel>,
+    count_chip: Handle<SkiaShape>,
+    title: Handle<SkiaLabel>,
+    meta: Handle<SkiaLabel>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Cards the template made on this thread (a test's headless app).
+    static CARDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One card of the recycled grid; `bind_card` gives it its title.
+fn card_template() -> (Build<SkiaShape>, CardHandles) {
+    #[cfg(test)]
+    CARDS_MADE.with(|c| c.set(c.get() + 1));
+    let mut h = CardHandles::default();
+    let badge = |label: &mut Handle<SkiaLabel>, shape: &mut Handle<SkiaShape>| {
+        SkiaShape::new()
+            .corner_radius(8)
+            .background_color(Color::new(CHIP))
+            .padding((8, 2))
+            .accessibility_role(Aria::PRESENTATION)
+            .children(SkiaLabel::new("").font_size(11).text_color(Color::new(TEXT)).assign(label))
+            .assign(shape)
+    };
+    let card = SkiaShape::new()
         .corner_radius(10)
         .background_color(Color::new(CARD))
         .stroke_color(Color::new(EDGE))
         .stroke_width(1)
-        .width_request(252)
+        .fill_x()
         .padding(6)
         .accessibility_role(Aria::BUTTON)
-        .accessibility_label(label)
         .accessibility_hint("Shows the title, with Play")
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(Color::new(if on { CARD_HOVER } else { CARD })))
-        .on_tapped(move |_me, app: &mut App, cx| show_item(app, cx, s, e))
+        .on_tapped(|me, app: &mut App, cx| {
+            if let Some(&(s, e)) = me.base().context_index.and_then(|i| app.software.groups.get(i)).and_then(|g| g.first()) {
+                show_item(app, cx, s, e);
+            }
+        })
         .children(SkiaStack::new().spacing(6).fill_x().children((
-            // The kind as a badge on the screenshot.
-            SkiaLayer::new().width_request(240).height_request(175).children((
-                picture,
-                chip(&entry.kind).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
-                chip(&if count > 1 { format!("×{count}") } else { String::new() }).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Start).margin(8),
+            // The kind and the number of versions as badges on the screenshot.
+            SkiaLayer::new().fill_x().height_request(175.0).children((
+                SkiaImage::new(String::new()).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION).assign(&mut h.image),
+                badge(&mut h.kind, &mut h.kind_chip).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
+                badge(&mut h.count, &mut h.count_chip).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Start).margin(8),
             )),
-            SkiaLabel::new(entry.title.clone()).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((4, 2, 4, 0)).accessibility_role(Aria::PRESENTATION),
-            SkiaLabel::new(meta(entry)).font_size(12).text_color(Color::new(MUTED)).max_lines(1).margin((4, 0, 4, 4)).accessibility_role(Aria::PRESENTATION),
+            SkiaLabel::new("").font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((4, 2, 4, 0)).accessibility_role(Aria::PRESENTATION).assign(&mut h.title),
+            SkiaLabel::new("").font_size(12).text_color(Color::new(MUTED)).max_lines(1).margin((4, 0, 4, 4)).accessibility_role(Aria::PRESENTATION).assign(&mut h.meta),
         )))
+        .assign(&mut h.card);
+    (card, h)
+}
+
+/// Card `index` of the grid gets its group: the first version, and how many there are.
+fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
+    let Some(group) = app.software.groups.get(index) else { return };
+    let (s, e) = group[0];
+    let source = &app.software.sources[s];
+    let entry = &source.entries[e];
+    let count = group.len();
+    let mut places: Vec<&str> = Vec::new();
+    for (gs, _) in group {
+        let name = app.software.sources[*gs].name.as_str();
+        if !places.contains(&name) {
+            places.push(name);
+        }
+    }
+    let versions = if count > 1 { format!(". {count} versions, from {}", places.join(", ")) } else { String::new() };
+    let picture = bound_picture(app, &source.resolve(&entry.screenshot), h.image);
+    if let Some(mut image) = cx.get_mut(h.image) {
+        image.set_source(picture);
+    }
+    if let Some(mut card) = cx.get_mut(h.card) {
+        card.set_accessibility_label(format!("{}, {}. {}{versions}", entry.title, meta(entry), entry.kind));
+    }
+    let text = |cx: &mut Cx, label: Handle<SkiaLabel>, text: String| {
+        if let Some(mut l) = cx.get_mut(label) {
+            l.set_text(text);
+        }
+    };
+    text(cx, h.title, entry.title.clone());
+    text(cx, h.meta, meta(entry));
+    text(cx, h.kind, entry.kind.clone());
+    text(cx, h.count, format!("×{count}"));
+    for (chip, on) in [(h.kind_chip, !entry.kind.is_empty()), (h.count_chip, count > 1)] {
+        if let Some(mut c) = cx.get_mut(chip) {
+            c.set_is_visible(on);
+        }
+    }
 }
 
 fn chip(text: &str) -> Build<SkiaShape> {
@@ -683,7 +788,21 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 caption("").is_visible(false).assign(&mut app.software.searching),
             ))
             .into(),
-        SkiaWrap::new().spacing(14).fill_x().accessibility_role(Aria::LIST).accessibility_label("Software").assign(&mut app.software.grid).into(),
+        caption("Nothing matches. Try another word (Enter searches CPC-Power too), or another source.").is_visible(false).assign(&mut app.software.nothing).into(),
+        // Cards for the rows on screen only, bound to the titles there as the list scrolls
+        // (as the FiltersCamera gallery): uniform cards, every row measured as the first.
+        SkiaLayout::new()
+            .layout_type(LayoutType::Column)
+            .split(app.software.columns.max(1))
+            .spacing(CARD_GAP)
+            .fill_x()
+            .recycling_template(RecyclingTemplate::Enabled)
+            .measure_items_strategy(MeasuringStrategy::MeasureFirst)
+            .accessibility_role(Aria::LIST)
+            .accessibility_label("Software")
+            .assign(&mut app.software.grid)
+            .items(|app: &App| app.software.limit.min(app.software.groups.len()), card_template, bind_card)
+            .into(),
     ];
     SkiaScroll::new()
         .fill()
@@ -694,7 +813,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
         // The next page joins on the frame (`tick`); the scroll asks again once the content grew
         // when the end is still near, so a short list fills the window by itself.
         .on_load_more(|_me, app: &mut App, _cx| {
-            if app.software.in_grid >= app.software.limit && app.software.limit < app.software.groups.len() {
+            if app.software.limit < app.software.groups.len() {
                 app.software.limit += PAGE_SIZE;
             }
         })
@@ -1179,6 +1298,11 @@ mod tests {
     use crate::tests::{click, host, run_ms, shot};
     use drawnui::App as _;
 
+    /// How many titles the recycled grid is laid out for.
+    fn items(h: &drawnui::testing::Headless<App>) -> usize {
+        h.ui.tree.find::<SkiaLayout>(h.ui.state.software.grid).map_or(0, |l| l.items_count())
+    }
+
     fn open_software(h: &mut drawnui::testing::Headless<App>) {
         click(h, h.ui.state.menu.titles[0]);
         click(h, h.ui.state.menu.items[0]);
@@ -1191,7 +1315,7 @@ mod tests {
         open_software(&mut h);
         assert_eq!(h.ui.state.software.page, Some(Page::List));
         let grid = h.ui.state.software.grid;
-        assert_eq!(h.ui.tree.children(grid).len(), 5, "every built-in title as a card");
+        assert_eq!(items(&h), 5, "every built-in title as a card");
         // The screenshots, read from the app's folder as the desktop host reads them.
         let asked = h.deliver_images(|source| std::fs::read(source).ok());
         assert_eq!(asked.iter().filter(|r| r.source.starts_with("assets/software/")).count(), 5, "a screenshot for every card");
@@ -1199,7 +1323,7 @@ mod tests {
         shot(&mut h, "software_list");
         h.ui.state.software.query = "puzzle".into();
         run_ms(&mut h, 100.0);
-        assert_eq!(h.ui.tree.children(grid).len(), 1, "the search finds the match-3 puzzle game only");
+        assert_eq!(items(&h), 1, "the search finds the match-3 puzzle game only");
         let card = h.ui.tree.children(grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 500.0);
@@ -1223,11 +1347,11 @@ mod tests {
         h.ui.asset(1 << 20, page.to_vec());
         run_ms(&mut h, 100.0);
         let grid = h.ui.state.software.grid;
-        assert_eq!(h.ui.tree.children(grid).len(), 7, "5 of the app's own and 2 of the archive");
+        assert_eq!(items(&h), 7, "5 of the app's own and 2 of the archive");
         let archive = h.ui.state.software.filters.iter().find(|(f, _)| *f == Some(1)).map(|(_, b)| *b).unwrap();
         click(&mut h, archive);
         run_ms(&mut h, 100.0);
-        assert_eq!(h.ui.tree.children(grid).len(), 2, "the Internet Archive's only");
+        assert_eq!(items(&h), 2, "the Internet Archive's only");
         let card = h.ui.tree.children(grid)[0];
         click(&mut h, card);
         run_ms(&mut h, 300.0);
@@ -1262,8 +1386,8 @@ mod tests {
         run_ms(&mut h, 100.0);
         let kept = picture_file(&folder, url);
         assert_eq!(std::fs::read(&kept).unwrap(), png);
-        let grid = h.ui.state.software.grid;
-        assert_eq!(h.ui.tree.children(grid).len(), 6);
+        assert_eq!(items(&h), 6);
+        run_ms(&mut h, 100.0);
         let asked = h.deliver_images(|source| std::fs::read(source).ok());
         assert!(asked.iter().any(|r| std::path::Path::new(&r.source) == kept), "the card loads the kept file: {:?}", asked.iter().map(|r| &r.source).collect::<Vec<_>>());
         // Next run: the kept file straight away, nothing downloaded.
@@ -1291,17 +1415,21 @@ mod tests {
         let grid = h.ui.state.software.grid;
         // 5 + 127 + 1 group: 133 titles; a page of 60 first.
         assert_eq!(h.ui.state.software.groups.len(), 133);
-        assert_eq!(h.ui.tree.children(grid).len(), 60);
+        assert_eq!(items(&h), 60);
+        let made = CARDS_MADE.with(|c| c.get());
+        assert!(made < 60, "cards for the rows on screen only, not one per title: {made}");
         let chess = h.ui.state.software.groups.iter().find(|g| g.len() > 1).unwrap();
         assert_eq!(chess.len(), 3, "the three versions are one card");
         // Scrolled to its end: the next pages join, the cards already there stay.
-        let first = h.ui.tree.children(grid)[0];
+        let _ = grid;
         for _ in 0..40 {
             h.wheel(550.0, 500.0, -10.0);
             run_ms(&mut h, 50.0);
         }
-        assert!(h.ui.tree.children(grid).len() > 60, "more cards near the end: {}", h.ui.tree.children(grid).len());
-        assert_eq!(h.ui.tree.children(grid)[0], first, "appended, not built again");
+        assert!(items(&h) > 60, "more titles near the end: {}", items(&h));
+        let after = CARDS_MADE.with(|c| c.get());
+        assert!(after < items(&h), "the cards are recycled: {after} made for {} titles", items(&h));
+        eprintln!("CARDS made {made} at first, {after} after scrolling through {} titles", items(&h));
         // One source alone shows every version.
         h.ui.state.software.filter = Some(1);
         run_ms(&mut h, 100.0);
