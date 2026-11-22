@@ -470,3 +470,45 @@ fn file_recent_is_a_submenu_by_mouse_and_by_keyboard() {
     assert_eq!(h.ui.state.menu.open, None);
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
+
+#[test]
+fn the_hamburger_menus_recent_submenu_opens_level_with_its_line() {
+    let mut h = host(480, 700);
+    h.ui.state.recent_media.items = vec![("a.dsk".into(), "Disk A".into())];
+    let hamburger = h.ui.state.menu.hamburger;
+    click(&mut h, hamburger);
+    let lines = h.ui.state.menu.action_lines();
+    let recent = lines.iter().position(|l| l == "Recent").expect("no Recent");
+    let line = h.ui.state.menu.items[recent];
+    let r = h.rect(line);
+    h.hover(r.center_x(), r.center_y());
+    run_ms(&mut h, 100.0);
+    shot(&mut h, "hamburger_recent");
+    let sub = h.rect(h.ui.state.menu.sub_items[0]);
+    assert!((sub.top - r.top).abs() < 3.0, "submenu line at {sub:?}, its line at {r:?}");
+}
+
+#[test]
+fn a_submenu_follows_its_line_in_menus_drawn_in_windows_of_their_own() {
+    let mut h = host(480, 700);
+    h.popup_windows(true);
+    h.ui.state.recent_media.items = vec![("a.dsk".into(), "Disk A".into())];
+    let hamburger = h.ui.state.menu.hamburger;
+    click(&mut h, hamburger);
+    h.frame();
+    let menu = h.popup_window_requests()[0].clone();
+    // The desktop host put the tall menu higher than under its button, as a short screen makes it.
+    let offset = drawnui::skia::Point::new(menu.anchor.left, menu.anchor.bottom - 60.0);
+    h.ui.popup_window_placed(menu.id, menu.size.width, menu.size.height, 1.0, offset);
+    h.frame();
+    let lines = h.ui.state.menu.action_lines();
+    let recent = lines.iter().position(|l| l == "Recent").expect("no Recent");
+    let line = h.rect(h.ui.state.menu.items[recent]);
+    h.popup_hover(menu.id, Some((line.center_x(), line.center_y())));
+    h.frame();
+    h.frame();
+    let sub = h.popup_window_requests().into_iter().find(|r| r.id != menu.id).expect("the submenu did not open");
+    // It opens from the line's top right corner, in the app's canvas: where the host put the menu.
+    assert!((sub.anchor.bottom - (offset.y + line.top - 4.0)).abs() < 3.0, "submenu anchor {:?}, menu at {offset:?}, its line {line:?}", sub.anchor);
+    assert!((sub.anchor.left - (offset.x + line.right)).abs() < 3.0, "submenu anchor {:?}, line {line:?}", sub.anchor);
+}

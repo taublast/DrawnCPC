@@ -66,9 +66,8 @@ enum Entry {
     Sub { text: String, entries: Vec<Entry> },
 }
 
-/// Heights in a menu, in points: the lines are this high so a submenu knows where its line is.
+/// A menu's sizes, in points.
 const ROW: f32 = 32.0;
-const SEPARATOR: f32 = 9.0;
 const HEADER: f32 = 24.0;
 const PANEL_PADDING: f32 = 4.0;
 const PANEL_WIDTH: f32 = 260.0;
@@ -211,6 +210,8 @@ pub struct MenuState {
     bar_return: Option<Option<ControlId>>,
     /// The open submenu: the menu line that opened it, its popup, its lines, its lit line, and
     /// whether the keyboard is in it.
+    /// The marks of the open menu's lines that open submenus (`panel`).
+    marks: Vec<Handle<SkiaShape>>,
     sub_line: Option<usize>,
     sub_popup: Option<PopupId>,
     sub_entries: Vec<Entry>,
@@ -431,7 +432,8 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
         _ => (entries(app, index), TITLES[index].0, app.menu.titles[index]),
     };
     close_sub(app, cx);
-    let (content, items) = panel(&entries, label, 0);
+    let (content, items, marks) = panel(&entries, label, 0);
+    app.menu.marks = marks;
     app.menu.popup = Some(cx.open_popup_window(content, anchor, menu_window()));
     // The keys leave the CPC while a menu is open, also one opened with the mouse: Escape closes
     // it instead of reaching the CPC. Closing gives them back (`leave_bar`).
@@ -445,9 +447,11 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
     }
 }
 
-/// A menu's panel (`level` 0) or a submenu's (1), and the handles of its lines that act.
-fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Handle<SkiaShape>>) {
+/// A menu's panel (`level` 0) or a submenu's (1), the handles of its lines that act, and of the
+/// marks submenus open from (one per line that acts, unset on the others).
+fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Handle<SkiaShape>>, Vec<Handle<SkiaShape>>) {
     let mut items: Vec<Handle<SkiaShape>> = Vec::new();
+    let mut marks: Vec<Handle<SkiaShape>> = Vec::new();
     let mut lines: Vec<Detached> = Vec::new();
     for entry in entries {
         lines.push(match entry {
@@ -464,14 +468,16 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
             ),
             Entry::Line { text, shortcut, action: Some(_), checked } => {
                 let mut handle = Handle::default();
-                let line = menu_line(text, shortcut, *checked, items.len(), level, false).assign(&mut handle);
+                let line = menu_line(text, shortcut, *checked, items.len(), level, None).assign(&mut handle);
                 items.push(handle);
+                marks.push(Handle::default());
                 Detached::from(line)
             }
             Entry::Sub { text, .. } => {
-                let mut handle = Handle::default();
-                let line = menu_line(text, "", None, items.len(), level, true).assign(&mut handle);
+                let (mut handle, mut mark) = (Handle::default(), Handle::default());
+                let line = menu_line(text, "", None, items.len(), level, Some(&mut mark)).assign(&mut handle);
                 items.push(handle);
+                marks.push(mark);
                 Detached::from(line)
             }
             Entry::Line { text, action: None, .. } => Detached::from(dimmed_line(text)),
@@ -489,7 +495,7 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
         .keyboard_wrap(true)
         .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
         .children(SkiaStack::new().spacing(0).children(lines));
-    (content, items)
+    (content, items, marks)
 }
 
 /// Opens the submenu of line `line` (among the lines that act) to the right of that line.
@@ -504,24 +510,10 @@ fn open_sub(app: &mut App, cx: &mut Cx, line: usize, keyboard: bool) {
     }
     close_sub(app, cx);
     let Some(Entry::Sub { text, entries }) = app.menu.entries.get(index).cloned() else { return };
-    let Some(open) = app.menu.open else { return };
-    // The menu opens under its title (or the hamburger), left edges together: the line's place
-    // follows from the heights of the rows above it.
-    let anchor = if open == HAMBURGER { app.menu.hamburger.into() } else { ControlId::from(app.menu.titles[open]) };
-    let Some(base) = cx.base(anchor) else { return };
-    let scale = base.scale.max(0.1);
-    let (left, bottom) = (base.rect.left / scale, base.rect.bottom / scale);
-    let mut top = bottom + PANEL_PADDING;
-    for entry in &app.menu.entries[..index] {
-        top += match entry {
-            Entry::Separator => SEPARATOR,
-            Entry::Header(_) => HEADER,
-            _ => ROW,
-        };
-    }
-    let at = drawnui::skia::Point::new(left + PANEL_WIDTH - 4.0, top - PANEL_PADDING);
-    let (content, items) = panel(&entries, &text, 1);
-    app.menu.sub_popup = Some(cx.open_popup_window(content, at, menu_window()));
+    // Beside its line, wherever the menu is (moved up where it is taller than the screen).
+    let Some(&mark) = app.menu.marks.get(line) else { return };
+    let (content, items, _) = panel(&entries, &text, 1);
+    app.menu.sub_popup = Some(cx.open_popup_window(content, mark, menu_window()));
     (app.menu.sub_line, app.menu.sub_entries, app.menu.sub_items, app.menu.sub_highlighted) = (Some(line), entries, items, None);
     if keyboard {
         enter_sub(app, cx);
@@ -570,7 +562,21 @@ fn step(count: usize, from: Option<usize>, key: &str) -> Option<usize> {
 
 /// A line that acts: its text, its shortcut at the right. Lit by the keyboard: the selected look;
 /// under the mouse: the hover look.
-fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize, level: u8, opens: bool) -> Build<SkiaShape> {
+fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize, level: u8, opens: Option<&mut Handle<SkiaShape>>) -> Build<SkiaShape> {
+    // A submenu's line holds a 1 pt mark at its top-right corner, 4 pt above it: the submenu
+    // opens below the mark, so beside its line wherever the menu ended up on the screen.
+    let mark = opens.map(|handle| {
+        SkiaShape::new()
+            .width_request(1)
+            .height_request(1)
+            .background_color(Color::TRANSPARENT)
+            .horizontal_options(LayoutOptions::End)
+            .vertical_options(LayoutOptions::Start)
+            .margin((0, -(PANEL_PADDING as i32) - 1, -12, 0))
+            .accessibility_role(Aria::PRESENTATION)
+            .assign(handle)
+    });
+    let opens = mark.is_some();
     let right = match (checked, shortcut) {
         _ if opens => "›".to_owned(),
         (Some(on), "") => (if on { "On" } else { "Off" }).to_owned(),
@@ -630,15 +636,20 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
                 run_sub_line(app, cx, line);
             }
         })
-        .children((
-            SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
-            SkiaLabel::new(right)
-                .font_size(if opens { 16 } else { 13 })
-                .text_color(Color::new(MUTED))
-                .horizontal_options(LayoutOptions::End)
-                .vertical_options(LayoutOptions::Center)
-                .accessibility_role(Aria::PRESENTATION),
-        ))
+        .children({
+            let mut children: Vec<Detached> = vec![
+                SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into(),
+                SkiaLabel::new(right)
+                    .font_size(if opens { 16 } else { 13 })
+                    .text_color(Color::new(MUTED))
+                    .horizontal_options(LayoutOptions::End)
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::PRESENTATION)
+                    .into(),
+            ];
+            children.extend(mark.map(Detached::from));
+            children
+        })
 }
 
 /// A line that does nothing now, read as unavailable.
