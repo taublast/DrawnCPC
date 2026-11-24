@@ -19,8 +19,15 @@ pub fn archive_metadata_url(id: &str) -> String {
     format!("https://archive.org/metadata/{id}")
 }
 
+/// Where its files are read from. A browser page reads them through archive.org's `cors` route:
+/// the same files with the header that lets a page from another site read them.
+#[cfg(not(target_os = "emscripten"))]
+const ARCHIVE_FILES: &str = "https://archive.org/download";
+#[cfg(target_os = "emscripten")]
+const ARCHIVE_FILES: &str = "https://archive.org/cors";
+
 pub fn archive_thumbnail(id: &str) -> String {
-    format!("https://archive.org/services/img/{id}")
+    if cfg!(target_os = "emscripten") { format!("{ARCHIVE_FILES}/{id}/__ia_thumb.jpg") } else { format!("https://archive.org/services/img/{id}") }
 }
 
 /// A search page: how many titles the collection holds, and this page's.
@@ -98,7 +105,7 @@ pub fn archive_details(id: &str, json: &[u8]) -> Option<(String, Option<String>,
         })
         .unwrap_or_default();
     let files: Vec<&str> = value.get("files")?.as_array()?.iter().filter_map(|f| f.get("name")?.as_str()).collect();
-    let url = |name: &str| format!("https://archive.org/download/{id}/{}", percent(name));
+    let url = |name: &str| format!("{ARCHIVE_FILES}/{id}/{}", percent(name));
     let screenshot = files.iter().find(|n| n.to_lowercase().ends_with("_screenshot.png")).map(|n| url(n));
     let disk = files
         .iter()
