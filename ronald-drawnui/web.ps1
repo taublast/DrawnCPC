@@ -12,6 +12,17 @@ try {
     # The page script of the drawnui version this build linked: it and the wasm speak one protocol.
     $drawnui = (cargo metadata --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq "drawnui"
     Copy-Item (Join-Path (Split-Path $drawnui.manifest_path) "web\drawnui_host.js") dist -Force
+    # Version stamps: each code file's address changes with its content, so a browser never runs a
+    # cached script against a new wasm (the glue, the host script and the wasm speak one protocol).
+    $stamp = { param($file) (Get-FileHash "dist\$file" -Algorithm SHA256).Hash.Substring(0, 12).ToLower() }
+    $glue = Get-Content dist\ronald-drawnui.js -Raw
+    if (-not $glue.Contains('"ronald_drawnui.wasm"')) { throw "the glue no longer names ronald_drawnui.wasm" }
+    $glue = $glue.Replace('"ronald_drawnui.wasm"', "`"ronald_drawnui.wasm?v=$(& $stamp ronald_drawnui.wasm)`"")
+    [IO.File]::WriteAllText("$PWD\dist\ronald-drawnui.js", $glue)
+    $page = (Get-Content dist\index.html -Raw).
+        Replace('src="ronald-drawnui.js"', "src=`"ronald-drawnui.js?v=$(& $stamp ronald-drawnui.js)`"").
+        Replace('src="drawnui_host.js"', "src=`"drawnui_host.js?v=$(& $stamp drawnui_host.js)`"")
+    [IO.File]::WriteAllText("$PWD\dist\index.html", $page)
     Write-Host "web build: $PSScriptRoot\dist (serve it over http)"
 }
 finally {

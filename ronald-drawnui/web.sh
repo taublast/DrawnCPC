@@ -11,4 +11,10 @@ cp -r web/* assets dist/
 # The page script of the drawnui version this build linked: it and the wasm speak one protocol.
 manifest=$(cargo metadata --format-version 1 | grep -o '"manifest_path":"[^"]*drawnui[/\\]Cargo.toml"' | head -1 | cut -d'"' -f4)
 cp "$(dirname "$manifest")/web/drawnui_host.js" dist/
+# Version stamps: each code file's address changes with its content, so a browser never runs a
+# cached script against a new wasm (the glue, the host script and the wasm speak one protocol).
+stamp() { sha256sum "dist/$1" | cut -c1-12; }
+grep -q '"ronald_drawnui.wasm"' dist/ronald-drawnui.js || { echo "the glue no longer names ronald_drawnui.wasm" >&2; exit 1; }
+sed -i "s|\"ronald_drawnui.wasm\"|\"ronald_drawnui.wasm?v=$(stamp ronald_drawnui.wasm)\"|" dist/ronald-drawnui.js
+sed -i -e "s|src=\"ronald-drawnui.js\"|src=\"ronald-drawnui.js?v=$(stamp ronald-drawnui.js)\"|"        -e "s|src=\"drawnui_host.js\"|src=\"drawnui_host.js?v=$(stamp drawnui_host.js)\"|" dist/index.html
 echo "web build: $(pwd)/dist (serve it over http)"
