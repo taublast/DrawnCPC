@@ -1648,6 +1648,7 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
             }
             let _ = std::fs::write(path, &bytes);
         }
+        status(app, cx, "");
         crate::music::open(app, cx, &entry.title, tunes);
         return;
     }
@@ -2163,6 +2164,9 @@ mod tests {
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
         assert!(!crate::music::now(&h.ui.state).2);
+        // Back on the title's page: the download is over, its status line says nothing more.
+        let status = h.ui.state.software.status;
+        assert_eq!(h.ui.tree.find::<SkiaLabel>(status).map(|l| l.p.text.clone()).unwrap_or_default(), "", "the status still says the tunes are downloading");
         assert!(crate::music::tunes_in(&zip::stored(&[("GAME.DSK", b"x"), ("T.YM", tune)])).is_none(), "a disk image is started, not played");
     }
 

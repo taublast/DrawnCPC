@@ -62,6 +62,7 @@ Found while building the first version; none of it blocks the main path.
   Genesis8bit, pouet.net and scene.org go through the optional CORS helper (cors-worker/).
 - CORS helper: the right-letters path of CPC-Power's check in the browser (helper waits 5 s, then
   returns the file) is untested end to end: it needs letters typed by a person. Wrong letters tested.
+- Web publish: web.ps1 writes no version stamps (?v=<hash>) on the wasm / js addresses yet; browsers kept an old wasm during local tests. Add them before the site goes live (drawnui-rust skill, "Version stamps on publish").
 - CORS helper: not deployed yet; the published site needs it deployed and the web build made with
   DRAWNCPC_PROXY. A CPC-Power cover the site answers empty for is fetched again on every card bind in
   the browser (no pictures folder there to remember it as missing).

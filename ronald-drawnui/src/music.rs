@@ -192,9 +192,15 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
     }
 }
 
-fn round_button(icon: &str, label: &str, size: f32, color: u32, act: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
+/// A round button's icon, centered: `size` points.
+fn icon(svg: &str, size: f32) -> Build<SkiaSvg> {
+    SkiaSvg::from_string(svg).width_request(size).height_request(size).tint_color(Color::new(TEXT)).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center)
+}
+
+fn round_button(icon: Build<SkiaSvg>, label: &str, size: f32, color: u32, act: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
     SkiaShape::new()
         .shape_type(ShapeType::Circle)
+        .vertical_options(LayoutOptions::Center)
         .width_request(size)
         .height_request(size)
         .background_color(Color::new(color))
@@ -203,11 +209,11 @@ fn round_button(icon: &str, label: &str, size: f32, color: u32, act: impl Fn(&mu
         .tooltip(label)
         .on_hovered(move |me, _app: &mut App, _cx, on| me.set_opacity(if on { 0.85 } else { 1.0 }))
         .on_tapped(move |_me, app: &mut App, cx| act(app, cx))
-        .children(SkiaSvg::from_string(icon).width_request(size * 0.45).height_request(size * 0.45).tint_color(Color::new(TEXT)).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center))
+        .children(icon)
 }
 
 /// The player screen.
-pub fn page(app: &mut App) -> Build<SkiaScroll> {
+pub fn page(app: &mut App) -> Build<SkiaLayout> {
     app.tools.view = None;
     app.music.shown = false;
     app.music.lit = None;
@@ -228,11 +234,9 @@ pub fn page(app: &mut App) -> Build<SkiaScroll> {
             )),
             tools::page_text("0:00").font_family(tools::MONO).font_size(13).text_color(Color::new(MUTED)).assign(&mut app.music.time),
             SkiaRow::new().spacing(14).margin((0, 4, 0, 0)).children((
-                round_button(PREVIOUS, "Previous tune", 40.0, BUTTON, |app, cx| step(app, cx, -1)),
-                round_button(PAUSE, "Play or pause", 52.0, 0xFF2F6FD8, |app, _cx| toggle(app)).children(
-                    SkiaSvg::from_string(PAUSE).width_request(22).height_request(22).tint_color(Color::new(TEXT)).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center).assign(&mut app.music.play_icon),
-                ),
-                round_button(NEXT, "Next tune", 40.0, BUTTON, |app, cx| step(app, cx, 1)),
+                round_button(icon(PREVIOUS, 18.0), "Previous tune", 40.0, BUTTON, |app, cx| step(app, cx, -1)),
+                round_button(icon(PAUSE, 22.0).assign(&mut app.music.play_icon), "Play or pause", 52.0, 0xFF2F6FD8, |app, _cx| toggle(app)),
+                round_button(icon(NEXT, 18.0), "Next tune", 40.0, BUTTON, |app, cx| step(app, cx, 1)),
             )),
         )));
     let mut rows: Vec<Detached> = Vec::new();
@@ -265,7 +269,8 @@ pub fn page(app: &mut App) -> Build<SkiaScroll> {
         handles.push(handle);
     }
     app.music.rows = handles;
-    // The collection, the tune playing and its controls stay at the top; the tunes scroll under them.
+    // The collection, the tune playing and its controls stay at the top; only the tunes scroll,
+    // with their own scroll bar.
     let header = SkiaStack::new().fill_x().background_color(Color::new(tools::PAGE)).children((
         SkiaStack::new().spacing(14).padding((24, 20, 24, 12)).fill_x().maximum_width_request(760).children((
             tools::page_text(app.music.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
@@ -275,11 +280,17 @@ pub fn page(app: &mut App) -> Build<SkiaScroll> {
         )),
         SkiaShape::new().fill_x().height_request(1).background_color(Color::new(EDGE)).accessibility_role(Aria::PRESENTATION),
     ));
-    SkiaScroll::new()
+    SkiaGrid::new()
         .fill()
         .background_color(Color::new(tools::PAGE))
-        .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
-        .header(header)
-        .header_sticky(true)
-        .content(SkiaStack::new().spacing(4).padding((24, 12, 24, 20)).fill_x().maximum_width_request(760).accessibility_role(Aria::LIST).accessibility_label("Tunes").children(rows))
+        .row_definitions(vec![GridLength::Auto, GridLength::STAR])
+        .row_spacing(0.0)
+        .children((
+            header,
+            SkiaScroll::new()
+                .fill()
+                .row(1)
+                .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
+                .content(SkiaStack::new().spacing(4).padding((24, 12, 24, 20)).fill_x().maximum_width_request(760).accessibility_role(Aria::LIST).accessibility_label("Tunes").children(rows)),
+        ))
 }
