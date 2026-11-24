@@ -875,11 +875,6 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
     }
 }
 
-/// The app's icon at the start of the bar: the same picture as the window's and the taskbar's.
-fn app_icon() -> Build<SkiaImage> {
-    SkiaImage::new("assets/app-icon.png").width_request(26).height_request(26).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION)
-}
-
 /// The top bar: the menus at the left (titles on a wide window, a hamburger on a narrow one), the
 /// disk in drive A at the right.
 fn toolbar(app: &mut App) -> Build<SkiaLayout> {
@@ -891,7 +886,6 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
         .children((
             SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 menu::hamburger(app),
-                app_icon().margin((2, 0, 6, 0)),
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
