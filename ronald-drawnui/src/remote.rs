@@ -19,6 +19,46 @@ pub fn archive_metadata_url(id: &str) -> String {
     format!("https://archive.org/metadata/{id}")
 }
 
+// ---------------------------------------------------------------- The browser's CORS helper
+
+/// The CORS helper the browser build reads CPC-Power, Genesis8bit and pouet.net through (the
+/// Worker in `cors-worker/`), its `/fetch` address set when the browser version is built
+/// (DRAWNCPC_PROXY). Without it those sources stay desktop only. The desktop never needs it.
+pub const PROXY: Option<&str> = if cfg!(target_os = "emscripten") { option_env!("DRAWNCPC_PROXY") } else { None };
+
+/// The sites the helper reads for the page (its allow-list holds the same).
+const PROXIED: [&str; 4] = ["cpc-power.com", "genesis8bit.fr", "pouet.net", "scene.org"];
+
+/// Whether the CPC-Power, Genesis8bit and pouet.net sources are offered: always on the desktop,
+/// in the browser with the helper.
+pub fn proxied_sources() -> bool {
+    !cfg!(target_os = "emscripten") || PROXY.is_some()
+}
+
+fn proxied_host(url: &str) -> bool {
+    let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("");
+    PROXIED.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
+/// The address to read `url` at: in the browser, a site of the allow-list through the helper.
+pub fn via(url: &str) -> String {
+    match PROXY {
+        Some(proxy) if proxied_host(url) => format!("{proxy}?url={}", percent(url)),
+        _ => url.to_owned(),
+    }
+}
+
+/// Through the helper: `url` read in a session (`cookie`), with a form sent (`form`).
+#[cfg(target_os = "emscripten")]
+fn via_session(url: &str, cookie: &str, form: Option<&str>) -> String {
+    let proxy = PROXY.unwrap_or_default();
+    let mut address = format!("{proxy}?url={}&cookie={}", percent(url), percent(cookie));
+    if let Some(form) = form {
+        address.push_str(&format!("&form={}", percent(form)));
+    }
+    address
+}
+
 /// Where its files are read from. A browser page reads them through archive.org's `cors` route:
 /// the same files with the header that lets a page from another site read them.
 #[cfg(not(target_os = "emscripten"))]
@@ -607,7 +647,6 @@ fn percent(text: &str) -> String {
 // ---------------------------------------------------------------- CPC-Power's download check
 
 /// What the download check of CPC-Power answers.
-#[cfg(not(target_os = "emscripten"))]
 pub enum Check {
     /// Its two pictures: the letters with their positions, and the order to type them in.
     Pictures { cookie: String, letters: Vec<u8>, order: Vec<u8> },
@@ -639,7 +678,7 @@ fn agent_get(url: &str, cookie: Option<&str>) -> Result<(Option<String>, Vec<u8>
 
 /// Opens the download check of disk `dump` of title `num`, on a thread.
 #[cfg(not(target_os = "emscripten"))]
-pub fn check_start(num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
+pub fn check_start(_cx: &mut drawnui::prelude::Cx, num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
     let (tx, rx) = std::sync::mpsc::channel();
     let url = format!("{CPC_POWER}extraZipDownloadPart.php?fiche={num}&slot={}&rang={}", dump.slot, dump.rank);
     std::thread::spawn(move || {
@@ -657,7 +696,6 @@ pub fn check_start(num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
 
 /// What the site answers to the letters: the file (a DSK, or a ZIP holding one), a page that
 /// starts the download in a few seconds, or the check again (the letters were wrong).
-#[cfg(not(target_os = "emscripten"))]
 #[derive(Debug, PartialEq)]
 pub enum CheckReply {
     File,
@@ -665,7 +703,6 @@ pub enum CheckReply {
     Wrong,
 }
 
-#[cfg(not(target_os = "emscripten"))]
 pub fn check_reply(body: &[u8]) -> CheckReply {
     if body.starts_with(b"PK") || body.starts_with(b"MV - CPC") || body.starts_with(b"EXTENDED") || body.starts_with(b"ZXTape!") {
         return CheckReply::File;
@@ -680,7 +717,7 @@ pub fn check_reply(body: &[u8]) -> CheckReply {
 /// that refreshes after 5 seconds, as a browser would; the same address asked again in the
 /// checked session gives the file.
 #[cfg(not(target_os = "emscripten"))]
-pub fn check_answer(cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
+pub fn check_answer(_cx: &mut drawnui::prelude::Cx, cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let run = || -> Result<Check, String> {
@@ -703,6 +740,52 @@ pub fn check_answer(cookie: String, letters: String) -> std::sync::mpsc::Receive
             })
         };
         let _ = tx.send(run().unwrap_or_else(Check::Failed));
+    });
+    rx
+}
+
+/// The browser: the download check through the CORS helper, the same steps as on the desktop
+/// (the helper waits the 5 seconds the site asks for after the letters).
+#[cfg(target_os = "emscripten")]
+pub fn check_start(cx: &mut drawnui::prelude::Cx, num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let Some(proxy) = PROXY else {
+        let _ = tx.send(Check::Failed("this browser version has no CORS helper".into()));
+        return rx;
+    };
+    let url = format!("{CPC_POWER}extraZipDownloadPart.php?fiche={num}&slot={}&rang={}", dump.slot, dump.rank);
+    cx.fetch_bytes(&format!("{proxy}?want=cookie&url={}", percent(&url)), move |cx, json| {
+        let cookie = serde_json::from_slice::<serde_json::Value>(&json)
+            .ok()
+            .and_then(|v| v.get("cookie")?.as_str().map(str::to_owned))
+            .filter(|c| !c.is_empty());
+        let Some(cookie) = cookie else {
+            let _ = tx.send(Check::Failed("the site gave no session".into()));
+            return;
+        };
+        let letters_at = via_session(&format!("{CPC_POWER}captchaImgCode.php"), &cookie, None);
+        let order_at = via_session(&format!("{CPC_POWER}captchaImgOrdre.php"), &cookie, None);
+        cx.fetch_bytes(&letters_at, move |cx, letters| {
+            cx.fetch_bytes(&order_at, move |_cx, order| {
+                let _ = tx.send(Check::Pictures { cookie, letters, order });
+            });
+        });
+    });
+    rx
+}
+
+#[cfg(target_os = "emscripten")]
+pub fn check_answer(cx: &mut drawnui::prelude::Cx, cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = format!("{CPC_POWER}extraZipDownloadPart.php?test=1");
+    let form = format!("visualkey={}", percent(&letters));
+    cx.fetch_bytes(&via_session(&url, &cookie, Some(&form)), move |_cx, body| {
+        let _ = tx.send(match check_reply(&body) {
+            _ if body.is_empty() => Check::Failed("no answer from cpc-power.com".into()),
+            CheckReply::File => Check::Disk(body),
+            CheckReply::StartsSoon => Check::Failed("the site did not start the download".into()),
+            CheckReply::Wrong => Check::Wrong,
+        });
     });
     rx
 }
@@ -827,6 +910,13 @@ mod tests {
         assert_eq!(check_reply(b"EXTENDED CPC DSK File\r\nDisk-Info\r\n"), CheckReply::File);
         assert_eq!(check_reply(b"PK\x03\x04"), CheckReply::File);
         assert_eq!(check_reply(b"ZXTape!\x1a\x01\x14"), CheckReply::File);
+        // Which sites the browser reads through its CORS helper.
+        assert!(proxied_host("https://www.cpc-power.com/index.php?page=detail"));
+        assert!(proxied_host("https://files.scene.org/get/x.zip"));
+        assert!(proxied_host("http://data.pouet.net/json.php"));
+        assert!(!proxied_host("https://archive.org/cors/x/y.dsk"));
+        assert!(!proxied_host("https://evil.com/?u=cpc-power.com"));
+        assert_eq!(via("https://www.cpc-power.com/"), "https://www.cpc-power.com/", "the desktop reads the sites itself");
         assert_eq!(check_reply(b"<html><head><meta http-equiv=\"refresh\" content=\"5\"></head><body>DOWNLOAD start in 5 seconds</body></html>"), CheckReply::StartsSoon);
         assert_eq!(check_reply(b"<form name=\"fuckspam\"><input name=\"visualkey\" /></form>"), CheckReply::Wrong);
         let dumps = "<a href=\"#\" onClick=\"popup_download_part(1009,10,0);return false;\"><img /></a> Green Beret (UK) (1986) [Original].dsk<br /> <a onClick=\"popup_download_part(1009,20,0);return false;\"><img /></a> Green Beret (Face A).cdt<br />";

@@ -64,9 +64,53 @@ cargo run --release
 ```
 
 Browser: `web.ps1` (or `web.sh`) builds the page into `ronald-drawnui/dist`; serve that folder over
-http. It needs emsdk's tools on PATH and `rustup target add wasm32-unknown-emscripten`. CPC-Power and
-Genesis8bit do not let a browser page read them, so the browser build lists the Internet Archive and
-added sources only.
+http. It needs emsdk's tools on PATH and `rustup target add wasm32-unknown-emscripten`. For the
+CPC-Power, Genesis8bit and Pouët sources in the browser, see the next section.
+
+## The browser build and CORS
+
+A web page may read an answer from another site only when that site allows it, with an
+`Access-Control-Allow-Origin` header (CORS). This holds for every page, whatever it is written in:
+JavaScript, Blazor or, as here, Rust compiled to WebAssembly. The desktop app is not a web page and
+reads any site.
+
+* The Internet Archive allows it (its `/cors/` addresses), so its list, covers and disks work in any
+  browser build.
+* CPC-Power, Genesis8bit and pouet.net / scene.org send no such header. A browser page cannot read
+  them directly.
+
+For those three sources the browser build can go through a small helper: `cors-worker/`, a
+Cloudflare Worker of about a hundred lines. It reads the address the page asks for, only from those
+sites (an allow-list), and returns the answer with the header the browser needs. Lists and pictures
+stay in Cloudflare's edge cache for a few hours to a week, so the sites are asked rarely. For
+CPC-Power's download check it keeps the site's session cookie for the page and sends the typed
+letters as a form, the same steps the desktop app takes. You still type the letters yourself.
+
+The helper is optional:
+
+* Built without it, the browser version shows the Internet Archive and your own disks and tapes
+  (File > Insert disk or tape), and leaves the three other sources out.
+* With it, the browser version offers what the desktop offers: the lists, covers, details,
+  one-click downloads and CPC-Power's check.
+
+To run your own:
+
+```
+cd cors-worker
+npx wrangler deploy
+```
+
+This needs a Cloudflare account (the free plan is enough). Then build the browser version with the
+helper's address:
+
+```
+$env:DRAWNCPC_PROXY = "https://<your worker>/fetch"   # web.sh: DRAWNCPC_PROXY=... ./web.sh
+./web.ps1
+```
+
+To serve it under your own site's domain, add a route to `cors-worker/wrangler.toml` (the file shows
+how). When the page and the helper share a domain, `/fetch` alone is enough. For local tests,
+`npx wrangler dev` runs the helper on your machine.
 
 ## The repository
 
@@ -74,6 +118,8 @@ added sources only.
 * `ronald-core`: the emulator core, from Ronald. Each change to it is on a branch of its own,
   `core/<what it fixes>`, made from `master` as Ronald's own branches are, then merged into `drawnui`.
 * `ronald-egui`: Ronald's own egui frontend, kept as it is.
+* `cors-worker`: the optional helper the browser build reads CPC-Power, Genesis8bit and pouet.net
+  through (see "The browser build and CORS").
 
 ## Credits
 

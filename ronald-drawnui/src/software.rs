@@ -208,9 +208,7 @@ pub struct Software {
     extra: Handle<SkiaLayout>,
     extra_shown: Option<String>,
     // CPC-Power's download check.
-    #[cfg(not(target_os = "emscripten"))]
     check: Option<std::sync::mpsc::Receiver<remote::Check>>,
-    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
     cookie: String,
     letters: String,
     pictures: Option<(Vec<u8>, Vec<u8>)>,
@@ -293,7 +291,6 @@ fn genesis_entries(pages: &[(String, String)]) -> Vec<Entry> {
 /// CPC-Power's list (its database export), and the day it was fetched: once a day at most.
 const CPC_POWER_LIST: &str = "cpc-power.json";
 
-#[cfg(not(target_os = "emscripten"))]
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct CpcPowerKept {
     day: u64,
@@ -326,34 +323,27 @@ impl Software {
             .unwrap_or_default();
         let state = if archive.is_empty() { State::Loading } else { State::Ready };
         sources.push(Source { kind: Kind::Archive, url: None, name: "Internet Archive".into(), entries: archive, state });
-        // Its pages cannot be read by a browser page (no cross-origin answers): desktop only.
-        #[cfg(not(target_os = "emscripten"))]
-        let cpc_power_day = {
-            let kept: CpcPowerKept = kept(CPC_POWER_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            let entries: Vec<Entry> = kept.titles.into_iter().map(|(num, title, year, author, kind)| remote::cpc_power_entry(num, title, year, author, kind)).collect();
+        // CPC-Power, Genesis8bit and pouet.net answer no browser page (no CORS): in the browser
+        // they are read through the CORS helper, or left out when the build has none.
+        let (mut cpc_power_day, mut pouet_date) = (0, String::new());
+        if remote::proxied_sources() {
+            let kept_power: CpcPowerKept = kept(CPC_POWER_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let entries: Vec<Entry> = kept_power.titles.into_iter().map(|(num, title, year, author, kind)| remote::cpc_power_entry(num, title, year, author, kind)).collect();
             let state = if entries.is_empty() { State::Loading } else { State::Ready };
             sources.push(Source { kind: Kind::CpcPower, url: None, name: "CPC-Power".into(), entries, state });
-            kept.day
-        };
-        // Its pages answer no browser page either: desktop only.
-        #[cfg(not(target_os = "emscripten"))]
-        {
+            cpc_power_day = kept_power.day;
+
             let pages: Vec<(String, String)> = kept(GENESIS_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             let entries = genesis_entries(&pages);
             let state = if entries.is_empty() { State::Loading } else { State::Ready };
             sources.push(Source { kind: Kind::Genesis, url: None, name: "Genesis8bit".into(), entries, state });
-        }
-        // Pouet's data dumps answer no browser page either: desktop only.
-        #[cfg(target_os = "emscripten")]
-        let pouet_date = String::new();
-        #[cfg(not(target_os = "emscripten"))]
-        let pouet_date = {
-            let kept: PouetKept = kept(POUET_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            let entries: Vec<Entry> = kept.prods.iter().map(remote::pouet_entry).collect();
+
+            let kept_pouet: PouetKept = kept(POUET_LIST).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let entries: Vec<Entry> = kept_pouet.prods.iter().map(remote::pouet_entry).collect();
             let state = if entries.is_empty() { State::Loading } else { State::Ready };
             sources.push(Source { kind: Kind::Pouet, url: None, name: "Pouët".into(), entries, state });
-            kept.date
-        };
+            pouet_date = kept_pouet.date;
+        }
         let file = data.as_ref().map(|d| d.join("sources.txt"));
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for url in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -365,8 +355,6 @@ impl Software {
             }
         }
         let pictures_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("thumbs")) };
-        #[cfg(target_os = "emscripten")]
-        let cpc_power_day = 0;
         Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, pouet_date, cpc_power_day, ..Default::default() }
     }
 
@@ -424,7 +412,7 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
 /// Pouet's dumps: the newest one is downloaded (15 MB) only when the kept list comes from an
 /// older one; it is unpacked and read on a thread of its own, and lands in `pouet_parsed`.
 fn pouet_check(cx: &mut Cx) {
-    cx.fetch_bytes(remote::POUET_DUMPS, |cx, bytes| {
+    cx.fetch_bytes(&remote::via(remote::POUET_DUMPS), |cx, bytes| {
         cx.postpone_before_draw(move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Pouet) else { return };
             let Some((date, url)) = remote::pouet_newest_dump(&bytes) else {
@@ -441,7 +429,7 @@ fn pouet_check(cx: &mut Cx) {
                 app.software.progress_text = "Loading Pouët's list (its weekly dump, 15 MB)…".into();
             }
             let slot = app.software.pouet_parsed.clone();
-            cx.fetch_bytes(&url, move |_cx, gz| {
+            cx.fetch_bytes(&remote::via(&url), move |_cx, gz| {
                 let read = move || {
                     let prods = remote::pouet_cpc_prods(&zip::gunzip(&gz)?)?;
                     Some(PouetKept { date, prods })
@@ -488,7 +476,7 @@ fn pouet_arrived(app: &mut App) {
 /// one's place once all pages are here, and is kept.
 fn genesis_page(cx: &mut Cx, n: usize) {
     let Some((page, _)) = remote::GENESIS_PAGES.get(n) else { return };
-    cx.fetch_bytes(&remote::genesis_page_url(page), move |cx, bytes| {
+    cx.fetch_bytes(&remote::via(&remote::genesis_page_url(page)), move |cx, bytes| {
         cx.postpone_before_draw(move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Genesis) else { return };
             let first_time = app.software.sources[i].state == State::Loading;
@@ -583,7 +571,7 @@ fn archive_page(cx: &mut Cx, page: usize) {
 
 /// CPC-Power's whole list (its database export, 1.6 MB), kept for the day.
 fn cpc_power_list(cx: &mut Cx) {
-    cx.fetch_bytes(&remote::cpc_power_export_url(), |cx, bytes| {
+    cx.fetch_bytes(&remote::via(&remote::cpc_power_export_url()), |cx, bytes| {
         cx.postpone_before_draw(move |app: &mut App, _cx| {
             let Some(i) = source_index(app, Kind::CpcPower) else { return };
             let found = remote::cpc_power_export(&remote::latin1(&bytes));
@@ -659,7 +647,6 @@ pub fn open(app: &mut App, cx: &mut Cx) {
 
 /// Every frame on a Software screen: the grid and the source list follow the sources.
 pub fn tick(app: &mut App, cx: &mut Cx) {
-    #[cfg(not(target_os = "emscripten"))]
     check_tick(app, cx);
     pouet_arrived(app);
     match app.software.page {
@@ -808,7 +795,7 @@ fn picture_file(folder: &std::path::Path, url: &str) -> PathBuf {
 fn bound_picture(app: &App, source: &str, image: Handle<SkiaImage>) -> String {
     app.software.bound.borrow_mut().insert(image.into(), source.to_owned());
     let Some(folder) = app.software.pictures_folder.as_ref().filter(|_| source.starts_with("http")) else {
-        return source.to_owned();
+        return remote::via(source);
     };
     let file = picture_file(folder, source);
     if file.is_file() {
@@ -837,7 +824,7 @@ fn ask_picture(app: &mut App, cx: &mut Cx, url: String, image: Handle<SkiaImage>
 /// arrives. Files of the app and the browser (which loads web addresses itself) go as they are.
 fn picture_source(app: &mut App, cx: &mut Cx, source: &str, image: Handle<SkiaImage>) -> String {
     let Some(folder) = app.software.pictures_folder.clone().filter(|_| source.starts_with("http")) else {
-        return source.to_owned();
+        return remote::via(source);
     };
     let file = picture_file(&folder, source);
     if file.is_file() {
@@ -861,7 +848,7 @@ fn fetch_pictures(app: &mut App, cx: &mut Cx) {
         let Some(url) = app.software.queue.pop_front() else { return };
         app.software.in_flight += 1;
         let asked = url.clone();
-        cx.fetch_bytes(&url, move |cx, bytes| {
+        cx.fetch_bytes(&remote::via(&url), move |cx, bytes| {
             cx.postpone_before_draw(move |app: &mut App, cx| picture_arrived(app, cx, &asked, bytes));
         });
     }
@@ -1277,9 +1264,9 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                     }
                 })
             }),
-            Remote::CpcPower(num) => cx.fetch_bytes(&remote::cpc_power_detail_url(num), move |cx, page| {
+            Remote::CpcPower(num) => cx.fetch_bytes(&remote::via(&remote::cpc_power_detail_url(num)), move |cx, page| {
                 // Its disks are on its dumps tab: asked for once the page is here.
-                cx.fetch_bytes(&remote::cpc_power_dumps_url(num), move |cx, dumps| {
+                cx.fetch_bytes(&remote::via(&remote::cpc_power_dumps_url(num)), move |cx, dumps| {
                     cx.postpone_before_draw(move |app: &mut App, _cx| {
                         let Some(entry) = app.software.sources.get_mut(s).and_then(|x| x.entries.get_mut(e)) else { return };
                         entry.description = remote::cpc_power_description(&remote::latin1(&page));
@@ -1363,34 +1350,25 @@ fn dump_label(name: &str) -> String {
 
 /// CPC-Power's download check for disk `dump` of title `num` (desktop: its two pictures shown).
 fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
-    #[cfg(not(target_os = "emscripten"))]
-    {
-        let cached = dump_file(app, num, &dump);
-        app.software.dump = Some(dump.clone());
-        if let Some(image) = cached.as_ref().and_then(|p| std::fs::read(p).ok()) {
-            if dump.is_tape() {
-                start_tape(app, cx, image, cached.unwrap());
-            } else {
-                start(app, cx, image, cached.unwrap());
-            }
-            return;
+    let cached = dump_file(app, num, &dump);
+    app.software.dump = Some(dump.clone());
+    if let Some(image) = cached.as_ref().and_then(|p| std::fs::read(p).ok()) {
+        if dump.is_tape() {
+            start_tape(app, cx, image, cached.unwrap());
+        } else {
+            start(app, cx, image, cached.unwrap());
         }
-        app.software.pictures = None;
-        app.software.letters.clear();
-        app.software.check = Some(remote::check_start(num, &dump));
-        let what = if dump.is_tape() { "tape" } else { "disk" };
-        app.software.dump = Some(dump);
-        status(app, cx, &format!("Asking CPC-Power for the {what}…"));
+        return;
     }
-    #[cfg(target_os = "emscripten")]
-    {
-        let _ = (num, dump);
-        status(app, cx, "CPC-Power downloads work in the desktop DrawnCPC.");
-    }
+    app.software.pictures = None;
+    app.software.letters.clear();
+    app.software.check = Some(remote::check_start(cx, num, &dump));
+    let what = if dump.is_tape() { "tape" } else { "disk" };
+    app.software.dump = Some(dump);
+    status(app, cx, &format!("Asking CPC-Power for the {what}…"));
 }
 
 /// The check's answers: its pictures to show, the disk, or wrong letters (a new check then).
-#[cfg(not(target_os = "emscripten"))]
 fn check_tick(app: &mut App, cx: &mut Cx) {
     let Some(answer) = app.software.check.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
     app.software.check = None;
@@ -1447,7 +1425,7 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
             if let (Some((_, _, entry)), Some(dump)) = (shown_entry(app), app.software.dump.clone())
                 && let Remote::CpcPower(num) = entry.remote
             {
-                app.software.check = Some(remote::check_start(num, &dump));
+                app.software.check = Some(remote::check_start(cx, num, &dump));
             }
         }
         remote::Check::Failed(why) => {
@@ -1482,17 +1460,12 @@ fn check_panel(app: &App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaShape> 
 }
 
 fn send_check(app: &mut App, cx: &mut Cx) {
-    #[cfg(not(target_os = "emscripten"))]
-    {
-        let letters = app.software.letters.trim().to_owned();
-        if letters.is_empty() {
-            return;
-        }
-        app.software.check = Some(remote::check_answer(app.software.cookie.clone(), letters));
-        status(app, cx, "Checking the letters; the download starts a few seconds after…");
+    let letters = app.software.letters.trim().to_owned();
+    if letters.is_empty() {
+        return;
     }
-    #[cfg(target_os = "emscripten")]
-    let _ = (app, cx);
+    app.software.check = Some(remote::check_answer(cx, app.software.cookie.clone(), letters));
+    status(app, cx, "Checking the letters; the download starts a few seconds after…");
 }
 
 /// A picture from its file bytes (PNG, GIF, JPEG).
@@ -1561,7 +1534,7 @@ fn play(app: &mut App, cx: &mut Cx) {
 /// The download from the first address that answers.
 fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached: Option<PathBuf>) {
     let url = addresses.remove(0);
-    cx.fetch_bytes(&url, move |cx, bytes| {
+    cx.fetch_bytes(&remote::via(&url), move |cx, bytes| {
         if bytes.is_empty() && !addresses.is_empty() {
             fetch_download(cx, addresses, entry, cached);
             return;
@@ -1660,7 +1633,7 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
     app.software.busy = false;
     if bytes.is_empty() {
         let why = if cfg!(target_os = "emscripten") {
-            "That site does not let a browser page download it. Open its page, or use the desktop DrawnCPC."
+            "That site does not let a browser page download it: open its page, download it there, then File > Insert disk or tape."
         } else {
             "No answer from the site that has it. Check the connection, or open its page."
         };

@@ -56,14 +56,20 @@ Found while building the first version; none of it blocks the main path.
   a key of an itch account), Demozoo sits behind a Cloudflare browser check and its API now needs an
   account. Both would need such an account or key.
 - Software: CPC-Power's download check (letters to type) is shown in the app; its descriptions are
-  in French (the site's own text). Its pages answer no browser page (CORS): desktop only.
+  in French (the site's own text). In the browser: through the optional CORS helper (cors-worker/, README), else left out.
 - Software: in the browser, downloads work only from sites that allow it (CORS; GitHub does,
-  usebox.net and sean.co.uk do not): those titles say so and offer the author's page.
+  usebox.net and sean.co.uk do not): those titles say so and offer the author's page. CPC-Power,
+  Genesis8bit, pouet.net and scene.org go through the optional CORS helper (cors-worker/).
+- CORS helper: the right-letters path of CPC-Power's check in the browser (helper waits 5 s, then
+  returns the file) is untested end to end: it needs letters typed by a person. Wrong letters tested.
+- CORS helper: not deployed yet; the published site needs it deployed and the web build made with
+  DRAWNCPC_PROXY. A CPC-Power cover the site answers empty for is fetched again on every card bind in
+  the browser (no pictures folder there to remember it as missing).
 - Software: the desktop build now carries the http feature (ureq with rustls), about 1-2 MB more.
 - Selectable text: two fast clicks on a disassembly line are a double click (selects a word), so the second click does not toggle the breakpoint; single clicks a moment apart do. Check whether drawnui should still deliver the tap there.
 - Genesis8bit (2026-11-21): about 1,500 titles from 8 pages (free and ex-commercial games, demos, disk zines, music, graphics, utilities, programming; the "conversions" page is PC remakes, left out). No screenshots there: those cards show the title in the CPC's yellow on blue. Open:
   - 8 LZH archives are left out (no LZH reader).
-  - Desktop only (its pages answer no browser page: no CORS).
+  - In the browser only through the optional CORS helper (no CORS of its own).
 - Other sites from Genesis8bit's links, checked 2026-11-21, none a disk source to list as is: CPCRulez (reviews and articles), Memory Full (its productions link to pouet.net), Amstrad Power / AUA / Octoate (news posts), CPC Game Reviews (reviews and screenshots; downloads link to CPC-Power), acpc.me (books and magazines; about 95 DSKs among user contributions), Amstrad ESP and CPCWiki (Cloudflare check), CPCMANIA (refuses scripts). Ideas: pouet.net (demos, has a JSON API) as a demo source; CPC Game Reviews as screenshots and reviews for titles of other sources.
-- .YM tune player (ST-Sound built in): desktop tested; the browser build has it, but no source there offers .YM tunes yet (Genesis8bit is desktop only). Not run on a Mac yet.
+- .YM tune player (ST-Sound built in): desktop tested; browser tested 2026-11-24 with Genesis8bit's tunes through the CORS helper (plays, clock runs; sound not listened to by the agent). Not run on a Mac yet.
 - Pouet (2026-11-21): 704 CPC prods from the weekly dump (data.pouet.net, 15 MB, read off the frame thread, kept as lists/pouet.json). scene.org downloads try mirrors de, nl, us, then its own pick (its default Polish mirror did not answer). RAR / 7-Zip downloads (about 40) say they cannot be unpacked yet. "What A Cool Week-End!" (Benediction): its lower half looked garbled in a headless run, maybe a CRTC trick the core lacks.

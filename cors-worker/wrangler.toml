@@ -1,0 +1,7 @@
+# The optional CORS helper of DrawnCPC's browser build (see the README). Deploy with
+# `npx wrangler deploy` from this folder; to serve it on your own site's domain, add a route, e.g.
+#   routes = [{ pattern = "cpc.example.org/fetch*", zone_name = "example.org" }]
+# and build the browser version with DRAWNCPC_PROXY set to that address.
+name = "drawncpc-cors"
+main = "worker.js"
+compatibility_date = "2025-10-01"
