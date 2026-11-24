@@ -1,0 +1,315 @@
+//! The CPC 6128's keyboard drawn under its screen (shown or hidden from the top bar): every key
+//! is clickable or touchable, the keys the CPC holds now light up, whatever pressed them. Shift and
+//! CONTROL stay down for the next key (a finger cannot hold two keys at once), a second press lets
+//! them go. It fits its width: the same layout, smaller on a narrow window.
+
+use drawnui::Detached;
+use drawnui::prelude::*;
+
+use crate::App;
+
+/// One key is this many points wide in the layout; the keyboard is 18.5 keys by 5 rows.
+const UNIT: f32 = 46.0;
+const GAP: f32 = 4.0;
+const PAD: f32 = 10.0;
+pub const WIDTH: f32 = 18.5 * UNIT + 2.0 * PAD;
+pub const HEIGHT: f32 = 5.0 * UNIT + 2.0 * PAD;
+/// The tallest the keyboard gets, in points (a wide window does not make huge keys).
+pub const MAX_HEIGHT: f32 = HEIGHT;
+
+const PANEL: u32 = 0xFF15171E;
+const KEY: u32 = 0xFF2B3042;
+const KEY_HOVER: u32 = 0xFF363C52;
+const FUNCTION: u32 = 0xFF22365A;
+const LIT: u32 = 0xFF3D6FD0;
+const TEXT: u32 = 0xFFE7EAF3;
+const MUTED: u32 = 0xFF9AA1B5;
+
+/// A key: ronald-core's name, its legend, where it sits (in keys from the top-left) and its size.
+struct Key {
+    key: &'static str,
+    legend: &'static str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+const fn k(key: &'static str, legend: &'static str, x: f32, y: f32, w: f32) -> Key {
+    Key { key, legend, x, y, w, h: 1.0 }
+}
+
+/// The CPC 6128's keys, row by row, then the function keys and the cursor keys at the right.
+const KEYS: &[Key] = &[
+    k("Escape", "ESC", 0.0, 0.0, 1.0),
+    k("Key1", "", 1.0, 0.0, 1.0),
+    k("Key2", "", 2.0, 0.0, 1.0),
+    k("Key3", "", 3.0, 0.0, 1.0),
+    k("Key4", "", 4.0, 0.0, 1.0),
+    k("Key5", "", 5.0, 0.0, 1.0),
+    k("Key6", "", 6.0, 0.0, 1.0),
+    k("Key7", "", 7.0, 0.0, 1.0),
+    k("Key8", "", 8.0, 0.0, 1.0),
+    k("Key9", "", 9.0, 0.0, 1.0),
+    k("Key0", "", 10.0, 0.0, 1.0),
+    k("Minus", "", 11.0, 0.0, 1.0),
+    k("Caret", "", 12.0, 0.0, 1.0),
+    k("Clear", "CLR", 13.0, 0.0, 1.0),
+    k("Delete", "DEL", 14.0, 0.0, 1.0),
+    k("Tab", "TAB", 0.0, 1.0, 1.5),
+    k("Q", "", 1.5, 1.0, 1.0),
+    k("W", "", 2.5, 1.0, 1.0),
+    k("E", "", 3.5, 1.0, 1.0),
+    k("R", "", 4.5, 1.0, 1.0),
+    k("T", "", 5.5, 1.0, 1.0),
+    k("Y", "", 6.5, 1.0, 1.0),
+    k("U", "", 7.5, 1.0, 1.0),
+    k("I", "", 8.5, 1.0, 1.0),
+    k("O", "", 9.5, 1.0, 1.0),
+    k("P", "", 10.5, 1.0, 1.0),
+    k("At", "", 11.5, 1.0, 1.0),
+    k("BracketLeft", "", 12.5, 1.0, 1.0),
+    Key { key: "Enter", legend: "RETURN", x: 13.75, y: 1.0, w: 1.25, h: 2.0 },
+    k("CapsLock", "CAPS LOCK", 0.0, 2.0, 1.75),
+    k("A", "", 1.75, 2.0, 1.0),
+    k("S", "", 2.75, 2.0, 1.0),
+    k("D", "", 3.75, 2.0, 1.0),
+    k("F", "", 4.75, 2.0, 1.0),
+    k("G", "", 5.75, 2.0, 1.0),
+    k("H", "", 6.75, 2.0, 1.0),
+    k("J", "", 7.75, 2.0, 1.0),
+    k("K", "", 8.75, 2.0, 1.0),
+    k("L", "", 9.75, 2.0, 1.0),
+    k("Colon", "", 10.75, 2.0, 1.0),
+    k("Semicolon", "", 11.75, 2.0, 1.0),
+    k("BracketRight", "", 12.75, 2.0, 1.0),
+    k("Shift", "SHIFT", 0.0, 3.0, 2.25),
+    k("Z", "", 2.25, 3.0, 1.0),
+    k("X", "", 3.25, 3.0, 1.0),
+    k("C", "", 4.25, 3.0, 1.0),
+    k("V", "", 5.25, 3.0, 1.0),
+    k("B", "", 6.25, 3.0, 1.0),
+    k("N", "", 7.25, 3.0, 1.0),
+    k("M", "", 8.25, 3.0, 1.0),
+    k("Comma", "", 9.25, 3.0, 1.0),
+    k("Period", "", 10.25, 3.0, 1.0),
+    k("Slash", "", 11.25, 3.0, 1.0),
+    k("Backslash", "", 12.25, 3.0, 1.0),
+    k("Shift", "SHIFT", 13.25, 3.0, 1.75),
+    k("Control", "CONTROL", 0.0, 4.0, 2.25),
+    k("Copy", "COPY", 2.25, 4.0, 1.75),
+    k("Space", "", 4.0, 4.0, 8.0),
+    k("NumpadEnter", "ENTER", 12.0, 4.0, 3.0),
+    k("Numpad7", "f7", 15.5, 0.0, 1.0),
+    k("Numpad8", "f8", 16.5, 0.0, 1.0),
+    k("Numpad9", "f9", 17.5, 0.0, 1.0),
+    k("Numpad4", "f4", 15.5, 1.0, 1.0),
+    k("Numpad5", "f5", 16.5, 1.0, 1.0),
+    k("Numpad6", "f6", 17.5, 1.0, 1.0),
+    k("Numpad1", "f1", 15.5, 2.0, 1.0),
+    k("Numpad2", "f2", 16.5, 2.0, 1.0),
+    k("Numpad3", "f3", 17.5, 2.0, 1.0),
+    k("Numpad0", "f0", 15.5, 3.0, 1.0),
+    k("ArrowUp", "", 16.5, 3.0, 1.0),
+    k("NumpadPeriod", "f.", 17.5, 3.0, 1.0),
+    k("ArrowLeft", "", 15.5, 4.0, 1.0),
+    k("ArrowDown", "", 16.5, 4.0, 1.0),
+    k("ArrowRight", "", 17.5, 4.0, 1.0),
+];
+
+/// What a finger or the mouse does on the drawn keyboard.
+#[derive(Default)]
+pub struct DrawnKeys {
+    /// The key down under the pointer now.
+    down: Option<&'static str>,
+    /// Shift and CONTROL pressed on the drawn keyboard: they stay down for the next key.
+    latched: Vec<&'static str>,
+}
+
+fn is_modifier(key: &str) -> bool {
+    matches!(key, "Shift" | "Control")
+}
+
+/// A cursor key's arrow, pointing up (turned for the others).
+const ARROW: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M12 4l7 8h-4.5v8h-5v-8H5z'/></svg>";
+
+/// How far a cursor key's arrow turns from pointing up.
+fn arrow_turn(key: &str) -> Option<f32> {
+    match key {
+        "ArrowUp" => Some(0.0),
+        "ArrowRight" => Some(90.0),
+        "ArrowDown" => Some(180.0),
+        "ArrowLeft" => Some(270.0),
+        _ => None,
+    }
+}
+
+/// The key's legend: its name, or the characters it types (Shift's above).
+fn legend(key: &Key) -> (String, String) {
+    if !key.legend.is_empty() {
+        return (key.legend.to_owned(), String::new());
+    }
+    if key.key == "Space" || arrow_turn(key.key).is_some() {
+        return (String::new(), String::new());
+    }
+    let plain = crate::typing::char_of(key.key, false).unwrap_or(' ');
+    let shifted = crate::typing::char_of(key.key, true).unwrap_or(' ');
+    if plain.is_ascii_alphabetic() {
+        return (plain.to_ascii_uppercase().to_string(), String::new());
+    }
+    (plain.to_string(), shifted.to_string())
+}
+
+/// What screen readers call a key.
+fn spoken(key: &Key) -> String {
+    match key.key {
+        "Space" => "Space".into(),
+        "ArrowUp" => "Cursor up".into(),
+        "ArrowDown" => "Cursor down".into(),
+        "ArrowLeft" => "Cursor left".into(),
+        "ArrowRight" => "Cursor right".into(),
+        _ => {
+            let (main, shifted) = legend(key);
+            if shifted.is_empty() || shifted == " " { main } else { format!("{main} {shifted}") }
+        }
+    }
+}
+
+fn press(app: &mut App, cx: &mut Cx, key: &'static str) {
+    // The physical keyboard stays the CPC's.
+    cx.focus(Some(app.screen));
+    if is_modifier(key) {
+        if let Some(i) = app.drawn_keys.latched.iter().position(|k| *k == key) {
+            app.drawn_keys.latched.remove(i);
+            let_go_modifier(app, key);
+        } else {
+            app.drawn_keys.latched.push(key);
+            if key == "Shift" {
+                app.host_shift = true;
+            } else {
+                app.press(key);
+            }
+        }
+        return;
+    }
+    if let Some(previous) = app.drawn_keys.down.replace(key) {
+        app.release(previous);
+    }
+    app.press(key);
+}
+
+fn let_go_modifier(app: &mut App, key: &'static str) {
+    if key == "Shift" {
+        app.host_shift = false;
+    } else {
+        app.release(key);
+    }
+}
+
+/// The pointer let go: the key goes up, and Shift and CONTROL held for it with it.
+fn release(app: &mut App) {
+    let Some(key) = app.drawn_keys.down.take() else { return };
+    app.release(key);
+    for modifier in std::mem::take(&mut app.drawn_keys.latched) {
+        let_go_modifier(app, modifier);
+    }
+}
+
+fn key_view(key: &'static Key) -> Build<SkiaShape> {
+    let (main, shifted) = legend(key);
+    let function = key.key.starts_with("Numpad") || key.key.starts_with("Arrow");
+    let base = if function { FUNCTION } else { KEY };
+    let name = key.key;
+    let words = main.len() > 2;
+    let mut labels: Vec<Detached> = Vec::new();
+    if !shifted.is_empty() && shifted != " " {
+        labels.push(SkiaLabel::new(shifted).font_size(12).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into());
+    }
+    match arrow_turn(name) {
+        Some(turn) => labels.push(SkiaSvg::from_string(ARROW).width_request(18).height_request(18).rotation(turn).tint_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION).into()),
+        None => labels.push(
+            SkiaLabel::new(main)
+                .font_size(if words { 10 } else { 15 })
+                .text_color(Color::new(TEXT))
+                .horizontal_options(LayoutOptions::Center)
+                .accessibility_role(Aria::PRESENTATION)
+                .into(),
+        ),
+    }
+    SkiaShape::new()
+        .corner_radius(5)
+        .margin((key.x * UNIT + PAD, key.y * UNIT + PAD, 0.0, 0.0))
+        .width_request(key.w * UNIT - GAP)
+        .height_request(key.h * UNIT - GAP)
+        .background_color(Color::new(base))
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(format!("{} key", spoken(key)))
+        .observe(move |me, app: &App| {
+            let held = app.held.iter().any(|h| h.key == name && !h.released) || (name == "Shift" && app.drawn_keys.latched.contains(&"Shift"));
+            me.set_background_color(Color::new(if held { LIT } else { base }));
+            if is_modifier(name) {
+                me.set_accessibility_is_pressed(Some(app.drawn_keys.latched.contains(&name)));
+            }
+        })
+        .on_hovered(move |me, app: &mut App, _cx, on| {
+            let held = app.held.iter().any(|h| h.key == name);
+            if !held {
+                me.set_background_color(Color::new(if on { KEY_HOVER } else { base }));
+            }
+        })
+        .consume_gestures(move |_me, app: &mut App, cx, g| match g.kind {
+            GestureKind::Down => {
+                press(app, cx, name);
+                true
+            }
+            GestureKind::Up => {
+                release(app);
+                true
+            }
+            GestureKind::Tapped => true,
+            _ => false,
+        })
+        // Enter or Space from the keyboard, or a screen reader's activation: a short press.
+        .on_tapped(move |_me, app: &mut App, cx| {
+            if cx.gesture().is_none() {
+                press(app, cx, name);
+                release(app);
+            }
+        })
+        .children(SkiaStack::new().spacing(0).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center).children(labels))
+}
+
+/// The keyboard: its keys at their places, fitted to the room it gets.
+pub fn view(app: &mut App) -> Build<RescalingLayout> {
+    RescalingLayout::new(WIDTH, HEIGHT)
+        .fill_x()
+        .height_request(MAX_HEIGHT)
+        .background_color(Color::new(PANEL))
+        .accessibility_role(Aria::GROUP)
+        .accessibility_label("CPC keyboard")
+        .observe(|me, app: &App| me.set_is_visible(app.keymap.shown))
+        // A press that ends off its key still lets the key go.
+        .consume_gestures(|_me, app: &mut App, _cx, g| {
+            if matches!(g.kind, GestureKind::Up) {
+                release(app);
+            }
+            false
+        })
+        .assign(&mut app.keyboard_view)
+        .children(SkiaLayer::new().width_request(WIDTH).height_request(HEIGHT).horizontal_options(LayoutOptions::Center).children(
+            KEYS.iter().map(|k| Detached::from(key_view(k))).collect::<Vec<_>>(),
+        ))
+}
+
+/// The keyboard's height for a window `width` points wide: the layout's proportions, up to
+/// `MAX_HEIGHT`.
+pub fn height_for(width: f32) -> f32 {
+    (width * HEIGHT / WIDTH).min(MAX_HEIGHT)
+}
+
+#[cfg(test)]
+impl App {
+    pub(crate) fn drawn_keys_latched(&self, key: &str) -> bool {
+        self.drawn_keys.latched.contains(&key)
+    }
+}

@@ -8,7 +8,9 @@ rustflags = [
     "-C", "link-arg=-sMAX_WEBGL_VERSION=2",
     "-C", "link-arg=-sMODULARIZE=1",
     "-C", "link-arg=-sEXPORT_NAME=createDrawnUi",
-    "-C", "link-arg=-sEXPORTED_RUNTIME_METHODS=GL,HEAPU8,UTF8ToString",
+    "-C", "link-arg=-sEXPORTED_RUNTIME_METHODS=GL,HEAPU8,UTF8ToString,FS,addRunDependency,removeRunDependency",
+    # The settings live in the browser's IndexedDB (index.html mounts it at /drawncpc).
+    "-C", "link-arg=-lidbfs.js",
     "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
     # A 1 MB main-thread stack (emscripten's default 64 KB overflows on deep pages) and the check that
     # turns an overflow into a clear abort instead of silent memory corruption. Keep both.

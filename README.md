@@ -28,14 +28,19 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 * **Plays chip music.** A title of .YM tunes (such as Genesis8bit's collections of CPC game music)
   opens a tune player: play and pause, previous and next, the tune's name, author and length.
   The tunes are played by Arnaud Carré's ST-Sound, built in.
-* **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire. Joystick → Assign keys…
-  maps any key; Joystick → Use joystick switches it on and off.
+* **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire; Settings → Joystick
+  switches it on and off and puts it on any keys.
 * **Commands from the menu.** Run, Cat, List and Cls are typed for you, and the commands you typed are
   kept in Recent.
-* **Every key is the CPC's.** The app has no keyboard shortcut of its own; its menus open with the
-  mouse. F1 to F9 are the CPC's f1 to f9 and F10 its f0 (its function keys, also on the numeric pad);
-  Alt+F4 closes the window.
-* **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Sound → Tune drive sound…).
+* **Every key is the CPC's, but one.** F10 takes the keyboard to the menus (Escape gives it back).
+  COPY is on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad (f0 there too). Settings →
+  Keyboard puts COPY, ESC, TAB, CONTROL, the function keys and the menu key on any PC key.
+* **The CPC's keyboard on screen.** The keyboard button in the top bar (or Hardware → CPC keyboard)
+  shows the 6128's keyboard under its screen: click or touch its keys; SHIFT and CONTROL stay down for
+  the next key. The keys the CPC holds light up, whatever pressed them.
+* **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Settings → Sound, with
+  its tuning).
+* **Settings** keep the keys, the joystick and the sound, on the desktop and in the browser.
 
 ## Tools
 

@@ -2,6 +2,7 @@
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
 mod basic;
+mod cpc_keyboard;
 mod debugger;
 mod disk_start;
 mod drive_sound;
@@ -13,6 +14,7 @@ mod menu;
 mod music;
 mod screen;
 mod remote;
+mod settings;
 mod software;
 mod sound;
 mod tools;
@@ -158,6 +160,13 @@ pub struct App {
     sound: Sound,
     tune: TuneState,
     joystick: Joystick,
+    /// The PC keys of the CPC's special keys and of the menu bar (Settings > Keyboard).
+    keymap: keys::KeyMap,
+    settings: settings::Settings,
+    /// The CPC's keyboard drawn under its screen, and what the pointer does on it.
+    keyboard_view: Handle<RescalingLayout>,
+    keyboard_height: f32,
+    drawn_keys: cpc_keyboard::DrawnKeys,
     /// The Insert disk dialog, open on a thread of its own: the app keeps running while it is
     /// open (the menu that asked closes, the CPC goes on), and its answer comes here.
     #[cfg(not(target_os = "emscripten"))]
@@ -182,6 +191,9 @@ impl App {
     /// `data`: the folder the recent lines and the sound settings are kept in (`None`: nothing is
     /// kept); `audio`: the sound output (`None`: silent).
     fn new(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Self {
+        // The browser keeps the settings and the typed lines only: its disks have no paths to
+        // come back to, and its pictures load from addresses, not files.
+        let files = if cfg!(target_os = "emscripten") { None } else { data.clone() };
         let mut app = App {
             driver: Driver::with_config(config()),
             video: Video::default(),
@@ -195,7 +207,7 @@ impl App {
             status_shown: String::new(),
             disk_music: false,
             next_disk_music: false,
-            music_disks: helpers::MusicDisks::load(data.as_ref().map(|d| d.join("music-disks.txt"))),
+            music_disks: helpers::MusicDisks::load(files.as_ref().map(|d| d.join("music-disks.txt"))),
             helper_swap: None,
             music: music::Music::default(),
             focused_once: false,
@@ -204,21 +216,26 @@ impl App {
             typer: Typer::default(),
             recorder: LineRecorder::default(),
             recent: Recent::load(data.as_ref().map(|d| d.join("recent.txt"))),
-            recent_media: RecentMedia::load(data.as_ref().map(|d| d.join("recent-media.txt"))),
+            recent_media: RecentMedia::load(files.as_ref().map(|d| d.join("recent-media.txt"))),
             next_name: None,
             led: Handle::default(),
             led_lit: false,
             sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
             tune: TuneState::default(),
             joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
-            last_disk_file: data.as_ref().map(|d| d.join("last-disk.txt")),
+            keymap: keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt"))),
+            settings: settings::Settings::default(),
+            keyboard_view: Handle::default(),
+            keyboard_height: 0.0,
+            drawn_keys: cpc_keyboard::DrawnKeys::default(),
+            last_disk_file: files.as_ref().map(|d| d.join("last-disk.txt")),
             #[cfg(not(target_os = "emscripten"))]
             disk_dialog: None,
             drive_test: None,
             tools: tools::Tools::default(),
             shell: Handle::default(),
             debugger: debugger::Debugger::default(),
-            software: software::Software::load(data.clone()),
+            software: software::Software::load(files),
             hidden: false,
         };
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
@@ -416,8 +433,17 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     if let Some((name, bytes)) = web_pick::take() {
         put_picked(app, cx, name, bytes);
     }
-    let narrow = cx.canvas_size().width < menu::NARROW;
+    let width = cx.canvas_size().width;
+    let narrow = width < menu::NARROW;
     menu::set_narrow(app, cx, narrow);
+    // The drawn keyboard keeps its proportions as the window's width changes.
+    let height = cpc_keyboard::height_for(width);
+    if height != app.keyboard_height {
+        app.keyboard_height = height;
+        if let Some(mut view) = cx.get_mut(app.keyboard_view) {
+            view.set_height_request(height);
+        }
+    }
     let (keys, lost) = match cx.get_mut(app.screen) {
         Some(mut screen) => {
             let screen = screen.control_mut();
@@ -432,6 +458,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     let keys = if app.tools.frozen { Vec::new() } else { keys };
     for (i, input) in keys.iter().enumerate() {
         match *input {
+            // The menu key takes the keyboard to the menu bar.
+            KeyInput::Down(code) if Some(code) == app.keymap.menu => menu::keys_to_bar(app, cx),
             KeyInput::Down(code) => key_down(app, code, keys.get(i + 1)),
             KeyInput::Up(code) => key_up(app, code),
             // Read with the key that typed it.
@@ -748,6 +776,13 @@ fn key_down(app: &mut App, code: InputKey, next: Option<&KeyInput>) {
         app.press(key);
         return;
     }
+    // A PC key chosen for a CPC key (Settings > Keyboard) presses that key, whatever it types.
+    if let Some(key) = app.keymap.chosen(code) {
+        app.press(key);
+        let shift = app.host_shift;
+        app.record(key, shift);
+        return;
+    }
     // The CPC's Shift follows once every key of this frame is known (`sync_shift`).
     if matches!(code, "ShiftLeft" | "ShiftRight") {
         app.host_shift = true;
@@ -773,6 +808,10 @@ fn key_down(app: &mut App, code: InputKey, next: Option<&KeyInput>) {
 
 fn key_up(app: &mut App, code: InputKey) {
     if let Some(key) = app.joystick.map(code) {
+        app.release(key);
+        return;
+    }
+    if let Some(key) = app.keymap.chosen(code) {
         app.release(key);
         return;
     }
@@ -835,27 +874,10 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             show_disk(app, cx);
         }
         Action::ClearRecent => app.recent.clear(),
-        Action::ToggleChipSound => {
-            let on = !app.sound.chip_on;
-            app.sound.set_chip_on(on);
-        }
-        Action::ToggleDriveSound => {
-            let on = !app.sound.drive_on;
-            app.sound.set_drive_on(on);
-        }
-        Action::TuneDriveSound => {
-            let anchor = menu::panel_anchor(app, menu::HARDWARE_MENU);
-            tune::open(app, cx, anchor);
-        }
-        Action::ToggleJoystick => {
-            // Keys held now were pressed under the other mapping.
-            app.release_all();
-            let on = !app.joystick.on;
-            app.joystick.set_on(on);
-        }
-        Action::AssignJoystick => {
-            let anchor = menu::panel_anchor(app, menu::HARDWARE_MENU);
-            joystick::open(app, cx, anchor);
+        Action::Settings => settings::open(app, cx),
+        Action::ToggleKeyboard => {
+            let shown = !app.keymap.shown;
+            app.keymap.set_shown(shown);
         }
         Action::ToggleFreeze => {
             let frozen = !app.tools.frozen;
@@ -875,6 +897,39 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
     }
 }
 
+/// What screen readers call the CPC screen: where the keys go, and how the menus are reached.
+fn screen_label(app: &App) -> String {
+    match app.keymap.menu {
+        Some(key) => format!("Amstrad CPC screen. Keys go to the CPC; {} opens the menu", joystick::key_label(key)),
+        None => "Amstrad CPC screen. Keys go to the CPC".to_owned(),
+    }
+}
+
+const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm1 2v8h16V8H4zm1 1h2v2H5V9zm3 0h2v2H8V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zM5 12h2v2H5v-2zm3 0h8v2H8v-2zm9 0h2v2h-2v-2z'/></svg>";
+
+/// In the bar, left of Play: shows or hides the CPC's keyboard under its screen.
+fn keyboard_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("CPC keyboard")
+        .tooltip("CPC keyboard")
+        .observe(|me, app: &App| {
+            me.set_accessibility_is_pressed(Some(app.keymap.shown));
+            me.set_opacity(if app.keymap.shown { 1.0 } else { 0.6 });
+        })
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::ToggleKeyboard);
+            cx.focus(Some(app.screen));
+        })
+        .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+}
+
 /// The top bar: the menus at the left (titles on a wide window, a hamburger on a narrow one), the
 /// disk in drive A at the right.
 fn toolbar(app: &mut App) -> Build<SkiaLayout> {
@@ -889,6 +944,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+            keyboard_button(),
             play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 SkiaLabel::new(app.disk_text())
@@ -968,7 +1024,7 @@ fn led_glow() -> SkiaShadow {
 
 fn build(app: &mut App) -> Build<SkiaLayout> {
     // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
-    let shell = software::routes(tools::routes(SkiaShell::new()))
+    let shell = settings::routes(software::routes(tools::routes(SkiaShell::new())))
         .titles([("music", "Music")])
         .route("music", |app: &mut App, _| music::page(app))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
@@ -977,12 +1033,16 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
         .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
         .assign(&mut app.shell);
     // Drawn anew every CPC frame: no cache.
-    let cpc = SkiaLayer::new().fill().background_color(Color::BLACK).children((
-        Screen::new()
-            .fill()
-            .accessibility_label("Amstrad CPC screen. Keys go to the CPC; Alt or F10 opens the menu")
-            .assign(&mut app.screen),
-        tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
+    // The CPC's keyboard, when shown, sits under its screen and pushes it up.
+    let cpc = SkiaGrid::new().fill().row_definitions("*, Auto").row_spacing(0).background_color(Color::BLACK).children((
+        SkiaLayer::new().fill().row(0).children((
+            Screen::new()
+                .fill()
+                .observe(|me, app: &App| me.set_accessibility_label(screen_label(app)))
+                .assign(&mut app.screen),
+            tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
+        )),
+        cpc_keyboard::view(app).row(1),
     ));
     // The CPC's clock: around everything, so it keeps running while a tool screen hides the CPC
     // (a hidden control's frame loop pauses).
@@ -1010,7 +1070,6 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .on_popup_window_closed(|app: &mut App, id, cx| {
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);
-            joystick::popup_closed(app, id, cx);
         })
         // Phones: no sound while the app is in the background.
         .on_visibility_changed(|app: &mut App, visible, _cx| {

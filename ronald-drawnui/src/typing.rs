@@ -213,7 +213,8 @@ impl Recent {
     }
 }
 
-/// Where the desktop app keeps its files (recent lines, sound settings): the user's app data folder.
+/// Where the app keeps its files (recent lines, settings): the user's app data folder; in the
+/// browser, a folder the page keeps in the browser's storage (IndexedDB, mounted by `index.html`).
 pub fn data_folder() -> Option<PathBuf> {
     let env = |name| std::env::var_os(name).map(PathBuf::from);
     let base = if cfg!(target_os = "windows") {
@@ -221,7 +222,7 @@ pub fn data_folder() -> Option<PathBuf> {
     } else if cfg!(target_os = "macos") {
         env("HOME").map(|h| h.join("Library/Application Support"))
     } else if cfg!(target_os = "emscripten") {
-        None
+        return Some(PathBuf::from("/drawncpc"));
     } else {
         env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config")))
     };

@@ -45,7 +45,9 @@ pub(crate) fn shown(h: &Headless<App>, id: impl Into<ControlId>) -> bool {
 
 /// Opens menu `title` with the mouse and clicks its line `text`.
 pub(crate) fn menu_line(h: &mut Headless<App>, title: usize, text: &str) {
-    click(h, h.ui.state.menu.titles[title]);
+    // A narrow window has the hamburger, holding every menu.
+    let opener: ControlId = if h.ui.state.menu.narrow == Some(true) { h.ui.state.menu.hamburger.into() } else { h.ui.state.menu.titles[title].into() };
+    click(h, opener);
     let line = h.ui.state.menu.action_lines().iter().position(|t| t == text).unwrap_or_else(|| panic!("no line {text}"));
     click(h, h.ui.state.menu.items[line]);
     run_ms(h, 100.0);
@@ -130,10 +132,10 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     run_ms(&mut h, 1500.0);
     assert!(yellow(&mut h) < before / 10, "Cls from the keyboard did not clear the screen");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
-    // No shortcut of the app's own: F1 to F10 are the CPC's f1 to f9 and f0, Alt opens nothing.
+    // The app's only key is the menu bar's (F10): F1 to F9 are the CPC's f1 to f9, Alt is COPY.
     key(&mut h, "AltLeft");
     assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "Alt opened the menus");
-    for code in ["F1", "F2", "F5", "F8", "F9", "F10"] {
+    for code in ["F1", "F2", "F5", "F8", "F9"] {
         assert!(key(&mut h, code), "{code} did not reach the CPC");
         assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "{code} opened the menus");
     }
@@ -241,26 +243,51 @@ fn play_test_makes_the_drive_audible_and_it_stops_after() {
 }
 
 
+/// Opens Settings from File and shows `section`.
+fn open_settings(h: &mut Headless<App>, section: crate::settings::Section) {
+    menu_line(h, crate::menu::FILE_MENU, "Settings…");
+    run_ms(h, 400.0);
+    assert_eq!(h.ui.state.tools.route, "settings", "File > Settings… did not open Settings");
+    h.ui.state.settings.section = section;
+    run_ms(h, 100.0);
+}
+
+fn key_button(h: &Headless<App>, setting: crate::settings::KeySetting) -> Handle<SkiaButton> {
+    h.ui.state.settings.key_buttons.iter().find(|(s, _)| *s == setting).map(|(_, b)| *b).expect("no button for that setting")
+}
+
+fn switch(h: &Headless<App>, name: &str) -> Handle<SkiaSwitch> {
+    h.ui.state.settings.switches.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).expect("no such switch")
+}
+
+/// Clicks the key button of `setting`, then presses `code`.
+fn assign_key(h: &mut Headless<App>, setting: crate::settings::KeySetting, code: &'static str) {
+    let button = key_button(h, setting);
+    click(h, button);
+    h.ui.key(KeyKind::Down, code, "", Modifiers::default(), false);
+    h.ui.key(KeyKind::Up, code, "", Modifiers::default(), false);
+    run_ms(h, 60.0);
+}
+
+fn held(h: &Headless<App>, key: &str) -> bool {
+    h.ui.state.held.iter().any(|held| held.key == key)
+}
+
 #[test]
-fn sound_menu_switches_and_the_tuning_panel() {
+fn settings_sound_switches_and_the_tuning_panel() {
     let mut h = sound_host();
-    let sound = h.ui.state.menu.titles[crate::menu::HARDWARE_MENU];
-    click(&mut h, sound);
-    shot(&mut h, "sound_menu");
-    // Reset, the joystick's two, then CPC sound, Drive sound, Tune drive sound…
-    assert_eq!(h.ui.state.menu.items.len(), 6);
-    let drive = h.ui.state.menu.items[4];
+    open_settings(&mut h, crate::settings::Section::Sound);
+    shot(&mut h, "settings_sound");
+    let drive = switch(&h, "Drive sound");
     click(&mut h, drive);
-    assert!(!h.ui.state.sound.drive_on);
-    click(&mut h, sound);
-    let tune = h.ui.state.menu.items[5];
+    assert!(!h.ui.state.sound.drive_on, "the Drive sound switch did nothing");
+    let tune = h.ui.state.settings.tune_button;
     click(&mut h, tune);
     assert!(h.ui.state.tune.popup.is_some(), "the tuning panel did not open");
     run_ms(&mut h, 100.0);
     shot(&mut h, "tune");
     key(&mut h, "Escape");
     assert!(h.ui.state.tune.popup.is_none(), "Escape did not close the panel");
-    assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
 
 #[test]
@@ -277,41 +304,110 @@ fn escape_closes_a_menu_opened_with_the_mouse() {
 
 #[test]
 fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
+    use crate::settings::KeySetting;
     let mut h = host(1280, 800);
     assert!(h.ui.state.joystick.on);
     assert_eq!(h.ui.state.joystick.map("ArrowLeft"), Some("JoystickLeft"));
+    open_settings(&mut h, crate::settings::Section::Joystick);
+    shot(&mut h, "settings_joystick");
     // Use joystick switches it off: the arrows are cursor keys again.
-    menu_line(&mut h, crate::menu::HARDWARE_MENU, "Use joystick");
+    let on = switch(&h, "Use joystick");
+    click(&mut h, on);
     assert!(!h.ui.state.joystick.on);
-    menu_line(&mut h, crate::menu::HARDWARE_MENU, "Use joystick");
+    click(&mut h, on);
     assert!(h.ui.state.joystick.on);
-    // Assign keys: click Fire 1, press Space.
-    let joystick = h.ui.state.menu.titles[crate::menu::HARDWARE_MENU];
-    click(&mut h, joystick);
-    let assign = h.ui.state.menu.items[2];
-    click(&mut h, assign);
-    assert!(h.ui.state.joystick.popup.is_some(), "the assign panel did not open");
-    run_ms(&mut h, 100.0);
-    shot(&mut h, "joystick");
-    let fire = h.ui.state.joystick_button(4);
-    click(&mut h, fire);
-    let t = h.time_ms();
-    h.ui.key(KeyKind::Down, "Space", "", Modifiers::default(), false);
-    h.ui.key(KeyKind::Up, "Space", "", Modifiers::default(), false);
-    let _ = t;
-    run_ms(&mut h, 40.0);
+    // Fire 1 on Space.
+    assign_key(&mut h, KeySetting::Joystick(4), "Space");
     assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
     assert_eq!(h.ui.state.joystick.map("ControlLeft"), None);
-    // The button shows the new key and no longer waits for one.
-    let button = h.ui.tree.find::<SkiaButton>(fire).unwrap();
-    assert_eq!(button.p.text, crate::joystick::key_label("Space"));
-    assert_eq!(h.ui.tree.base(fire).and_then(|b| b.p.background_color), Some(Color::new(0xFF2B3042)));
-    // Escape while a key waits keeps the old one and leaves the panel open.
-    click(&mut h, fire);
-    h.ui.key(KeyKind::Down, "Escape", "", Modifiers::default(), false);
-    run_ms(&mut h, 40.0);
-    assert!(h.ui.state.joystick.popup.is_some(), "Escape while assigning closed the panel");
+    let fire = key_button(&h, KeySetting::Joystick(4));
+    assert_eq!(h.ui.tree.find::<SkiaButton>(fire).unwrap().p.text, crate::joystick::key_label("Space"));
+    // Escape while a key waits keeps the old one.
+    assign_key(&mut h, KeySetting::Joystick(4), "Escape");
     assert_eq!(h.ui.state.joystick.map("Space"), Some("JoystickFire1"));
+    assert!(h.ui.state.settings.capturing.is_none());
+}
+
+#[test]
+fn f10_takes_the_keyboard_to_the_menus_and_copy_sits_on_alt() {
+    use crate::settings::KeySetting;
+    let mut h = host(1280, 800);
+    // COPY on Left Alt by default.
+    h.ui.key(KeyKind::Down, "AltLeft", "", Modifiers { alt: true, ..Default::default() }, false);
+    run_ms(&mut h, 40.0);
+    assert!(held(&h, "Copy"), "Left Alt did not press COPY");
+    h.ui.key(KeyKind::Up, "AltLeft", "", Modifiers::default(), false);
+    run_ms(&mut h, 100.0);
+    assert!(!held(&h, "Copy"));
+    // F10: the bar, on File; Down opens it; Escape gives the keyboard back to the CPC.
+    key(&mut h, "F10");
+    assert_eq!(h.ui.state.menu.bar_title, Some(crate::menu::FILE_MENU), "F10 did not reach the menu bar");
+    key(&mut h, "ArrowDown");
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::FILE_MENU));
+    key(&mut h, "Escape");
+    key(&mut h, "Escape");
+    assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None));
+    assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+    // F10 again from the bar goes back to the CPC.
+    key(&mut h, "F10");
+    key(&mut h, "F10");
+    assert_eq!(h.ui.state.menu.bar_title, None, "F10 on the bar did not give the keyboard back");
+    // Settings: the menu bar on F12, COPY on End.
+    open_settings(&mut h, crate::settings::Section::Keyboard);
+    shot(&mut h, "settings_keyboard");
+    assign_key(&mut h, KeySetting::Menu, "F12");
+    assign_key(&mut h, KeySetting::Cpc(0), "End");
+    assert_eq!((h.ui.state.keymap.menu, h.ui.state.keymap.chosen("End"), h.ui.state.keymap.chosen("AltLeft")), (Some("F12"), Some("Copy"), None));
+    let screen = h.ui.state.screen;
+    let label = h.ui.tree.base(screen).map(|b| b.p.accessibility_label.clone()).unwrap_or_default();
+    assert!(label.contains("F12 opens the menu"), "the screen still says {label}");
+}
+
+#[test]
+fn the_drawn_keyboard_types_and_holds_shift_for_the_next_key() {
+    let mut h = host(1280, 800);
+    assert!(!h.ui.state.keymap.shown);
+    menu_line(&mut h, crate::menu::HARDWARE_MENU, "CPC keyboard");
+    run_ms(&mut h, 100.0);
+    assert!(h.ui.state.keymap.shown, "Hardware > CPC keyboard did not show it");
+    let view = h.ui.state.keyboard_view;
+    let r = h.rect(view);
+    assert!(r.height() > 100.0 && r.bottom > 700.0, "the keyboard is not under the screen: {r:?}");
+    let screen = h.rect(h.ui.state.screen);
+    assert!(screen.bottom <= r.top + 1.0, "the screen did not move up: {screen:?} over {r:?}");
+    shot(&mut h, "drawn_keyboard");
+    // The layout is 18.5 keys wide: a key's place in points from the keyboard's corner.
+    let scale = r.width().min(r.height() * crate::cpc_keyboard::WIDTH / crate::cpc_keyboard::HEIGHT) / crate::cpc_keyboard::WIDTH;
+    let left = r.left + (r.width() - crate::cpc_keyboard::WIDTH * scale) / 2.0;
+    let at = |x: f32, y: f32| (left + (10.0 + (x + 0.5) * 46.0) * scale, r.top + (10.0 + (y + 0.5) * 46.0) * scale);
+    let press = |h: &mut Headless<App>, (x, y): (f32, f32)| {
+        let t = h.time_ms();
+        h.ui.pointer(drawnui::PointerKind::Down, x, y, t);
+        run_ms(h, 30.0);
+    };
+    let lift = |h: &mut Headless<App>, (x, y): (f32, f32)| {
+        let t = h.time_ms();
+        h.ui.pointer(drawnui::PointerKind::Up, x, y, t);
+        run_ms(h, 100.0);
+    };
+    // Q (row 1, after TAB's 1.5): held while pressed.
+    let q = at(1.5, 1.0);
+    press(&mut h, q);
+    assert!(held(&h, "Q"), "the drawn Q did not press Q");
+    lift(&mut h, q);
+    assert!(!held(&h, "Q"));
+    // SHIFT stays on for the next key, then goes.
+    let shift = at(0.6, 3.0);
+    press(&mut h, shift);
+    lift(&mut h, shift);
+    assert!(h.ui.state.drawn_keys_latched("Shift"), "SHIFT did not stay on");
+    press(&mut h, q);
+    assert!(held(&h, "Shift") && held(&h, "Q"), "Q was not pressed with SHIFT");
+    lift(&mut h, q);
+    run_ms(&mut h, 100.0);
+    assert!(!held(&h, "Shift") && !h.ui.state.drawn_keys_latched("Shift"), "SHIFT stayed on after the key");
+    // The physical keyboard still goes to the CPC.
+    assert!(key(&mut h, "KeyA"), "the keyboard left the CPC");
 }
 
 #[test]
@@ -544,4 +640,20 @@ fn a_menu_opened_with_the_mouse_shows_no_keyboard_look_and_arrows_close_a_hovere
     key(&mut h, "ArrowUp");
     assert!(h.ui.state.menu.sub_items.is_empty(), "the hovered submenu stayed open after an arrow in its menu");
     assert_eq!(h.ui.state.menu.highlighted, Some(recent - 1));
+}
+
+#[test]
+fn settings_and_the_drawn_keyboard_fit_a_phone() {
+    let mut h = host(390, 800);
+    run_ms(&mut h, 200.0);
+    menu_line(&mut h, crate::menu::HARDWARE_MENU, "CPC keyboard");
+    run_ms(&mut h, 200.0);
+    let keyboard = h.rect(h.ui.state.keyboard_view);
+    assert!(keyboard.width() <= 390.5 && keyboard.height() > 60.0, "the keyboard does not fit the width: {keyboard:?}");
+    shot(&mut h, "phone_keyboard");
+    open_settings(&mut h, crate::settings::Section::Keyboard);
+    shot(&mut h, "phone_settings");
+    let menu_key = key_button(&h, crate::settings::KeySetting::Menu);
+    let r = h.rect(menu_key);
+    assert!(r.right <= 390.5 && r.left >= 0.0, "the key button is off the screen: {r:?}");
 }

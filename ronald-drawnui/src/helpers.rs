@@ -129,7 +129,7 @@ fn launch(app: &mut App, cx: &mut Cx, helper: &'static Helper, program: Disk, di
     let joystick_was_on = app.joystick_off();
     crate::put_in_drive(app, cx, program);
     app.helper_swap = Some(Swap { disk, music, helper, motor_seen: false, frames: 0 });
-    let joystick = if joystick_was_on { " The joystick is off so the arrows reach it (Joystick → Use joystick switches it back)." } else { "" };
+    let joystick = if joystick_was_on { " The joystick is off so the arrows reach it (Settings > Joystick switches it back)." } else { "" };
     toast(app, cx, &format!("Starting **{}**; the music disk goes back in drive A once it has loaded.{joystick}", helper.name), 6000.0);
 }
 

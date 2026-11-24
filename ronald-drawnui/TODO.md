@@ -30,9 +30,14 @@ Found while building the first version; none of it blocks the main path.
   file on the page is not there: DrawnUI for Rust has no file drop on any host (an engine feature).
 - Joystick: arrows + a fire key as CPC joystick 0, switchable (games that read only the joystick).
 - Models: 464 / 664 choice (needs their ROMs; 6128 only now).
-- Phones: an on-screen CPC keyboard for Android / iOS.
+- On-screen CPC keyboard on a phone (2026-11-24): the 6128's layout fits the width, so on a 390 pt wide
+  screen a key is about 19 pt wide, too small for fingers. Wants a phone layout (the function keys and
+  the cursor keys on rows of their own, taller keys), and the Android / iOS hosts.
+- Browser settings are written to IndexedDB every 2 s and when the page goes: a change made less than
+  2 s before a reload can be lost.
 - Desktop hover on the toolbar buttons is coded but not seen by me (I do not move the mouse).
-- Recent lines are kept on the desktop only (the browser forgets them on reload).
+- Browser: File > Recent (disks and tapes) is kept for the session only (its disks have no paths to
+  come back to); the typed lines and the settings are kept.
 - Eject disk: ronald-core has no eject yet (Driver::load_disk only).
 - Sound: the CPC's sound chip is created at the device's rate once; after a device change with another rate the pitch is off until restart (ronald-core builds its PSG once).
 - Tuning panel: no scroll; on a window under ~720 pt tall its bottom is cut.

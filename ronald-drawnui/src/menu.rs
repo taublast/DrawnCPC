@@ -35,11 +35,10 @@ pub enum Action {
     RewindTape,
     EjectTape,
     ClearRecent,
-    ToggleJoystick,
-    AssignJoystick,
-    ToggleChipSound,
-    ToggleDriveSound,
-    TuneDriveSound,
+    /// Opens Settings (keyboard, joystick, sound, About).
+    Settings,
+    /// Shows or hides the CPC's keyboard under its screen.
+    ToggleKeyboard,
     ToggleFreeze,
     HexEditor,
     Software,
@@ -112,20 +111,16 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             }
             file.push(Entry::Separator);
             file.push(Entry::Sub { text: "Recent".into(), entries: recent });
+            file.extend([Entry::Separator, line("Settings…", "", Action::Settings)]);
             #[cfg(not(target_os = "emscripten"))]
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
             file
         }
-        // Reset first; then the joystick, then the sound.
+        // Reset first; then the keyboard on the screen. The joystick and the sound are in Settings.
         HARDWARE_MENU => vec![
             line("Reset", "", Action::Reset),
             Entry::Separator,
-            Entry::Line { text: "Use joystick".into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
-            line("Assign joystick keys…", "", Action::AssignJoystick),
-            Entry::Separator,
-            Entry::Line { text: "CPC sound".into(), shortcut: "", action: Some(Action::ToggleChipSound), checked: Some(app.sound.chip_on) },
-            Entry::Line { text: "Drive sound".into(), shortcut: "", action: Some(Action::ToggleDriveSound), checked: Some(app.sound.drive_on) },
-            line("Tune drive sound…", "", Action::TuneDriveSound),
+            Entry::Line { text: "CPC keyboard".into(), shortcut: "", action: Some(Action::ToggleKeyboard), checked: Some(app.keymap.shown) },
         ],
         // What a CPC user types most, in the order of a session (see the disk, start it, read,
         // clear); then the lines typed last.
@@ -331,11 +326,6 @@ pub fn hamburger(app: &mut App) -> Build<SkiaShape> {
                 .horizontal_options(LayoutOptions::Center)
                 .vertical_options(LayoutOptions::Center),
         )
-}
-
-/// Where a menu's panel opens: under its title, or the hamburger on a narrow window.
-pub fn panel_anchor(app: &App, menu: usize) -> ControlId {
-    if app.menu.narrow == Some(true) { app.menu.hamburger.into() } else { app.menu.titles[menu].into() }
 }
 
 /// The window crossed `NARROW`: the titles or the hamburger show; an open menu closes.
@@ -681,6 +671,18 @@ fn enter_bar(app: &mut App, cx: &mut Cx) {
     app.menu.keys_on();
 }
 
+/// The menu key on the CPC: the keyboard goes to the bar, on its first title (on a narrow window,
+/// the hamburger's menu opens with its first line lit).
+pub fn keys_to_bar(app: &mut App, cx: &mut Cx) {
+    if app.menu.narrow == Some(true) {
+        enter_bar(app, cx);
+        open_menu(app, cx, HAMBURGER, true);
+    } else {
+        enter_bar(app, cx);
+        light_title(app, cx, 0);
+    }
+}
+
 /// The bar lets go: the menu closed, the keyboard back on the CPC screen.
 pub fn leave_bar(app: &mut App, cx: &mut Cx) {
     close_menu(app, cx);
@@ -807,6 +809,11 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         return true;
     }
     if event.key == "Escape" && event.handled && app.menu.open.is_some() {
+        leave_bar(app, cx);
+        return true;
+    }
+    // The menu key again: back to the CPC.
+    if Some(event.key) == app.keymap.menu && (app.menu.open.is_some() || app.menu.bar_title.is_some()) {
         leave_bar(app, cx);
         return true;
     }
