@@ -200,7 +200,7 @@ pub struct MenuState {
     /// The title the keyboard is on with no menu open.
     pub(crate) bar_title: Option<usize>,
     /// The keyboard drives the menus: its place reads selected, a resting mouse moves nothing.
-    keys: bool,
+    pub(crate) keys: bool,
     pointer_at: Option<(f32, f32)>,
     pointer_moves: u32,
     keys_moves: u32,
@@ -871,6 +871,8 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         }
         "Escape" => leave_bar(app, cx),
         key => {
+            // A submenu the mouse opened closes: the keyboard moves in its menu now.
+            close_sub(app, cx);
             let to = step(app.menu.items.len(), app.menu.highlighted, key);
             light(app, cx, to);
         }

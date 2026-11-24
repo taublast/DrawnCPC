@@ -526,3 +526,22 @@ fn file_recent_keeps_this_sessions_images_for_files_it_cannot_read() {
     recent.keep(std::path::Path::new("d4.dsk"), b"D4");
     assert_eq!(recent.kept(std::path::Path::new("web.dsk")), None);
 }
+
+#[test]
+fn a_menu_opened_with_the_mouse_shows_no_keyboard_look_and_arrows_close_a_hovered_submenu() {
+    let mut h = host(1280, 800);
+    h.ui.state.recent_media.items = vec![("a.dsk".into(), "Disk A".into())];
+    let file = h.ui.state.menu.titles[crate::menu::FILE_MENU];
+    click(&mut h, file);
+    assert!(!h.ui.state.menu.keys, "a click opened the menu in the keyboard's look");
+    assert_eq!(h.ui.state.menu.highlighted, None, "a click lit the first line");
+    // The mouse opens Recent's submenu; the arrows then move in the menu and close it.
+    let recent = h.ui.state.menu.action_lines().iter().position(|l| l == "Recent").unwrap();
+    let r = h.rect(h.ui.state.menu.items[recent]);
+    h.hover(r.center_x(), r.center_y());
+    run_ms(&mut h, 100.0);
+    assert_eq!(h.ui.state.menu.sub_items.len(), 1, "the submenu did not open under the mouse");
+    key(&mut h, "ArrowUp");
+    assert!(h.ui.state.menu.sub_items.is_empty(), "the hovered submenu stayed open after an arrow in its menu");
+    assert_eq!(h.ui.state.menu.highlighted, Some(recent - 1));
+}
