@@ -560,7 +560,7 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
 /// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
 /// it typed once BASIC is ready.
 pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
-    remember(app, &disk.path);
+    remember(app, &disk);
     let music = std::mem::take(&mut app.next_disk_music);
     if music {
         app.music_disks.add(&disk.path);
@@ -581,7 +581,7 @@ pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
         cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
         return;
     }
-    remember(app, &tape.path);
+    remember(app, &tape);
     app.tape = Some(tape);
     app.tape_active = true;
     app.reset();
@@ -601,14 +601,18 @@ fn start_tape(app: &mut App) {
 
 /// File > Recent keeps a disk or tape put in, under the name From Internet gave it, else its
 /// file's.
-fn remember(app: &mut App, path: &std::path::Path) {
+fn remember(app: &mut App, media: &Disk) {
+    let path = &media.path;
     let name = app.next_name.take().unwrap_or_else(|| path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     app.recent_media.add(path, &name);
+    app.recent_media.keep(path, &media.image);
 }
 
-/// File > Recent: a disk or tape put back in, started as when it was first put in.
+/// File > Recent: a disk or tape put back in, started as when it was first put in. Its file, else
+/// the copy kept this session (the browser has no disk folder).
 fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
-    let Ok(image) = std::fs::read(&path) else {
+    let image = std::fs::read(&path).ok().or_else(|| app.recent_media.kept(&path));
+    let Some(image) = image else {
         app.recent_media.remove(&path);
         cx.show_toast(app.shell(), "That file is gone: it is off the Recent list.", 5000.0);
         return;
@@ -629,6 +633,8 @@ fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
 pub struct RecentMedia {
     pub items: Vec<(PathBuf, String)>,
     file: Option<PathBuf>,
+    /// The images of the ones put in this session, for where their file cannot be read again.
+    images: Vec<(PathBuf, Vec<u8>)>,
 }
 
 const RECENT_MEDIA_MAX: usize = 5;
@@ -640,7 +646,19 @@ impl RecentMedia {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .map(|text| text.lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (PathBuf::from(p), n.to_owned())).take(RECENT_MEDIA_MAX).collect())
             .unwrap_or_default();
-        RecentMedia { items, file }
+        RecentMedia { items, file, images: Vec::new() }
+    }
+
+    /// Keeps the image of one on the list, for this session.
+    fn keep(&mut self, path: &std::path::Path, image: &[u8]) {
+        self.images.retain(|(p, _)| p != path);
+        self.images.insert(0, (path.to_owned(), image.to_vec()));
+        let items = &self.items;
+        self.images.retain(|(p, _)| items.iter().any(|(q, _)| q == p));
+    }
+
+    fn kept(&self, path: &std::path::Path) -> Option<Vec<u8>> {
+        self.images.iter().find(|(p, _)| p == path).map(|(_, image)| image.clone())
     }
 
     fn add(&mut self, path: &std::path::Path, name: &str) {

@@ -512,3 +512,17 @@ fn a_submenu_follows_its_line_in_menus_drawn_in_windows_of_their_own() {
     assert!((sub.anchor.bottom - (offset.y + line.top - 4.0)).abs() < 3.0, "submenu anchor {:?}, menu at {offset:?}, its line {line:?}", sub.anchor);
     assert!((sub.anchor.left - (offset.x + line.right)).abs() < 3.0, "submenu anchor {:?}, line {line:?}", sub.anchor);
 }
+
+#[test]
+fn file_recent_keeps_this_sessions_images_for_files_it_cannot_read() {
+    let mut recent = crate::RecentMedia::load(None);
+    recent.add(std::path::Path::new("web.dsk"), "Web disk");
+    recent.keep(std::path::Path::new("web.dsk"), b"DSK");
+    assert_eq!(recent.kept(std::path::Path::new("web.dsk")).as_deref(), Some(&b"DSK"[..]));
+    // Off the list: its image goes too.
+    for i in 0..5 {
+        recent.add(std::path::Path::new(&format!("d{i}.dsk")), "d");
+    }
+    recent.keep(std::path::Path::new("d4.dsk"), b"D4");
+    assert_eq!(recent.kept(std::path::Path::new("web.dsk")), None);
+}

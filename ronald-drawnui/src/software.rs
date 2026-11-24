@@ -74,6 +74,7 @@ impl Dump {
 }
 
 /// Where a CPC-Power disk or tape is kept once downloaded.
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 fn dump_file(app: &App, num: u32, dump: &Dump) -> Option<PathBuf> {
     let kind = if dump.is_tape() { "cdt" } else { "dsk" };
     app.software.cache.as_ref().map(|c| c.join(format!("cpc-power-{num}-{}-{}.{kind}", dump.slot, dump.rank)))
@@ -1733,6 +1734,7 @@ fn play_choice(app: &mut App, cx: &mut Cx, path: PathBuf) {
 
 /// The disk into drive A and started; the CPC shows again.
 /// A tape image from a download: the file itself, or the first .cdt / .tzx in a ZIP.
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 pub fn tape_from(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     let image = if bytes.starts_with(b"PK") {
         let names = zip::names(bytes).ok_or("the ZIP file cannot be read")?;
@@ -1762,6 +1764,7 @@ fn recent_name(app: &App) -> Option<String> {
     }
 }
 
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     app.next_name = recent_name(app);
     crate::put_in_deck(app, cx, Disk { image, path });
