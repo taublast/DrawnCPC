@@ -23,11 +23,11 @@ Found while building the first version; none of it blocks the main path.
     instruction is wrong.
   - Blocks not played: CSW (0x18) and generalized data (0x19); a pause of 0 ("stop the tape") plays
     on instead of stopping.
-  - No recording (SAVE to tape); the browser cannot insert a tape yet (no file dialog).
+  - No recording (SAVE to tape).
   - Multi-side tapes: each side is its own CPC-Power line; the next side is inserted by hand.
 - Snapshots: `.sna` is empty in ronald-core; `Driver::save_snapshot` / `load_snapshot` are `todo!()`.
-- Browser: no way to insert a disk yet (no file dialog on emscripten). DrawnUI for Rust has no
-  file drop on any host: an engine feature, needs a decision first.
+- Browser: File > Insert disk or tape opens the browser's file picker (.dsk, .cdt, .tzx, .zip). Dropping a
+  file on the page is not there: DrawnUI for Rust has no file drop on any host (an engine feature).
 - Joystick: arrows + a fire key as CPC joystick 0, switchable (games that read only the joystick).
 - Models: 464 / 664 choice (needs their ROMs; 6128 only now).
 - Phones: an on-screen CPC keyboard for Android / iOS.

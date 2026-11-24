@@ -18,6 +18,8 @@ mod sound;
 mod tools;
 mod tune;
 mod typing;
+#[cfg(target_os = "emscripten")]
+mod web_pick;
 mod ym;
 mod zip;
 #[cfg(test)]
@@ -410,6 +412,10 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     #[cfg(not(target_os = "emscripten"))]
     disk_dialog_answer(app, cx);
+    #[cfg(target_os = "emscripten")]
+    if let Some((name, bytes)) = web_pick::take() {
+        put_picked(app, cx, name, bytes);
+    }
     let narrow = cx.canvas_size().width < menu::NARROW;
     menu::set_narrow(app, cx, narrow);
     let (keys, lost) = match cx.get_mut(app.screen) {
@@ -554,6 +560,27 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
         Ok(image) if tape => put_in_deck(app, cx, Disk { image, path }),
         Ok(image) => put_in_drive(app, cx, Disk { image, path }),
         Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
+    }
+}
+
+/// A file picked in the browser: a disk or tape image, or a ZIP holding one.
+#[cfg(target_os = "emscripten")]
+fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
+    let path = PathBuf::from(&name);
+    let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
+    if tape {
+        put_in_deck(app, cx, Disk { image: bytes, path });
+        return;
+    }
+    match software::disks_from(&bytes, None) {
+        Ok(mut disks) if !disks.is_empty() => {
+            let image = disks.remove(0).1;
+            put_in_drive(app, cx, Disk { image, path });
+        }
+        _ => match software::tape_from(&bytes) {
+            Ok(image) => put_in_deck(app, cx, Disk { image, path }),
+            Err(_) => cx.show_toast(app.shell(), &format!("{name} is no disk or tape image DrawnCPC can read."), 6000.0),
+        },
     }
 }
 
@@ -782,12 +809,11 @@ fn report_drive(app: &mut App, active: bool) {
 
 /// Runs what a menu line or its shortcut asks for; the keyboard is back on the CPC screen.
 pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
-    // The browser has no file dialog and no exit: cx is used on the desktop only.
-    #[cfg(target_os = "emscripten")]
-    let _ = &cx;
     match action {
         #[cfg(not(target_os = "emscripten"))]
         Action::InsertDisk => open_disk_dialog(app),
+        #[cfg(target_os = "emscripten")]
+        Action::InsertDisk => web_pick::open(),
         Action::Reset => app.reset(),
         #[cfg(not(target_os = "emscripten"))]
         Action::Exit => cx.close_app(),
@@ -919,8 +945,8 @@ fn play_button() -> Build<SkiaShape> {
         .children(SkiaSvg::from_string(PLAY_ICON).width_request(16).height_request(16).tint_color(Color::new(PLAY_GREEN)))
 }
 
-/// The drive's status and LED at the top right: on the desktop a click puts a disk in, as File >
-/// Insert disk does; lighter under the mouse.
+/// The drive's status and LED at the top right: a click puts a disk or tape in, as File > Insert
+/// disk or tape does; lighter under the mouse.
 fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
     let shape = SkiaShape::new()
         .corner_radius(6)
@@ -928,7 +954,6 @@ fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
         .horizontal_options(LayoutOptions::End)
         .vertical_options(LayoutOptions::Center)
         .children(content);
-    #[cfg(not(target_os = "emscripten"))]
     let shape = shape
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))

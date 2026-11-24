@@ -22,7 +22,6 @@ pub const NARROW: f32 = 500.0;
 /// What a menu line does.
 #[derive(Clone)]
 pub enum Action {
-    #[cfg(not(target_os = "emscripten"))]
     InsertDisk,
     Reset,
     #[cfg(not(target_os = "emscripten"))]
@@ -99,7 +98,6 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         // Find software, or a disk or tape of one's own; start it; then the last ones put in.
         FILE_MENU => {
             let mut file = vec![line("From Internet…", "", Action::Software)];
-            #[cfg(not(target_os = "emscripten"))]
             file.push(line("Insert disk or tape…", "", Action::InsertDisk));
             // Autostart: what was put in last, the disk in drive A or the tape in the deck.
             let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
