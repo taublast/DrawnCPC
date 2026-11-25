@@ -35,6 +35,9 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 * **Every key is the CPC's, but one.** F10 takes the keyboard to the menus (Escape gives it back).
   COPY is on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad (f0 there too). Settings →
   Keyboard puts COPY, ESC, TAB, CONTROL, the function keys and the menu key on any PC key.
+* **English or French 6128.** Settings → Keyboard picks the CPC: the English 6128 (QWERTY) or the
+  French one, with its own ROMs (AZERTY, é, è, à, ù, ç). PC keys go by what they type (any PC layout)
+  or by where they sit, for games that read keys by place.
 * **The CPC's keyboard on screen.** The keyboard button in the top bar (or Settings → Keyboard)
   shows the 6128's keyboard under its screen: click or touch its keys; SHIFT and CONTROL stay down for
   the next key. The keys the CPC holds light up, whatever pressed them.

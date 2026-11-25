@@ -47,6 +47,9 @@ use typing::{LineRecorder, Recent, Typer};
 const OS_ROM: &[u8] = include_bytes!("../roms/cpc6128_os.bin");
 const BASIC_ROM: &[u8] = include_bytes!("../roms/cpc6128_basic.bin");
 const AMSDOS_ROM: &[u8] = include_bytes!("../roms/cpc6128_amsdos.bin");
+// The French 6128's: its own OS (AZERTY keyboard, accented characters) and BASIC; the same AMSDOS.
+const FR_OS_ROM: &[u8] = include_bytes!("../roms/cpc6128_fr_os.bin");
+const FR_BASIC_ROM: &[u8] = include_bytes!("../roms/cpc6128_fr_basic.bin");
 
 /// The emulator runs in steps of one PAL frame (20 ms).
 const STEP_US: f64 = 20_000.0;
@@ -67,10 +70,12 @@ const LED_LIT: u32 = 0xFFFF3B2E;
 const TEXT_DIM: u32 = 0xFF9AA1B5;
 const BAR_HEIGHT: f32 = 48.0;
 
+/// The 6128 of the model in use (`typing::model`): its OS and BASIC ROMs, AMSDOS.
 fn config() -> SystemConfig {
     let mut config = SystemConfig::default();
-    config.roms.insert(RomSlot::Lower, OS_ROM.to_vec());
-    config.roms.insert(RomSlot::Upper(0), BASIC_ROM.to_vec());
+    let (os, basic) = typing::model().roms();
+    config.roms.insert(RomSlot::Lower, os.to_vec());
+    config.roms.insert(RomSlot::Upper(0), basic.to_vec());
     config.roms.insert(RomSlot::Upper(7), AMSDOS_ROM.to_vec());
     config
 }
@@ -195,6 +200,9 @@ impl App {
         // The browser keeps the settings and the typed lines only: its disks have no paths to
         // come back to, and its pictures load from addresses, not files.
         let files = if cfg!(target_os = "emscripten") { None } else { data.clone() };
+        // The CPC model comes first: it picks the ROMs and the keyboard.
+        let keymap = keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt")));
+        typing::set_model(keymap.model);
         let mut app = App {
             driver: Driver::with_config(config()),
             video: Video::default(),
@@ -224,7 +232,7 @@ impl App {
             sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
             tune: TuneState::default(),
             joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
-            keymap: keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt"))),
+            keymap,
             settings: settings::Settings::default(),
             keyboard_view: Handle::default(),
             keyboard_button: Handle::default(),
@@ -413,6 +421,17 @@ impl App {
     }
 
     /// Power cycle: a fresh machine, the disk stays in the drive.
+    /// Another CPC model: its ROMs and keyboard, from a reset.
+    fn set_model(&mut self, model: typing::Model) {
+        if self.keymap.model == model {
+            return;
+        }
+        self.keymap.set_model(model);
+        typing::set_model(model);
+        self.release_all();
+        self.reset();
+    }
+
     fn reset(&mut self) {
         self.held.clear();
         self.pending_us = 0.0;
@@ -791,6 +810,8 @@ fn key_down(app: &mut App, code: InputKey, next: Option<&KeyInput>) {
         return;
     }
     let typed = match next {
+        // Keys by place (Settings > Keyboard): the CPC key in the same place, not the character.
+        _ if app.keymap.by_place => None,
         Some(KeyInput::Text(text)) if !code.starts_with("Numpad") => {
             let mut chars = text.chars();
             chars.next().filter(|_| chars.next().is_none()).and_then(typing::key_of)

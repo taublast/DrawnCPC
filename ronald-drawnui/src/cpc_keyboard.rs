@@ -276,19 +276,45 @@ fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
     let name = key.key;
     let words = main.len() > 2;
     let mut labels: Vec<Detached> = Vec::new();
-    if !shifted.is_empty() && shifted != " " {
-        labels.push(SkiaLabel::new(shifted).font_size(12).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into());
+    // The legends follow the CPC model (an AZERTY French 6128 shows A where the English one has Q).
+    let follows = key.legend.is_empty() && arrow_turn(name).is_none() && name != "Space";
+    if follows {
+        let seen = std::cell::Cell::new(None);
+        labels.push(
+            SkiaLabel::new(shifted)
+                .font_size(12)
+                .text_color(Color::new(MUTED))
+                .horizontal_options(LayoutOptions::Center)
+                .accessibility_role(Aria::PRESENTATION)
+                .observe(move |me, _app: &App| {
+                    let model = crate::typing::model();
+                    if seen.replace(Some(model)) != Some(model) {
+                        let shifted = legend(key).1;
+                        me.set_text(if shifted == " " { String::new() } else { shifted });
+                    }
+                })
+                .into(),
+        );
     }
     match arrow_turn(name) {
         Some(turn) => labels.push(SkiaSvg::from_string(ARROW).width_request(18).height_request(18).rotation(turn).tint_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION).into()),
-        None => labels.push(
-            SkiaLabel::new(main)
-                .font_size(if words { 10 } else { 15 })
-                .text_color(Color::new(TEXT))
-                .horizontal_options(LayoutOptions::Center)
-                .accessibility_role(Aria::PRESENTATION)
-                .into(),
-        ),
+        None => {
+            let seen = std::cell::Cell::new(None);
+            labels.push(
+                SkiaLabel::new(main)
+                    .font_size(if words { 10 } else { 15 })
+                    .text_color(Color::new(TEXT))
+                    .horizontal_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::PRESENTATION)
+                    .observe(move |me, _app: &App| {
+                        let model = crate::typing::model();
+                        if follows && seen.replace(Some(model)) != Some(model) {
+                            me.set_text(legend(key).0);
+                        }
+                    })
+                    .into(),
+            )
+        }
     }
     // RETURN's legend sits in its lower part.
     let legend = SkiaStack::new().spacing(0).horizontal_options(LayoutOptions::Center).children(labels);
@@ -297,6 +323,9 @@ fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(format!("{} key", spoken(key)))
         .observe(move |me, app: &App| {
+            if follows {
+                me.set_accessibility_label(format!("{} key", spoken(key)));
+            }
             if is_modifier(name) {
                 me.set_accessibility_is_pressed(Some(app.drawn_keys.latched.contains(&name)));
             }

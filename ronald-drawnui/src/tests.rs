@@ -694,3 +694,35 @@ fn help_shows_how_to_use_and_about_and_a_letter_opens_a_menu() {
     key(&mut h, "KeyC");
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU), "C on the bar did not open Commands");
 }
+
+#[test]
+fn the_french_6128_is_azerty_and_keys_can_go_by_place() {
+    use crate::typing::Model;
+    let mut h = host(1280, 800);
+    h.ui.state.set_model(Model::French);
+    run_ms(&mut h, 2000.0);
+    assert!(yellow(&mut h) > 200, "the French 6128 did not start");
+    let button = h.ui.state.keyboard_button;
+    click(&mut h, button);
+    run_ms(&mut h, 100.0);
+    shot(&mut h, "french_keyboard");
+    click(&mut h, button);
+    // By character: the PC's A types a, on the French CPC the key in the English Q's place.
+    h.ui.key(KeyKind::Down, "KeyA", "", Modifiers::default(), false);
+    h.ui.key(KeyKind::Char, "", "a", Modifiers::default(), false);
+    run_ms(&mut h, 40.0);
+    assert!(held(&h, "Q") && !held(&h, "A"), "a did not go to the French A (the English Q's place)");
+    h.key_up("KeyA", Modifiers::default());
+    run_ms(&mut h, 200.0);
+    // By place: the PC key in A's place presses the CPC key in that place.
+    h.ui.state.keymap.set_by_place(true);
+    h.ui.key(KeyKind::Down, "KeyA", "", Modifiers::default(), false);
+    h.ui.key(KeyKind::Char, "", "a", Modifiers::default(), false);
+    run_ms(&mut h, 40.0);
+    assert!(held(&h, "A") && !held(&h, "Q"), "by place, the PC's A key did not press the CPC key in its place");
+    h.key_up("KeyA", Modifiers::default());
+    run_ms(&mut h, 200.0);
+    h.ui.state.keymap.set_by_place(false);
+    h.ui.state.set_model(Model::English);
+    assert_eq!(crate::typing::model(), Model::English);
+}

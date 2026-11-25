@@ -10,6 +10,7 @@ use crate::joystick::{self, key_label};
 use crate::keys::KEYS;
 use crate::menu::BUTTON_HOVER;
 use crate::tools::{self, ACCENT, BUTTON, SELECTED};
+use crate::typing::Model;
 use crate::App;
 
 const TEXT: u32 = 0xFFE7EAF3;
@@ -136,6 +137,7 @@ fn help_page() -> Build<SkiaLayout> {
         paragraph("Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one). The green Play in the top bar starts what you put in last; File > Recent puts the last ones back.").into(),
         sub_heading("Type").into(),
         paragraph("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.").into(),
+        paragraph("Settings > Keyboard picks the CPC: the English 6128 (QWERTY) or the French one (AZERTY, with é, è, à, ù and ç). There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).").into(),
         paragraph("COPY copies text from the screen: hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter.").into(),
         paragraph("F10 takes the keyboard to the menus: the arrows and Enter move through them, a title's first letter opens it, Escape gives the keyboard back to the CPC.").into(),
         sub_heading("The CPC's keyboard on screen").into(),
@@ -235,6 +237,41 @@ fn setting_row(name: impl Into<String>, control: impl Into<Detached>) -> Build<S
     SkiaLayer::new().fill_x().height_request(36).children((
         SkiaLabel::new(name.into()).font_size(14).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
         control.into(),
+    ))
+}
+
+/// A choice among a few: its name, then one button per option, the chosen one selected (a radio
+/// group for screen readers and the arrow keys).
+fn choice_row<T: Copy + PartialEq + 'static, const N: usize>(name: &'static str, options: [(&'static str, T); N], current: impl Fn(&App) -> T + Copy + 'static, set: impl Fn(&mut App, T) + Copy + 'static) -> Build<SkiaLayout> {
+    let buttons: Vec<Detached> = options
+        .into_iter()
+        .map(|(text, value)| {
+            SkiaShape::new()
+                .corner_radius(6)
+                .height_request(32)
+                .padding((12, 0))
+                .stroke_width(1)
+                .accessibility_role(Aria::RADIO)
+                .accessibility_label(text)
+                .observe(move |me, app: &App| {
+                    let on = current(app) == value;
+                    me.set_accessibility_is_pressed(Some(on));
+                    me.set_background_color(Color::new(if on { SELECTED } else { BUTTON }));
+                    me.set_stroke_color(if on { Color::new(ACCENT) } else { Color::TRANSPARENT });
+                })
+                .on_hovered(move |me, app: &mut App, _cx, on| {
+                    if current(app) != value {
+                        me.set_background_color(Color::new(if on { BUTTON_HOVER } else { BUTTON }));
+                    }
+                })
+                .on_tapped(move |_me, app: &mut App, _cx| set(app, value))
+                .children(SkiaLabel::new(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION))
+                .into()
+        })
+        .collect();
+    SkiaStack::new().spacing(6).fill_x().margin((0, 4, 0, 0)).children((
+        SkiaLabel::new(name).font_size(14).text_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION),
+        SkiaWrap::new().spacing(8).accessibility_role(Aria::RADIO_GROUP).accessibility_label(name).children(buttons),
     ))
 }
 
@@ -383,13 +420,34 @@ fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
     let shown = app.keymap.shown;
     let mut rows: Vec<Detached> = vec![
         heading("Keyboard").into(),
+        sub_heading("The CPC").into(),
+        choice_row(
+            "CPC model",
+            [("English 6128 (QWERTY)", Model::English), ("French 6128 (AZERTY)", Model::French)],
+            |app| app.keymap.model,
+            |app, model| app.set_model(model),
+        )
+        .into(),
+        note("The French 6128 has its own ROMs: an AZERTY keyboard and its accented letters (é, è, à, ù, ç). Changing the model restarts the CPC.").into(),
+        choice_row(
+            "PC keys go by",
+            [("What they type", false), ("Where they sit", true)],
+            |app| app.keymap.by_place,
+            |app, by_place| {
+                app.release_all();
+                app.keymap.set_by_place(by_place);
+            },
+        )
+        .into(),
+        note("What they type: the CPC gets the character your PC types, whatever its layout. Where they sit: the CPC key in the same place, for games that read keys by place (QAOP, WASD).").into(),
+        sub_heading("On screen").into(),
         switch_row_following(app, "CPC keyboard on screen", shown, |app, on| app.keymap.set_shown(on), |app| Some(app.keymap.shown)).into(),
         note("The 6128's keyboard under the CPC screen, also shown and hidden by the keyboard button in the top bar.").into(),
-        note("Keys that type a character go to the CPC key typing the same character. The keys below have no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.").into(),
         sub_heading("Menu bar").into(),
         note("This key takes the keyboard from the CPC to the menus; Escape gives it back.").into(),
         key_row(app, KeySetting::Menu, "Menu bar").into(),
         sub_heading("CPC keys").into(),
+        note("These CPC keys type no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.").into(),
     ];
     for (i, (name, _, _)) in KEYS.iter().enumerate() {
         if *name == "f0" {

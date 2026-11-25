@@ -1,61 +1,118 @@
-//! Text and the CPC keyboard: which CPC key types which character (the CPC 6128 layout), typing a
-//! command line into the CPC key by key, recording the lines the user types, and the recent ones.
+//! Text and the CPC keyboard: which CPC key types which character (read from the ROM of the CPC
+//! model in use: the English 6128 is QWERTY, the French one AZERTY), typing a command line into the
+//! CPC key by key, recording the lines the user types, and the recent ones.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::cell::RefCell;
 
 use ronald_core::Driver;
 
-const LETTERS: [&str; 26] =
-    ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"];
+/// The CPC model: its ROMs and its keyboard.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Model {
+    /// The English 6128: QWERTY.
+    #[default]
+    English,
+    /// The French 6128: AZERTY, its character set with é, è, à, ù and ç.
+    French,
+}
 
-/// The other keys that type: (CPC key, without Shift, with Shift).
-const KEYS: [(&str, char, char); 22] = [
-    ("Space", ' ', ' '),
-    ("Key1", '1', '!'),
-    ("Key2", '2', '"'),
-    ("Key3", '3', '#'),
-    ("Key4", '4', '$'),
-    ("Key5", '5', '%'),
-    ("Key6", '6', '&'),
-    ("Key7", '7', '\''),
-    ("Key8", '8', '('),
-    ("Key9", '9', ')'),
-    ("Key0", '0', '_'),
-    ("Minus", '-', '='),
-    ("Caret", '^', '£'),
-    ("At", '@', '|'),
-    ("BracketLeft", '[', '{'),
-    ("Colon", ':', '*'),
-    ("Semicolon", ';', '+'),
-    ("BracketRight", ']', '}'),
-    ("Comma", ',', '<'),
-    ("Period", '.', '>'),
-    ("Slash", '/', '?'),
-    ("Backslash", '\\', '`'),
-];
+impl Model {
+    /// The lower (OS) ROM and the BASIC ROM of the model.
+    pub fn roms(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Model::English => (crate::OS_ROM, crate::BASIC_ROM),
+            Model::French => (crate::FR_OS_ROM, crate::FR_BASIC_ROM),
+        }
+    }
+}
+
+/// The firmware's key translation tables (normal and with Shift), by key number (line * 8 + bit),
+/// as the OS ROM holds them.
+struct Layout {
+    normal: [u8; 80],
+    shift: [u8; 80],
+    model: Model,
+}
+
+/// Where the 6128's OS ROM keeps its key tables; found by their first bytes (the cursor keys, f9,
+/// f6, f3, ENTER, f.) in case another ROM moved them.
+const TABLES_AT: usize = 0x1EEF;
+const TABLES_START: [u8; 8] = [0xF0, 0xF3, 0xF1, 0x89, 0x86, 0x83, 0x8B, 0x8A];
+
+impl Layout {
+    fn of(model: Model) -> Layout {
+        let rom = model.roms().0;
+        let at = rom.windows(8).position(|w| w == TABLES_START).unwrap_or(TABLES_AT);
+        let table = |i: usize| -> [u8; 80] { rom[at + 80 * i..at + 80 * (i + 1)].try_into().expect("80 bytes") };
+        Layout { normal: table(0), shift: table(1), model }
+    }
+
+    /// The character a code shows on the model: ASCII, the pound sign, and on the French CPC its
+    /// accented letters in place of @ \ { | }.
+    fn shown(&self, code: u8) -> Option<char> {
+        Some(match (self.model, code) {
+            (Model::French, 0x40) => 'à',
+            (Model::French, 0x5C) => 'ç',
+            (Model::French, 0x7B) => 'é',
+            (Model::French, 0x7C) => 'ù',
+            (Model::French, 0x7D) => 'è',
+            (_, 0xA3) => '£',
+            (_, 0x20..=0x7E) => code as char,
+            _ => return None,
+        })
+    }
+}
+
+// The app's thread's model: one app per thread (the UI thread; each test has its own).
+thread_local! {
+    static LAYOUT: RefCell<Layout> = RefCell::new(Layout::of(Model::English));
+}
+
+/// The model whose keyboard the characters follow from now on.
+pub fn set_model(model: Model) {
+    LAYOUT.with_borrow_mut(|layout| {
+        if layout.model != model {
+            *layout = Layout::of(model);
+        }
+    });
+}
+
+pub fn model() -> Model {
+    LAYOUT.with_borrow(|l| l.model)
+}
+
+/// The key number of CPC key `key` (ronald-core's name).
+fn number(key: &str) -> Option<usize> {
+    ronald_core::constants::KEYS.iter().find(|(name, _)| *name == key).map(|(_, d)| d.line * 8 + d.bit as usize)
+}
+
+fn name(number: usize) -> Option<&'static str> {
+    ronald_core::constants::KEYS.iter().find(|(_, d)| d.line * 8 + d.bit as usize == number).map(|(name, _)| *name)
+}
 
 /// The character a CPC key types, Shift held or not.
 // ponytail: Caps Lock is not followed (BASIC reads either case the same).
 pub fn char_of(key: &str, shift: bool) -> Option<char> {
-    if let Some(letter) = LETTERS.iter().find(|l| **l == key) {
-        let c = letter.chars().next()?;
-        return Some(if shift { c } else { c.to_ascii_lowercase() });
-    }
-    KEYS.iter().find(|(k, _, _)| *k == key).map(|(_, plain, shifted)| if shift { *shifted } else { *plain })
+    LAYOUT.with_borrow(|l| l.char_of(key, shift))
 }
 
 /// The CPC key, and whether Shift goes with it, that types `c`.
 pub fn key_of(c: char) -> Option<(&'static str, bool)> {
-    if c.is_ascii_alphabetic() {
-        let letter = LETTERS[(c.to_ascii_uppercase() as u8 - b'A') as usize];
-        return Some((letter, c.is_ascii_uppercase()));
+    LAYOUT.with_borrow(|l| l.key_of(c))
+}
+
+impl Layout {
+    fn char_of(&self, key: &str, shift: bool) -> Option<char> {
+        let k = number(key)?;
+        self.shown(if shift { self.shift[k] } else { self.normal[k] })
     }
-    KEYS.iter().find_map(|(k, plain, shifted)| match () {
-        _ if *plain == c => Some((*k, false)),
-        _ if *shifted == c => Some((*k, true)),
-        _ => None,
-    })
+
+    fn key_of(&self, c: char) -> Option<(&'static str, bool)> {
+        let find = |table: &[u8; 80]| (0..80).find(|&k| self.shown(table[k]) == Some(c));
+        find(&self.normal).map(|k| (k, false)).or_else(|| find(&self.shift).map(|k| (k, true))).and_then(|(k, shift)| Some((name(k)?, shift)))
+    }
 }
 
 /// Types command lines into the CPC as a person would: each key held for two keyboard scans, then
@@ -232,6 +289,19 @@ pub fn data_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_french_cpc_is_azerty_with_its_accents() {
+        // Read from the ROMs: A where the English 6128 has Q, the digits with Shift, é on 2, M
+        // after L (the English ':' key).
+        let fr = Layout::of(Model::French);
+        assert_eq!(
+            (fr.key_of('a'), fr.key_of('1'), fr.key_of('é'), fr.key_of('m'), fr.char_of("Q", false)),
+            (Some(("Q", false)), Some(("Key1", true)), Some(("Key2", false)), Some(("Colon", false)), Some('a'))
+        );
+        let uk = Layout::of(Model::English);
+        assert_eq!((uk.key_of('a'), uk.key_of('1'), uk.key_of('£')), (Some(("A", false)), Some(("Key1", false)), Some(("Caret", true))));
+    }
 
     #[test]
     fn every_typed_character_maps_back_to_its_key() {

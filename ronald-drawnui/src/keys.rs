@@ -43,12 +43,17 @@ pub struct KeyMap {
     pub menu: Option<InputKey>,
     /// The CPC's keyboard shows under its screen.
     pub shown: bool,
+    /// The CPC model: English (QWERTY) or French (AZERTY) 6128.
+    pub model: crate::typing::Model,
+    /// PC keys that type a character press the CPC key in the same place instead (for games that
+    /// read keys by place, such as QAOP), whatever the PC's layout.
+    pub by_place: bool,
     file: Option<PathBuf>,
 }
 
 impl KeyMap {
     pub fn load(file: Option<PathBuf>) -> Self {
-        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), shown: false, file };
+        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), shown: false, model: Default::default(), by_place: false, file };
         let text = map.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         let known = |value: &str| KEY_CODES.iter().copied().find(|k| *k == value.trim());
         for line in text.lines() {
@@ -57,6 +62,10 @@ impl KeyMap {
                 map.menu = known(value);
             } else if name == "Keyboard shown" {
                 map.shown = value.trim() == "1";
+            } else if name == "Model" {
+                map.model = if value.trim() == "French" { crate::typing::Model::French } else { crate::typing::Model::English };
+            } else if name == "Keys by place" {
+                map.by_place = value.trim() == "1";
             } else if let Some(i) = KEYS.iter().position(|(n, _, _)| *n == name) {
                 map.keys[i] = known(value);
             }
@@ -69,8 +78,7 @@ impl KeyMap {
         if let Some(folder) = file.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let mut text = format!("Keyboard shown={}
-Menu={}", self.shown as u8, self.menu.unwrap_or(""));
+        let mut text = format!("Model={:?}\nKeys by place={}\nKeyboard shown={}\nMenu={}", self.model, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""));
         for (i, (name, _, _)) in KEYS.iter().enumerate() {
             text.push_str(&format!("\n{name}={}", self.keys[i].unwrap_or("")));
         }
@@ -107,6 +115,16 @@ Menu={}", self.shown as u8, self.menu.unwrap_or(""));
                 *k = None;
             }
         }
+        self.save();
+    }
+
+    pub fn set_model(&mut self, model: crate::typing::Model) {
+        self.model = model;
+        self.save();
+    }
+
+    pub fn set_by_place(&mut self, by_place: bool) {
+        self.by_place = by_place;
         self.save();
     }
 
