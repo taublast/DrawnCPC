@@ -78,7 +78,9 @@ impl TapeController {
         let mut time = PER_MICROSECOND;
         while time > 0 {
             if self.left == 0 {
-                let Some(&pulse) = self.pulses.get(self.position) else { return };
+                let Some(&pulse) = self.pulses.get(self.position) else {
+                    return;
+                };
                 self.position += 1;
                 self.level = match pulse & !LENGTH {
                     LOW => false,
@@ -108,20 +110,27 @@ pub fn read_cdt(file: &[u8]) -> Result<Vec<u32>, String> {
         let id = file[at];
         let body = at + 1;
         let byte = |o: usize| -> Result<u32, String> {
-            file.get(body + o).map(|b| *b as u32).ok_or_else(|| format!("block {id:#04X} is cut short"))
+            file.get(body + o)
+                .map(|b| *b as u32)
+                .ok_or_else(|| format!("block {id:#04X} is cut short"))
         };
         let word = |o: usize| -> Result<u32, String> { Ok(byte(o)? | byte(o + 1)? << 8) };
         let triple = |o: usize| -> Result<u32, String> { Ok(word(o)? | byte(o + 2)? << 16) };
         let long = |o: usize| -> Result<u32, String> { Ok(word(o)? | word(o + 2)? << 16) };
         let data = |o: usize, len: u32| -> Result<&[u8], String> {
-            file.get(body + o..body + o + len as usize).ok_or_else(|| format!("block {id:#04X} is cut short"))
+            file.get(body + o..body + o + len as usize)
+                .ok_or_else(|| format!("block {id:#04X} is cut short"))
         };
         let size = match id {
             // Standard speed data: the ROM loader's timings.
             0x10 => {
                 let (pause, len) = (word(0)?, word(2)?);
                 let bytes = data(4, len)?;
-                let pilots = if bytes.first().is_some_and(|flag| *flag < 0x80) { 8063 } else { 3223 };
+                let pilots = if bytes.first().is_some_and(|flag| *flag < 0x80) {
+                    8063
+                } else {
+                    3223
+                };
                 tape.tone(2168, pilots);
                 tape.pulse(667);
                 tape.pulse(735);
@@ -227,7 +236,11 @@ impl Pulses {
     /// Two pulses per bit, from the high bit; `last` bits of the last byte are used.
     fn bits(&mut self, bytes: &[u8], last: u32, zero: u32, one: u32) {
         for (i, byte) in bytes.iter().enumerate() {
-            let used = if i + 1 == bytes.len() { last.clamp(1, 8) } else { 8 };
+            let used = if i + 1 == bytes.len() {
+                last.clamp(1, 8)
+            } else {
+                8
+            };
             for bit in 0..used {
                 let t = if byte & (0x80 >> bit) != 0 { one } else { zero };
                 self.pulse(t);
@@ -240,7 +253,11 @@ impl Pulses {
     fn samples(&mut self, bytes: &[u8], last: u32, t: u32) {
         let mut run: Option<(bool, u32)> = None;
         for (i, byte) in bytes.iter().enumerate() {
-            let used = if i + 1 == bytes.len() { last.clamp(1, 8) } else { 8 };
+            let used = if i + 1 == bytes.len() {
+                last.clamp(1, 8)
+            } else {
+                8
+            };
             for bit in 0..used {
                 let high = byte & (0x80 >> bit) != 0;
                 run = match run {
@@ -259,17 +276,21 @@ impl Pulses {
     }
 
     fn set(&mut self, high: bool, t: u32) {
-        self.pulses.push(if high { HIGH } else { LOW } | (t * 2).min(LENGTH));
+        self.pulses
+            .push(if high { HIGH } else { LOW } | (t * 2).min(LENGTH));
     }
 
     fn level(&mut self, high: bool) {
         self.set(high, 0);
     }
 
-    /// `ms` milliseconds of silence, the signal low.
+    /// `ms` milliseconds of silence. As the TZX format has it, the signal first holds 1 ms at the
+    /// level opposite to the last pulse's, so that pulse ends with an edge (a loader times its last
+    /// bit up to that edge), then goes low.
     fn pause(&mut self, ms: u32) {
         if ms > 0 {
-            self.set(false, ms * 3500);
+            self.pulse(3500);
+            self.set(false, (ms - 1) * 3500);
         }
     }
 }
@@ -289,12 +310,35 @@ mod tests {
         // Pilot 1000 T x 3, syncs 300 / 400, bit 0 = 500 T, bit 1 = 1000 T, 2 bits of one byte,
         // then 1 ms.
         let block = [
-            0x11, 0xE8, 0x03, 0x2C, 0x01, 0x90, 0x01, 0xF4, 0x01, 0xE8, 0x03, 3, 0, 2, 1, 0, 1, 0, 0,
+            0x11,
+            0xE8,
+            0x03,
+            0x2C,
+            0x01,
+            0x90,
+            0x01,
+            0xF4,
+            0x01,
+            0xE8,
+            0x03,
+            3,
+            0,
+            2,
+            1,
+            0,
+            1,
+            0,
+            0,
             0b1000_0000,
         ];
         let pulses = read_cdt(&cdt(&block)).unwrap();
         let lengths: Vec<u32> = pulses.iter().map(|p| p & LENGTH).collect();
-        assert_eq!(lengths, [2000, 2000, 2000, 600, 800, 2000, 2000, 1000, 1000, 7000]);
+        // The pause: 1 ms at the opposite level (the last bit's closing edge), then low.
+        assert_eq!(
+            lengths,
+            [2000, 2000, 2000, 600, 800, 2000, 2000, 1000, 1000, 7000, 0]
+        );
+        assert_eq!(pulses[9] & !LENGTH, FLIP);
         assert_eq!(pulses.last().unwrap() & !LENGTH, LOW);
     }
 
@@ -313,6 +357,33 @@ mod tests {
         deck.step();
         assert!(!deck.read_sample());
         assert_eq!(deck.progress(), Some(1.0));
+    }
+
+    #[test]
+    fn the_last_pulse_before_a_pause_ends_with_an_edge() {
+        // Pure tone of one pulse (the level goes high), then a pause: the level comes down at the
+        // pause's start, as a loader timing that pulse needs.
+        let mut deck = TapeController::default();
+        deck.insert(read_cdt(&cdt(&[0x12, 7, 0, 1, 0, 0x20, 2, 0])).unwrap());
+        deck.switch_motor(true);
+        deck.step();
+        assert!(deck.read_sample(), "the pulse");
+        for _ in 0..3 {
+            deck.step();
+        }
+        assert!(!deck.read_sample(), "no edge after the last pulse");
+        // Two pulses (the level ends low), then a pause: 1 ms high first, the edge that ends them.
+        let mut deck = TapeController::default();
+        deck.insert(read_cdt(&cdt(&[0x12, 7, 0, 2, 0, 0x20, 2, 0])).unwrap());
+        deck.switch_motor(true);
+        // Two pulses of 2 microseconds: 4 steps; the pause's edge comes with the 5th.
+        for _ in 0..5 {
+            deck.step();
+        }
+        assert!(
+            deck.read_sample(),
+            "the low pulse ends with no edge before the pause"
+        );
     }
 
     #[test]
