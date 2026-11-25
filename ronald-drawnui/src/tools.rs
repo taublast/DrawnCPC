@@ -133,7 +133,7 @@ fn assembler(instruction: &str) -> String {
     }
 }
 
-fn program_counter(app: &mut App) -> u16 {
+pub(crate) fn program_counter(app: &mut App) -> u16 {
     app.driver.debug_view().cpu.register_pc
 }
 

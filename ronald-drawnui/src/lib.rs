@@ -170,7 +170,7 @@ pub struct App {
     keymap: keys::KeyMap,
     settings: settings::Settings,
     /// The CPC's keyboard drawn under its screen, and what the pointer does on it.
-    keyboard_view: Handle<RescalingLayout>,
+    keyboard_view: Handle<SkiaLayout>,
     keyboard_button: Handle<SkiaShape>,
     keyboard_height: f32,
     drawn_keys: cpc_keyboard::DrawnKeys,
@@ -463,7 +463,7 @@ impl App {
         }
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.keep_written_disk();
         self.held.clear();
         self.pending_us = 0.0;
@@ -490,6 +490,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     let narrow = width < menu::NARROW;
     menu::set_narrow(app, cx, narrow);
     // The drawn keyboard keeps its proportions as the window's width changes.
+    app.drawn_keys.compact = cpc_keyboard::compact_for(width);
     let height = cpc_keyboard::height_for(width);
     if height != app.keyboard_height {
         app.keyboard_height = height;
@@ -707,7 +708,7 @@ pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
 }
 
 /// Types what loads the tape's first program; the deck plays it when the CPC runs the motor.
-fn start_tape(app: &mut App) {
+pub(crate) fn start_tape(app: &mut App) {
     app.typer.type_line("|tape");
     app.typer.type_line("run\"");
     // "Press PLAY then any key:" is on the screen by then.

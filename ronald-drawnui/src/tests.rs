@@ -794,3 +794,62 @@ fn basic_saves_to_the_disk_and_the_file_keeps_it() {
     assert!(listing.contains("10 PRINT \"saved\""), "the program did not come back from the disk: {listing}");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// NINJA_TAPE=<file.cdt>: loads it and reports where its blocks land (a debugging aid for tapes
+/// that stop loading). `cargo test --release --lib ninja_tape -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs NINJA_TAPE and minutes of emulated time"]
+fn ninja_tape() {
+    let Ok(file) = std::env::var("NINJA_TAPE") else { return };
+    let image = std::fs::read(&file).unwrap();
+    let mut h = host(1280, 800);
+    h.ui.state.tape = Some(crate::Disk { image: image.clone(), path: file.clone().into() });
+    h.ui.state.tape_active = true;
+    h.ui.state.reset();
+    run_ms(&mut h, 3000.0);
+    crate::start_tape(&mut h.ui.state);
+    let mut last = -1.0f32;
+    let seconds: u32 = std::env::var("NINJA_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
+    for second in 0..seconds {
+        run_ms(&mut h, 1000.0);
+        let progress = h.ui.state.driver.tape_progress().unwrap_or(0.0);
+        let motor = h.ui.state.driver.tape_motor_on();
+        if (progress - last).abs() > 0.004 || second % 20 == 0 {
+            let pc = crate::tools::program_counter(&mut h.ui.state);
+            println!("t={second:3}s progress={:5.1}% motor={motor} pc={pc:04X}", progress * 100.0);
+            last = progress;
+        }
+        if progress >= 0.999 {
+            run_ms(&mut h, 15000.0);
+            break;
+        }
+        // The motor stopped past a third of the tape: the RAM as the loader left it.
+        if let Ok(dump) = std::env::var("NINJA_DUMP")
+            && progress > 0.30
+            && !motor
+        {
+            let ram: Vec<u8> = (0..=0xffffu16).map(|a| h.ui.state.driver.peek(a)).collect();
+            std::fs::write(&dump, ram).unwrap();
+            println!("RAM dumped at {second}s, progress {:.2}%", progress * 100.0);
+            break;
+        }
+        // At the 16 KB block's end (37.8 %): where is it in RAM, and how much of it matches?
+        if let Ok(block) = std::env::var("NINJA_BLOCK")
+            && progress > 0.379
+            && std::mem::replace(&mut last, 2.0) < 1.0
+        {
+            let block = std::fs::read(block).unwrap();
+            let ram: Vec<u8> = (0..=0xffffu16).map(|a| h.ui.state.driver.peek(a)).collect();
+            let start = (0..ram.len() - 16).find(|&a| ram[a..a + 16] == block[..16]);
+            println!("block's first 16 bytes in RAM at {start:04X?}");
+            if let Some(start) = start {
+                let same = block.iter().zip(&ram[start..]).take_while(|(a, b)| a == b).count();
+                println!("matching bytes from there: {same} of {}", block.len());
+                if same < block.len() {
+                    println!("first difference at +{same:04X}: tape {:02X?} ram {:02X?}", &block[same..(same + 8).min(block.len())], &ram[start + same..(start + same + 8).min(ram.len())]);
+                }
+            }
+        }
+    }
+    shot(&mut h, "ninja_tape");
+}

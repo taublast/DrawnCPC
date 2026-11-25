@@ -18,9 +18,6 @@ Found while building the first version; none of it blocks the main path.
 - Tape (2026-11-21, built: `.cdt` / `.tzx` playback in ronald-core `tape.rs`, File > Insert disk
   or tape, CPC-Power tapes, |TAPE + RUN" auto-start, Commands > Start / Rewind / Eject tape):
   - Tapes play in real time (minutes, as on a CPC); fast loading was tried and dropped (Nick).
-  - Bug: NinjaGrannies.cdt (archive.org ninjagrannies_202002) stops at 37%: after its 16 KB
-    block the CPU runs garbage. Compare RAM with the tape's bytes to find whether the data or an
-    instruction is wrong.
   - Blocks not played: CSW (0x18) and generalized data (0x19); a pause of 0 ("stop the tape") plays
     on instead of stopping.
   - No recording (SAVE to tape).
@@ -32,9 +29,8 @@ Found while building the first version; none of it blocks the main path.
   file on the page is not there: DrawnUI for Rust has no file drop on any host (an engine feature).
 - Joystick: arrows + a fire key as CPC joystick 0, switchable (games that read only the joystick).
 - Models: 464 / 664 choice (needs their ROMs; 6128 only now).
-- On-screen CPC keyboard on a phone (2026-11-24): the 6128's layout fits the width, so on a 390 pt wide
-  screen a key is about 19 pt wide, too small for fingers. Wants a phone layout (the function keys and
-  the cursor keys on rows of their own, taller keys), and the Android / iOS hosts.
+- On-screen CPC keyboard on a phone: the phone layout (below 640 pt) gives keys of about 24 x 42 pt on a
+  390 pt wide screen (15 keys a row, as the CPC has). The Android / iOS hosts are not built yet.
 - Browser settings are written to IndexedDB every 2 s and when the page goes: a change made less than
   2 s before a reload can be lost.
 - Desktop hover on the toolbar buttons is coded but not seen by me (I do not move the mouse).

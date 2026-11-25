@@ -1,7 +1,8 @@
 //! The CPC 6128's keyboard drawn under its screen (shown or hidden from the top bar): every key
 //! is clickable or touchable, the keys the CPC holds now light up, whatever pressed them. Shift and
 //! CONTROL stay down for the next key (a finger cannot hold two keys at once), a second press lets
-//! them go. It fits its width: the same layout, smaller on a narrow window.
+//! them go. It fits its width; on a phone-wide window (`COMPACT_BELOW`) the main block fills the
+//! width with taller keys, and the function and cursor keys line up in a row of their own below it.
 
 use drawnui::Detached;
 use drawnui::prelude::*;
@@ -16,6 +17,29 @@ pub const WIDTH: f32 = 18.5 * UNIT + 2.0 * PAD;
 pub const HEIGHT: f32 = 5.0 * UNIT + 2.0 * PAD;
 /// The tallest the keyboard gets, in points (a wide window does not make huge keys).
 pub const MAX_HEIGHT: f32 = HEIGHT;
+/// Below this window width (points) the keyboard takes its phone layout.
+pub const COMPACT_BELOW: f32 = 640.0;
+/// The phone layout's rows are this much taller than a key is wide.
+const COMPACT_ROW: f32 = 1.8;
+/// The phone layout: the main block (15 keys) over the row of function and cursor keys.
+pub const COMPACT_WIDTH: f32 = 15.0 * UNIT + 2.0 * PAD;
+pub const COMPACT_HEIGHT: f32 = 6.0 * UNIT * COMPACT_ROW + 2.0 * PAD;
+/// The phone layout's last row, left to right.
+const PAD_ROW: [&str; 15] = [
+    "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "NumpadPeriod", "ArrowLeft", "ArrowUp",
+    "ArrowDown", "ArrowRight",
+];
+
+/// Where a key sits (in keys from the top-left) and its size, in the wide or the phone layout.
+fn place(key: &Key, compact: bool) -> (f32, f32, f32, f32) {
+    if !compact {
+        return (key.x, key.y, key.w, key.h);
+    }
+    match PAD_ROW.iter().position(|k| *k == key.key) {
+        Some(i) => (i as f32, 5.0 * COMPACT_ROW, 1.0, COMPACT_ROW),
+        None => (key.x, key.y * COMPACT_ROW, key.w, key.h * COMPACT_ROW),
+    }
+}
 
 const PANEL: u32 = 0xFF15171E;
 const KEY: u32 = 0xFF2B3042;
@@ -125,6 +149,8 @@ pub struct DrawnKeys {
     down: Option<&'static str>,
     /// The key under the mouse (its place in `KEYS`).
     hovered: Option<usize>,
+    /// The phone layout shows (the window is narrower than `COMPACT_BELOW`).
+    pub compact: bool,
     /// Shift and CONTROL pressed on the drawn keyboard: they stay down for the next key.
     latched: Vec<&'static str>,
 }
@@ -264,11 +290,12 @@ fn key_face(index: usize, name: &'static str, base: u32, (x, y, w, h): (f32, f32
 }
 
 /// RETURN's upper part, the width of the Q row's last place; screen readers read the key once.
-fn return_top(index: usize) -> Build<SkiaShape> {
-    key_face(index, "Enter", KEY, (13.5, 1.0, 1.5, 1.0)).accessibility_role(Aria::PRESENTATION)
+fn return_top(index: usize, compact: bool) -> Build<SkiaShape> {
+    let row = if compact { COMPACT_ROW } else { 1.0 };
+    key_face(index, "Enter", KEY, (13.5, row, 1.5, row)).accessibility_role(Aria::PRESENTATION)
 }
 
-fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
+fn key_view(index: usize, key: &'static Key, compact: bool) -> Build<SkiaShape> {
     let (main, shifted) = legend(key);
     // The function keys and the cursor keys; ENTER is a key of the main block.
     let function = (key.key.starts_with("Numpad") && key.key != "NumpadEnter") || key.key.starts_with("Arrow");
@@ -318,8 +345,9 @@ fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
     }
     // RETURN's legend sits in its lower part.
     let legend = SkiaStack::new().spacing(0).horizontal_options(LayoutOptions::Center).children(labels);
-    let legend = if name == "Enter" { legend.vertical_options(LayoutOptions::End).margin((0.0, 0.0, 0.0, (UNIT - GAP) / 2.0 - 7.0)) } else { legend.vertical_options(LayoutOptions::Center) };
-    key_face(index, name, base, (key.x, key.y, key.w, key.h))
+    let row = if compact { COMPACT_ROW } else { 1.0 };
+    let legend = if name == "Enter" { legend.vertical_options(LayoutOptions::End).margin((0.0, 0.0, 0.0, (UNIT * row - GAP) / 2.0 - 7.0)) } else { legend.vertical_options(LayoutOptions::Center) };
+    key_face(index, name, base, place(key, compact))
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(format!("{} key", spoken(key)))
         .observe(move |me, app: &App| {
@@ -340,9 +368,30 @@ fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
         .children(legend)
 }
 
-/// The keyboard: its keys at their places, fitted to the room it gets.
-pub fn view(app: &mut App) -> Build<RescalingLayout> {
-    RescalingLayout::new(WIDTH, HEIGHT)
+/// One layout of the keyboard (wide or phone), fitted to the room it gets.
+fn layout(compact: bool) -> Build<RescalingLayout> {
+    let (width, height) = if compact { (COMPACT_WIDTH, COMPACT_HEIGHT) } else { (WIDTH, HEIGHT) };
+    RescalingLayout::new(width, height)
+        .fill()
+        .observe(move |me, app: &App| me.set_is_visible(app.drawn_keys.compact == compact))
+        .children(SkiaLayer::new().width_request(width).height_request(height).horizontal_options(LayoutOptions::Center).children(
+            KEYS.iter()
+                .enumerate()
+                .flat_map(|(i, k)| {
+                    let mut faces = Vec::new();
+                    if k.key == "Enter" {
+                        faces.push(Detached::from(return_top(i, compact)));
+                    }
+                    faces.push(Detached::from(key_view(i, k, compact)));
+                    faces
+                })
+                .collect::<Vec<_>>(),
+        ))
+}
+
+/// The keyboard: the wide layout or the phone one, as the window's width asks.
+pub fn view(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new()
         .fill_x()
         .height_request(MAX_HEIGHT)
         .background_color(Color::new(PANEL))
@@ -357,25 +406,18 @@ pub fn view(app: &mut App) -> Build<RescalingLayout> {
             false
         })
         .assign(&mut app.keyboard_view)
-        .children(SkiaLayer::new().width_request(WIDTH).height_request(HEIGHT).horizontal_options(LayoutOptions::Center).children(
-            KEYS.iter()
-                .enumerate()
-                .flat_map(|(i, k)| {
-                    let mut faces = Vec::new();
-                    if k.key == "Enter" {
-                        faces.push(Detached::from(return_top(i)));
-                    }
-                    faces.push(Detached::from(key_view(i, k)));
-                    faces
-                })
-                .collect::<Vec<_>>(),
-        ))
+        .children((layout(false), layout(true)))
 }
 
-/// The keyboard's height for a window `width` points wide: the layout's proportions, up to
-/// `MAX_HEIGHT`.
+/// Whether a window `width` points wide takes the phone layout.
+pub fn compact_for(width: f32) -> bool {
+    width < COMPACT_BELOW
+}
+
+/// The keyboard's height for a window `width` points wide: its layout's proportions, the wide one
+/// up to `MAX_HEIGHT`.
 pub fn height_for(width: f32) -> f32 {
-    (width * HEIGHT / WIDTH).min(MAX_HEIGHT)
+    if compact_for(width) { width * COMPACT_HEIGHT / COMPACT_WIDTH } else { (width * HEIGHT / WIDTH).min(MAX_HEIGHT) }
 }
 
 #[cfg(test)]

@@ -44,7 +44,8 @@ based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge and rewor
   or by where they sit, for games that read keys by place.
 * **The CPC's keyboard on screen.** The keyboard button in the top bar (or Settings → Keyboard)
   shows the 6128's keyboard under its screen: click or touch its keys; SHIFT and CONTROL stay down for
-  the next key. The keys the CPC holds light up, whatever pressed them.
+  the next key. The keys the CPC holds light up, whatever pressed them. On a phone-wide window its
+  keys grow taller and the function and cursor keys get a row of their own.
 * **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Settings → Sound, with
   its tuning).
 * **Settings** keep the keys, the joystick and the sound, on the desktop and in the browser.
