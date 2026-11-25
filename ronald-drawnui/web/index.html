@@ -21,11 +21,19 @@
       const keep = (module) => {
         module.FS.mkdir("/drawncpc");
         module.FS.mount(module.FS.filesystems.IDBFS, {}, "/drawncpc");
+        // One sync at a time: the saves start once the files are read.
+        let busy = false;
+        const save = () => {
+          if (busy) return;
+          busy = true;
+          module.FS.syncfs(false, () => (busy = false));
+        };
         module.addRunDependency("drawncpc-files");
-        module.FS.syncfs(true, () => module.removeRunDependency("drawncpc-files"));
-        const save = () => module.FS.syncfs(false, () => {});
-        setInterval(save, 2000);
-        addEventListener("pagehide", save);
+        module.FS.syncfs(true, () => {
+          module.removeRunDependency("drawncpc-files");
+          setInterval(save, 2000);
+          addEventListener("pagehide", save);
+        });
       };
       DrawnUi.start({
         canvas: document.getElementById("canvas"),
