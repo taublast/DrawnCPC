@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod dsk_file;
 
-use dsk_file::Disk;
+use dsk_file::{Disk, Track};
 
 use crate::debug::event::FdcDebugEvent;
 use crate::debug::view::FdcDebugView;
@@ -1306,6 +1306,22 @@ impl Default for FloppyDiskController {
     }
 }
 
+/// A track the head reaches past the image's last one: no sectors, as an unformatted track.
+static NO_TRACK: Track = Track {
+    track: 0,
+    side: 0,
+    sector_size: 0,
+    num_sectors: 0,
+    gap3_length: 0,
+    filler_byte: 0,
+    sector_infos: Vec::new(),
+    sectors: Vec::new(),
+};
+
+fn track_at(tracks: &[Track], track: usize) -> &Track {
+    tracks.get(track).unwrap_or(&NO_TRACK)
+}
+
 impl FloppyDiskController {
     /// Whether a command was processed since the last call (one is processed from its first
     /// byte until its result is read).
@@ -1388,8 +1404,8 @@ impl FloppyDiskController {
                             log::trace!("Reading data from FDC: {data:#04X}");
                             data
                         } else {
-                            log::error!("Unexpected FDC read in execution phase");
-                            todo!("return dummy value instead?");
+                            log::warn!("FDC data read in execution phase with no data");
+                            0xff
                         };
 
                         if self.data_buffer.is_empty() {
@@ -1403,9 +1419,8 @@ impl FloppyDiskController {
                             log::debug!("Reading result from FDC: {result:#04X}");
                             result
                         } else {
-                            // TODO: we hit this if no disk is loaded and CAT is executed
-                            log::error!("Unexpected FDC read in result phase");
-                            todo!("return dummy value instead?");
+                            log::warn!("FDC result read with no result left");
+                            0xff
                         };
 
                         if self.result_buffer.is_empty() {
@@ -1417,8 +1432,8 @@ impl FloppyDiskController {
                         result
                     }
                     Phase::Command => {
-                        log::error!("Unexpected FDC read in command phase");
-                        todo!("return dummy value instead?");
+                        log::warn!("FDC data read in command phase");
+                        0xff
                     }
                 };
                 self.emit_debug_event(
@@ -1431,8 +1446,8 @@ impl FloppyDiskController {
                 value
             }
             _ => {
-                log::error!("Unexpected FDC read using port {port:#06X}");
-                todo!("return dummy value instead?");
+                log::warn!("FDC read using port {port:#06X}");
+                0xff
             }
         }
     }
@@ -1440,15 +1455,8 @@ impl FloppyDiskController {
     pub fn write_byte(&mut self, port: u16, value: u8) {
         match port.try_into() {
             Ok(Register::MotorControl) => {
-                match value {
-                    0 => {
-                        self.motors_on = false;
-                    }
-                    1 => {
-                        self.motors_on = true;
-                    }
-                    _ => unreachable!(),
-                }
+                // The latch keeps bit 0 of the byte written.
+                self.motors_on = value & 1 != 0;
                 self.emit_debug_event(
                     FdcDebugEvent::RegisterWritten {
                         register: Register::MotorControl,
@@ -1799,8 +1807,8 @@ impl FloppyDiskController {
             log::error!("Unsupported frequency modulation mode");
         }
         if head != 0 {
-            log::error!("Unsupported head number");
-            todo!("Return NOT READY in ST0")
+            // The CPC wires no side select to its drives: side 0 answers.
+            log::debug!("Head {head} asked for: the drive works on side 0");
         }
         let head_address = 0;
 
@@ -1843,7 +1851,7 @@ impl FloppyDiskController {
                 let mut missing_address_mark_in_data_field = false;
 
                 loop {
-                    let sector = match disk.tracks[track].find_sector(chrn, false) {
+                    let sector = match track_at(&disk.tracks, track).find_sector(chrn, false) {
                         Some(sector) => sector,
                         None => {
                             self.enter_phase(Phase::Result);
@@ -1854,7 +1862,7 @@ impl FloppyDiskController {
                         }
                     };
 
-                    let sector_info = &disk.tracks[track].sector_infos[sector];
+                    let sector_info = &track_at(&disk.tracks, track).sector_infos[sector];
 
                     if sector_info.fdc_status1 & 0b0010_0000 != 0 {
                         data_error = true;
@@ -1909,7 +1917,7 @@ impl FloppyDiskController {
                         break;
                     }
 
-                    let sector_data = &disk.tracks[track].sectors[sector];
+                    let sector_data = &track_at(&disk.tracks, track).sectors[sector];
 
                     if data_length > sector_data.len() {
                         log::error!("Specified data length exceeds physical sector size");
@@ -2096,8 +2104,8 @@ impl FloppyDiskController {
             log::warn!("ReadTrack FDC command ignores skip flag");
         }
         if head != 0 {
-            log::error!("Unsupported head number");
-            todo!("Return NOT READY in ST0")
+            // The CPC wires no side select to its drives: side 0 answers.
+            log::debug!("Head {head} asked for: the drive works on side 0");
         }
         let head_address = 0;
 
@@ -2126,7 +2134,7 @@ impl FloppyDiskController {
                 let mut missing_address_mark = true; // reset below if any sector ID found
 
                 for sector in 0..end_of_track as usize {
-                    if sector >= disk.tracks[track].sectors.len() {
+                    if sector >= track_at(&disk.tracks, track).sectors.len() {
                         log::error!("Specified end of track exceeds physical track length");
                         break;
                     }
@@ -2136,14 +2144,14 @@ impl FloppyDiskController {
                         missing_address_mark = false;
                     }
 
-                    let sector_info = &disk.tracks[track].sector_infos[sector];
+                    let sector_info = &track_at(&disk.tracks, track).sector_infos[sector];
 
                     if sector_info.chrn == chrn {
                         // specified sector ID found
                         no_data = false;
                     }
 
-                    let sector_data = &disk.tracks[track].sectors[sector];
+                    let sector_data = &track_at(&disk.tracks, track).sectors[sector];
 
                     if data_length > sector_data.len() {
                         log::error!("Specified data length exceeds physical sector size");
@@ -2194,8 +2202,8 @@ impl FloppyDiskController {
             log::error!("Unsupported frequency modulation mode");
         }
         if head != 0 {
-            log::error!("Unsupported head number");
-            todo!("Return NOT READY in ST0")
+            // The CPC wires no side select to its drives: side 0 answers.
+            log::debug!("Head {head} asked for: the drive works on side 0");
         }
         let head_address = 0;
 
@@ -2233,7 +2241,7 @@ impl FloppyDiskController {
                 let mut no_data = false;
                 let mut missing_address_mark = false;
 
-                let chrn = if disk.tracks[track].sector_infos.is_empty() {
+                let chrn = if track_at(&disk.tracks, track).sector_infos.is_empty() {
                     missing_address_mark = true;
                     no_data = true;
                     interrupt_code = InterruptCode::AbnormalTermination;
@@ -2244,7 +2252,7 @@ impl FloppyDiskController {
                         number: 0,
                     }
                 } else {
-                    let infos = &disk.tracks[track].sector_infos;
+                    let infos = &track_at(&disk.tracks, track).sector_infos;
                     let sector_info = &infos[turn % infos.len()];
 
                     if sector_info.fdc_status1 & 0b0000_0001 != 0 {
@@ -2384,22 +2392,43 @@ impl FloppyDiskController {
         })
     }
 
-    #[allow(clippy::too_many_arguments, unused_variables)]
+    /// SCAN EQUAL / LOW OR EQUAL / HIGH OR EQUAL: not emulated; the command takes its bytes and
+    /// ends with "no data", as a scan that finds no match does (the CPC's firmware never scans).
+    #[allow(clippy::too_many_arguments)]
     fn command_scan(
         &mut self,
-        multi_track: bool,
-        mode: Mode,
-        skip: bool,
-        head: u8,
+        _multi_track: bool,
+        _mode: Mode,
+        _skip: bool,
+        _head: u8,
         unit_select: u8,
         chrn: Chrn,
-        end_of_track: u8,
-        gap_length: u8,
+        _end_of_track: u8,
+        _gap_length: u8,
         scan_type: u8,
         low_or_equal: bool,
         high_or_equal: bool,
     ) -> CommandResult {
-        todo!("support scan commands") // TODO: remove allow(unused_variables) when implemented
+        log::warn!("FDC SCAN (step {scan_type}) is not emulated: no data");
+        self.data_buffer.clear();
+        let result = StandardResult {
+            st0: StatusRegister0 {
+                interrupt_code: InterruptCode::AbnormalTermination,
+                unit_select,
+                ..Default::default()
+            },
+            st1: StatusRegister1 {
+                no_data: true,
+                ..Default::default()
+            },
+            st2: StatusRegister2::default(),
+            chrn,
+        };
+        match (low_or_equal, high_or_equal) {
+            (true, _) => CommandResult::ScanLowOrEqual(result),
+            (_, true) => CommandResult::ScanHighOrEqual(result),
+            _ => CommandResult::ScanEqual(result),
+        }
     }
 
     fn command_recalibrate(&mut self, unit_select: u8) -> CommandResult {
@@ -2553,8 +2582,8 @@ impl FloppyDiskController {
         new_cylinder_number: u8,
     ) -> CommandResult {
         if head != 0 {
-            log::error!("Unsupported head number");
-            todo!("Return NOT READY in ST0")
+            // The CPC wires no side select to its drives: side 0 answers.
+            log::debug!("Head {head} asked for: the drive works on side 0");
         }
         let head_address = 0;
 
@@ -3269,6 +3298,87 @@ mod tests {
                 .iter()
                 .all(|s| s.len() == 512 && s.iter().all(|b| *b == 0xe5))
         );
+    }
+
+    fn read_sector_command(head: u8, record: u8) -> Command {
+        Command::ReadData {
+            multi_track: false,
+            mode: Mode::ModifiedFrequencyModulation,
+            skip: false,
+            head,
+            unit_select: 0,
+            chrn: sector_chrn(record),
+            end_of_track: record,
+            gap_length: 0x2a,
+            data_length: 0xff,
+        }
+    }
+
+    #[test]
+    fn a_read_of_the_data_port_with_nothing_to_give_floats() {
+        let mut host = FdcHost::default();
+        // Command phase, nothing asked: the bus floats.
+        assert_eq!(host.fdc.read_byte(Register::Data as u16), 0xff);
+        assert_eq!(
+            host.fdc.read_byte(0xfb00),
+            0xff,
+            "a port the FDC does not decode"
+        );
+        // The motor latch keeps bit 0 of any byte.
+        host.fdc.write_byte(Register::MotorControl as u16, 0x81);
+        assert!(host.fdc.motors_on());
+        host.fdc.write_byte(Register::MotorControl as u16, 0x80);
+        assert!(!host.fdc.motors_on());
+    }
+
+    #[test]
+    fn head_1_reads_side_0_and_a_track_past_the_image_has_no_sectors() {
+        let mut host = FdcHost::default();
+        host.fdc.drives[0].disk = Some(
+            DiskBuilder::new()
+                .add_track(0)
+                .with_sector(sector_chrn(0xc1), vec![0x42; 512], 0, 0)
+                .build(),
+        );
+        host.fdc.non_dma_mode = true; // as the CPC's firmware sets it (SPECIFY)
+        // The CPC wires no side select: head 1 reads the disk's only side.
+        host.write_command(&read_sector_command(1, 0xc1));
+        let data = host.read_data(512);
+        assert_eq!(data[0], 0x42);
+        host.read_result(7);
+        // The head past the image's last track (a copy protection's check): no data, no panic.
+        host.fdc.drives[0].track = 41;
+        host.write_command(&read_sector_command(0, 0xc1));
+        let result = host.read_result(7);
+        assert_eq!(result[1] & 0b0000_0100, 0b0000_0100, "ST1: no data");
+    }
+
+    #[test]
+    fn a_scan_takes_its_bytes_and_finds_no_data() {
+        let mut host = FdcHost::default();
+        host.fdc.drives[0].disk = Some(
+            DiskBuilder::new()
+                .add_track(0)
+                .with_sector(sector_chrn(0xc1), vec![0; 512], 0, 0)
+                .build(),
+        );
+        let command = Command::ScanEqual {
+            multi_track: false,
+            mode: Mode::ModifiedFrequencyModulation,
+            skip: false,
+            head: 0,
+            unit_select: 0,
+            chrn: sector_chrn(0xc1),
+            end_of_track: 0xc1,
+            gap_length: 0x2a,
+            scan_type: 1,
+        };
+        host.write_command(&command);
+        for _ in 0..512 {
+            host.fdc.write_byte(Register::Data as u16, 0);
+        }
+        let result = host.read_result(7);
+        assert_eq!(result[1] & 0b0000_0100, 0b0000_0100, "ST1: no data");
     }
 
     #[test]

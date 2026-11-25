@@ -148,7 +148,13 @@ impl Amstrad40007 {
                         *color = self.pen_colors[MODE2_PEN_LUT[packed][index] as usize];
                     }
                 }
-                _ => unimplemented!(),
+                // Mode 3 (not in the firmware): mode 0's wide pixels, with pens 0 to 3 only.
+                _ => {
+                    for (index, color) in colors.iter_mut().enumerate() {
+                        *color =
+                            self.pen_colors[(MODE0_PEN_LUT[packed][index / 4] & 0x03) as usize];
+                    }
+                }
             }
         }
         memory.force_base_ram_read(false);
