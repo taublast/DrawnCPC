@@ -16,19 +16,40 @@ pub struct Disk {
     pub tracks: Vec<Track>,
 }
 
+/// The bytes of a DSK file; every read checks the length, so a short or damaged file is
+/// refused with an error instead of a panic.
+struct Bytes<'a>(&'a [u8]);
+
+impl Bytes<'_> {
+    fn at(&self, index: usize) -> std::io::Result<u8> {
+        self.0.get(index).copied().ok_or_else(truncated)
+    }
+
+    fn range(&self, start: usize, end: usize) -> std::io::Result<&[u8]> {
+        self.0.get(start..end).ok_or_else(truncated)
+    }
+}
+
+fn truncated() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        "The disk image is shorter than its headers say.",
+    )
+}
+
 impl Disk {
     pub fn load(rom: Vec<u8>, path: PathBuf) -> std::io::Result<Disk> {
         // TODO: use custom Result instead of std::io:Result
         log::debug!("Loading DSK file.");
 
-        let contents = rom;
+        let contents = Bytes(&rom);
 
         let standard_header = b"MV - CPCEMU Disk-File\r\nDisk-Info\r\n";
         let extended_header = b"EXTENDED CPC DSK File\r\nDisk-Info\r\n";
-        let extended = if contents[0..0x08] == standard_header[0..0x8] {
+        let extended = if contents.range(0, 0x08)? == &standard_header[0..0x8] {
             // some disk images have a slightly different header. so don't compare the whole header
             false
-        } else if contents[0..0x22] == extended_header[0..0x22] {
+        } else if contents.range(0, 0x22)? == &extended_header[0..0x22] {
             true
         } else {
             return Err(std::io::Error::new(
@@ -37,11 +58,11 @@ impl Disk {
             ));
         };
 
-        let creator = String::from_utf8(contents[0x22..0x30].to_vec()).unwrap_or_default();
+        let creator = String::from_utf8(contents.range(0x22, 0x30)?.to_vec()).unwrap_or_default();
 
-        let num_tracks = contents[0x30];
-        let num_sides = contents[0x31];
-        let track_size = u16::from_le_bytes(contents[0x32..0x34].try_into().unwrap());
+        let num_tracks = contents.at(0x30)?;
+        let num_sides = contents.at(0x31)?;
+        let track_size = u16::from_le_bytes(contents.range(0x32, 0x34)?.try_into().unwrap());
 
         let header = b"Track-Info\r\n";
         let mut tracks = Vec::new();
@@ -50,21 +71,31 @@ impl Disk {
                 let track_start = if extended {
                     let mut offset_sum = 0x100usize;
                     for i in 0..(num_sides as usize * track as usize + side as usize) {
-                        offset_sum += (contents[0x34 + i] as usize) << 8;
+                        offset_sum += (contents.at(0x34 + i)? as usize) << 8;
                     }
                     offset_sum
                 } else {
                     track_size as usize * (num_sides as usize * track as usize + side as usize)
                         + 0x100
                 };
-                match contents[track_start..(track_start + 0x0c)].cmp(header) {
+                match contents
+                    .range(track_start, track_start + 0x0c)?
+                    .cmp(&header[..])
+                {
                     std::cmp::Ordering::Equal => {
-                        let track = contents[track_start + 0x10]; // TODO: verify this is the same as the shadowed value?
-                        let side = contents[track_start + 0x11]; // TODO: verify this is the same as the shadowed value?
-                        let sector_size = contents[track_start + 0x14];
-                        let num_sectors = contents[track_start + 0x15];
-                        let gap3_length = contents[track_start + 0x16];
-                        let filler_byte = contents[track_start + 0x15];
+                        let track = contents.at(track_start + 0x10)?; // TODO: verify this is the same as the shadowed value?
+                        let side = contents.at(track_start + 0x11)?; // TODO: verify this is the same as the shadowed value?
+                        let sector_size = contents.at(track_start + 0x14)?;
+                        // N above 7 would be more than 16 KB a sector: no real disk has it.
+                        if sector_size > 7 {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "A sector size in the disk image is out of range.",
+                            ));
+                        }
+                        let num_sectors = contents.at(track_start + 0x15)?;
+                        let gap3_length = contents.at(track_start + 0x16)?;
+                        let filler_byte = contents.at(track_start + 0x15)?;
 
                         let mut sector_infos = Vec::new();
                         let mut sectors = Vec::new();
@@ -77,32 +108,37 @@ impl Disk {
 
                             log::trace!(
                                 "track {}, sector {} (id = {})",
-                                contents[sector_info_start],
+                                contents.at(sector_info_start)?,
                                 sector,
-                                contents[sector_info_start + 0x02]
+                                contents.at(sector_info_start + 0x02)?
                             );
 
                             let actual_length = if extended {
-                                Some(u16::from_le_bytes(contents[0x32..0x34].try_into().unwrap()))
+                                Some(u16::from_le_bytes(
+                                    contents.range(0x32, 0x34)?.try_into().unwrap(),
+                                ))
                             } else {
                                 None
                             };
 
                             sector_infos.push(SectorInfo {
                                 chrn: Chrn {
-                                    cylinder_number: contents[sector_info_start],
-                                    head_address: contents[sector_info_start + 0x01],
-                                    record: contents[sector_info_start + 0x02],
-                                    number: contents[sector_info_start + 0x03],
+                                    cylinder_number: contents.at(sector_info_start)?,
+                                    head_address: contents.at(sector_info_start + 0x01)?,
+                                    record: contents.at(sector_info_start + 0x02)?,
+                                    number: contents.at(sector_info_start + 0x03)?,
                                 },
-                                fdc_status1: contents[sector_info_start + 0x04],
-                                fdc_status2: contents[sector_info_start + 0x05],
+                                fdc_status1: contents.at(sector_info_start + 0x04)?,
+                                fdc_status2: contents.at(sector_info_start + 0x05)?,
                                 actual_length,
                             });
 
                             sectors.push(
-                                contents[sector_data_start
-                                    ..(sector_data_start + (0x80 << sector_size) as usize)]
+                                contents
+                                    .range(
+                                        sector_data_start,
+                                        sector_data_start + (0x80 << sector_size) as usize,
+                                    )?
                                     .to_vec(),
                             );
                         }
@@ -187,6 +223,20 @@ pub use tests::DiskBuilder;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_or_damaged_image_is_refused_not_a_panic() {
+        let path = PathBuf::from("broken.dsk");
+        assert!(Disk::load(b"not a real disk".to_vec(), path.clone()).is_err());
+        assert!(Disk::load(Vec::new(), path.clone()).is_err());
+        // A real header that promises tracks the file does not hold.
+        let mut header = b"MV - CPCEMU Disk-File\r\nDisk-Info\r\n".to_vec();
+        header.resize(0x100, 0);
+        header[0x30] = 40;
+        header[0x31] = 1;
+        header[0x32..0x34].copy_from_slice(&0x1300u16.to_le_bytes());
+        assert!(Disk::load(header, path).is_err());
+    }
 
     pub struct DiskBuilder {
         current_track: Option<Track>,
