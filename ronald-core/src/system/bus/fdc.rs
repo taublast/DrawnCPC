@@ -19,6 +19,10 @@ struct Drive {
     busy: bool,
     track: usize,
     disk: Option<Disk>,
+    /// Where the disk is in its turn: the sector header READ ID meets next. The disk turns under
+    /// the head, so each READ ID gives the next header of the track, as on a real drive.
+    #[serde(default)]
+    next_id: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1302,11 +1306,13 @@ impl FloppyDiskController {
                 busy: false,
                 track: 0,
                 disk: None,
+                next_id: 0,
             },
             Drive {
                 busy: false,
                 track: 0,
                 disk: None,
+                next_id: 0,
             },
         ];
         drives.truncate(num_drives);
@@ -2089,6 +2095,17 @@ impl FloppyDiskController {
         }
         let head_address = 0;
 
+        // The header under the head now; the next one passes under it for the next READ ID.
+        let turn = self
+            .drives
+            .get_mut(unit_select as usize)
+            .map(|drive| {
+                let turn = drive.next_id;
+                drive.next_id = turn.wrapping_add(1);
+                turn
+            })
+            .unwrap_or(0);
+
         match self.drives.get(unit_select as usize) {
             Some(drive) => {
                 let Some(disk) = &drive.disk else {
@@ -2123,7 +2140,8 @@ impl FloppyDiskController {
                         number: 0,
                     }
                 } else {
-                    let sector_info = &disk.tracks[track].sector_infos[0];
+                    let infos = &disk.tracks[track].sector_infos;
+                    let sector_info = &infos[turn % infos.len()];
 
                     if sector_info.fdc_status1 & 0b0000_0001 != 0 {
                         missing_address_mark = true;
@@ -4280,6 +4298,51 @@ mod tests {
 
         assert_eq!(data, vec![0xa, 0xb, 0xc, 0xd, 0xe, 0xf]);
         assert_eq!(result, expected_result);
+    }
+
+    #[test]
+    fn test_command_read_id_gives_the_headers_of_the_track_in_turn() {
+        let mut host = FdcHost::default();
+        let chrn = |record| Chrn {
+            cylinder_number: 0,
+            head_address: 0,
+            record,
+            number: 2,
+        };
+        host.fdc.drives[0].disk = Some(
+            DiskBuilder::new()
+                .add_track(0)
+                .with_sector(chrn(1), Vec::new(), 0, 0)
+                .with_sector(chrn(2), Vec::new(), 0, 0)
+                .with_sector(chrn(3), Vec::new(), 0, 0)
+                .build(),
+        );
+        let command = Command::ReadId {
+            mode: Mode::ModifiedFrequencyModulation,
+            head: 0,
+            unit_select: 0,
+        };
+        // As the disk turns: 1, 2, 3, then 1 again (copy protections check this order).
+        for record in [1, 2, 3, 1] {
+            host.write_command(&command);
+            let result = host.read_result(7);
+            let expected = CommandResult::ReadId(StandardResult {
+                st0: StatusRegister0 {
+                    interrupt_code: InterruptCode::NormalTermination,
+                    ..Default::default()
+                },
+                st1: StatusRegister1 {
+                    ..Default::default()
+                },
+                st2: StatusRegister2 {
+                    ..Default::default()
+                },
+                chrn: chrn(record),
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+            assert_eq!(result, expected, "record {record}");
+        }
     }
 
     #[test]
