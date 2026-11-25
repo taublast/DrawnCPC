@@ -68,6 +68,22 @@ impl Disk {
         let mut tracks = Vec::new();
         for track in 0..num_tracks {
             for side in 0..num_sides {
+                // An extended image lists a track it does not hold (unformatted) with size 0:
+                // it stays in place as a track without sectors.
+                let index = num_sides as usize * track as usize + side as usize;
+                if extended && contents.at(0x34 + index)? == 0 {
+                    tracks.push(Track {
+                        track,
+                        side,
+                        sector_size: 0,
+                        num_sectors: 0,
+                        gap3_length: 0,
+                        filler_byte: 0,
+                        sector_infos: Vec::new(),
+                        sectors: Vec::new(),
+                    });
+                    continue;
+                }
                 let track_start = if extended {
                     let mut offset_sum = 0x100usize;
                     for i in 0..(num_sides as usize * track as usize + side as usize) {
@@ -99,12 +115,10 @@ impl Disk {
 
                         let mut sector_infos = Vec::new();
                         let mut sectors = Vec::new();
+                        // The sectors' data follow the track header one after the other.
+                        let mut sector_data_start = track_start + 0x100;
                         for sector in 0..num_sectors {
                             let sector_info_start = 8 * sector as usize + track_start + 0x18;
-                            let sector_data_start = (0x80 << sector_size) as usize
-                                * sector as usize
-                                + track_start
-                                + 0x100;
 
                             log::trace!(
                                 "track {}, sector {} (id = {})",
@@ -113,12 +127,21 @@ impl Disk {
                                 contents.at(sector_info_start + 0x02)?
                             );
 
+                            // An extended image gives each sector's stored length in its entry (copy
+                            // protections use sectors shorter or longer than their size code).
                             let actual_length = if extended {
                                 Some(u16::from_le_bytes(
-                                    contents.range(0x32, 0x34)?.try_into().unwrap(),
+                                    contents
+                                        .range(sector_info_start + 0x06, sector_info_start + 0x08)?
+                                        .try_into()
+                                        .unwrap(),
                                 ))
                             } else {
                                 None
+                            };
+                            let data_length = match actual_length {
+                                Some(length) if length > 0 => length as usize,
+                                _ => (0x80 << sector_size) as usize,
                             };
 
                             sector_infos.push(SectorInfo {
@@ -135,12 +158,10 @@ impl Disk {
 
                             sectors.push(
                                 contents
-                                    .range(
-                                        sector_data_start,
-                                        sector_data_start + (0x80 << sector_size) as usize,
-                                    )?
+                                    .range(sector_data_start, sector_data_start + data_length)?
                                     .to_vec(),
                             );
+                            sector_data_start += data_length;
                         }
 
                         tracks.push(Track {
@@ -223,6 +244,35 @@ pub use tests::DiskBuilder;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_images_keep_each_sectors_own_length() {
+        let mut image = b"EXTENDED CPC DSK File\r\nDisk-Info\r\n".to_vec();
+        image.resize(0x100, 0);
+        image[0x30] = 1; // tracks
+        image[0x31] = 1; // sides
+        image[0x34] = 0x04; // track 0: 0x400 bytes (header + 0x200 + 0x100)
+        let mut track = b"Track-Info\r\n".to_vec();
+        track.resize(0x100, 0);
+        track[0x14] = 2; // size code: 512 bytes
+        track[0x15] = 2; // sectors
+        // Sector C1: 512 bytes stored; sector C2: size code 6 (8 KB) but 256 bytes stored.
+        track[0x18..0x20].copy_from_slice(&[0, 0, 0xc1, 2, 0, 0, 0x00, 0x02]);
+        track[0x20..0x28].copy_from_slice(&[0, 0, 0xc2, 6, 0, 0, 0x00, 0x01]);
+        image.extend(track);
+        image.extend([0x11; 0x200]);
+        image.extend([0x22; 0x100]);
+
+        // A second track listed with size 0: not in the image (unformatted).
+        image[0x30] = 2;
+        let disk = Disk::load(image, PathBuf::from("protected.dsk")).unwrap();
+        assert_eq!(disk.tracks.len(), 2);
+        assert!(disk.tracks[1].sectors.is_empty());
+        let sectors = &disk.tracks[0].sectors;
+        assert_eq!((sectors[0].len(), sectors[1].len()), (0x200, 0x100));
+        assert!(sectors[1].iter().all(|b| *b == 0x22));
+        assert_eq!(disk.tracks[0].sector_infos[1].actual_length, Some(0x100));
+    }
 
     #[test]
     fn a_short_or_damaged_image_is_refused_not_a_panic() {
