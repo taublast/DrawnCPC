@@ -1390,16 +1390,16 @@ where
                 self.registers
                     .write_word(&Register16::PC, next_address as u16);
             }
-            Instruction::In(
-                Operand::Register8(destination),
-                Operand::RegisterIndirect(Register16::BC),
-            ) => {
+            Instruction::In(destination, Operand::RegisterIndirect(Register16::BC)) => {
                 // TODO: make this a special case of the other IN instruction above?
                 let port = self.registers.read_word(&Register16::BC);
 
                 let value = bus.read_byte(port);
-                // TODO: can this write affect the flags register in unintended ways?
-                self.registers.write_byte(destination, value);
+                // ED 70, IN (C) (decoded with (HL) in the register's place): only the flags
+                // change, as on the Z80.
+                if let Operand::Register8(destination) = destination {
+                    self.registers.write_byte(destination, value);
+                }
 
                 self.set_flag(Flag::Sign, (value as i8) < 0);
                 self.set_flag(Flag::Zero, value == 0);
@@ -2236,16 +2236,26 @@ where
         // EI takes effect after the instruction that follows it.
         self.interrupt_shadow = prevent_interrupt || self.enable_interrupt;
         self.quick_interrupt = match &decoded_instruction.instruction {
-            Instruction::Inc(Operand::Register16(_)) | Instruction::Dec(Operand::Register16(_)) => true,
+            Instruction::Inc(Operand::Register16(_)) | Instruction::Dec(Operand::Register16(_)) => {
+                true
+            }
             Instruction::Ex(Operand::RegisterIndirect(Register16::SP), _) => true,
             Instruction::Ld(Operand::Register16(Register16::SP), Operand::Register16(_)) => true,
-            Instruction::Ld(Operand::Register8(Register8::A), Operand::Register8(Register8::I | Register8::R))
-            | Instruction::Ld(Operand::Register8(Register8::I | Register8::R), Operand::Register8(Register8::A)) => true,
+            Instruction::Ld(
+                Operand::Register8(Register8::A),
+                Operand::Register8(Register8::I | Register8::R),
+            )
+            | Instruction::Ld(
+                Operand::Register8(Register8::I | Register8::R),
+                Operand::Register8(Register8::A),
+            ) => true,
             Instruction::Ldi | Instruction::Ldd | Instruction::Ldir | Instruction::Lddr => true,
             // Repeating (6 NOPs), not the last round.
             Instruction::Cpir | Instruction::Cpdr => timing_in_nops == 6,
             // A conditional RET that does not return.
-            Instruction::Ret(jump_test) => !matches!(jump_test, JumpTest::Unconditional) && timing_in_nops == 2,
+            Instruction::Ret(jump_test) => {
+                !matches!(jump_test, JumpTest::Unconditional) && timing_in_nops == 2
+            }
             _ => false,
         };
 
@@ -2534,6 +2544,94 @@ mod tests {
         fn load_disk(&mut self, _drive: usize, _rom: Vec<u8>, _path: PathBuf) {
             unimplemented!();
         }
+    }
+
+    /// A bus with nothing on it: port reads give 0xFF, writes go nowhere.
+    #[derive(Default)]
+    struct IdleBus {}
+
+    impl Bus for IdleBus {
+        fn read_byte(&mut self, _port: u16) -> u8 {
+            0xff
+        }
+
+        fn write_byte(&mut self, _memory: &mut impl MemManage, _port: u16, _value: u8) {}
+
+        fn step(
+            &mut self,
+            _memory: &mut impl MemManage,
+            _video: &mut impl VideoSink,
+            _audio: &mut impl AudioSink,
+            _master_clock: MasterClockTick,
+        ) -> bool {
+            false
+        }
+
+        fn acknowledge_interrupt(&mut self) {}
+
+        fn set_key(&mut self, _line: usize, _bit: u8) {}
+
+        fn unset_key(&mut self, _line: usize, _bit: u8) {}
+
+        fn load_disk(&mut self, _drive: usize, _rom: Vec<u8>, _path: PathBuf) {}
+    }
+
+    /// Every opcode a program can hold (plain, CB, ED, DD, FD, DD CB, FD CB, documented or not)
+    /// runs once without stopping the emulator.
+    #[test]
+    fn every_opcode_runs_without_a_panic() {
+        let mut programs: Vec<Vec<u8>> = Vec::new();
+        for op in 0..=255u8 {
+            programs.push(vec![op, 0x12, 0x34, 0x56]);
+            for prefix in [0xcb, 0xed, 0xdd, 0xfd] {
+                programs.push(vec![prefix, op, 0x12, 0x34, 0x56]);
+            }
+            programs.push(vec![0xdd, 0xcb, 0x05, op]);
+            programs.push(vec![0xfd, 0xcb, 0x05, op]);
+        }
+        let quiet = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let mut failed = Vec::new();
+        // Twice: with the registers at 0, and at &FFFF (indexed and stack addresses wrap at 64K).
+        for (program, high) in programs.iter().flat_map(|p| [(p, false), (p, true)]) {
+            let ran = std::panic::catch_unwind(|| {
+                let mut memory = Ram::from_bytes(0x10000, program, 0x100);
+                let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0x100);
+                if high {
+                    for register in [
+                        Register16::BC,
+                        Register16::DE,
+                        Register16::HL,
+                        Register16::IX,
+                        Register16::IY,
+                        Register16::SP,
+                    ] {
+                        cpu.registers.write_word(&register, 0xffff);
+                    }
+                }
+                let mut bus = IdleBus::default();
+                let master_clock = MasterClock::default();
+                cpu.fetch_and_execute(&mut memory, &mut bus, master_clock.current());
+            });
+            if ran.is_err() {
+                failed.push(format!(
+                    "{}{}",
+                    program
+                        .iter()
+                        .map(|b| format!("{b:02X}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    if high { " (registers &FFFF)" } else { "" }
+                ));
+            }
+        }
+        std::panic::set_hook(quiet);
+        assert!(
+            failed.is_empty(),
+            "{} programs stopped the emulator: {}",
+            failed.len(),
+            failed.join(", ")
+        );
     }
 
     // tests start here
@@ -3200,7 +3298,8 @@ mod tests {
         cpu.set_flag(Flag::Zero, zero);
         let mut memory = TestMemory::new(vec![]);
         let mut bus = BlackHole::new();
-        cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default()).0
+        cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default())
+            .0
     }
 
     #[test]
@@ -3224,7 +3323,9 @@ mod tests {
         cpu.interrupt_mode = InterruptMode::Mode1;
         let mut memory = TestMemory::new(vec![]);
         let mut bus = BlackHole::new();
-        let mut step = |cpu: &mut ZilogZ80<TestDecoder>| cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default());
+        let mut step = |cpu: &mut ZilogZ80<TestDecoder>| {
+            cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default())
+        };
         step(&mut cpu); // EI
         cpu.set_interrupt_line(true);
         // EI takes effect after the next instruction: that one still runs.
