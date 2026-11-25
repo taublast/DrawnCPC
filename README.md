@@ -31,7 +31,7 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
 * **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire; Settings → Joystick
   switches it on and off and puts it on any keys.
 * **Commands.** Reset starts the CPC afresh; Run, Cat, List and Cls are typed for you, and the commands you typed are
-  kept in Recent.
+  listed under Typed lately.
 * **Every key is the CPC's, but one.** F10 takes the keyboard to the menus (Escape gives it back).
   COPY is on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad (f0 there too). Settings →
   Keyboard puts COPY, ESC, TAB, CONTROL, the function keys and the menu key on any PC key.
