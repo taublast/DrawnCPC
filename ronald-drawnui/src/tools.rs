@@ -168,8 +168,9 @@ fn code_tick(app: &mut App, cx: &mut Cx) {
     app.tools.code_lines = lines;
 }
 
-fn listing_text(app: &mut App) -> String {
-    let keywords = app.tools.keywords.get_or_insert_with(|| Keywords::from_rom(crate::BASIC_ROM).expect("the BASIC ROM's keyword tables"));
+pub(crate) fn listing_text(app: &mut App) -> String {
+    // The keywords of the BASIC ROM of the CPC model in use.
+    let keywords = app.tools.keywords.get_or_insert_with(|| Keywords::from_rom(crate::typing::model().roms().1).expect("the BASIC ROM's keyword tables"));
     let driver = &app.driver;
     let text = basic::list(keywords, |a| driver.peek(a));
     if text.is_empty() { "No BASIC program in memory.".into() } else { text }

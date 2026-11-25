@@ -733,3 +733,64 @@ fn the_french_6128_is_azerty_and_keys_can_go_by_place() {
     h.ui.state.set_model(Model::English);
     assert_eq!(crate::typing::model(), Model::English);
 }
+
+/// A blank DATA disk (40 tracks of 9 sectors, &C1 to &C9, 512 bytes of &E5), as an extended DSK.
+fn blank_data_disk() -> Vec<u8> {
+    let mut image = b"EXTENDED CPC DSK File\r\nDisk-Info\r\n".to_vec();
+    image.resize(0x100, 0);
+    image[0x30] = 40;
+    image[0x31] = 1;
+    for t in 0..40usize {
+        image[0x34 + t] = 0x13; // 0x100 header + 9 * 0x200
+    }
+    for t in 0..40u8 {
+        let mut track = b"Track-Info\r\n".to_vec();
+        track.resize(0x100, 0);
+        (track[0x10], track[0x14], track[0x15], track[0x16], track[0x17]) = (t, 2, 9, 0x4e, 0xe5);
+        for s in 0..9usize {
+            let at = 0x18 + 8 * s;
+            track[at..at + 8].copy_from_slice(&[t, 0, 0xc1 + s as u8, 2, 0, 0, 0, 2]);
+        }
+        track.extend(std::iter::repeat_n(0xe5, 9 * 0x200));
+        image.extend(track);
+    }
+    image
+}
+
+#[test]
+fn basic_saves_to_the_disk_and_the_file_keeps_it() {
+    let folder = std::env::temp_dir().join(format!("drawncpc-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("data.dsk");
+    std::fs::write(&file, blank_data_disk()).unwrap();
+    let disk = crate::Disk { image: std::fs::read(&file).unwrap(), path: file.clone() };
+    let mut h = Headless::new(crate::ui(Some(disk), None, None), 1280, 800, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+    run_ms(&mut h, 3000.0);
+    h.ui.state.typer.type_line("10 print \"saved\"");
+    run_ms(&mut h, 3000.0);
+    h.ui.state.typer.type_line("save \"hello\"");
+    // AMSDOS writes the file, then its directory; the app keeps the disk once a second.
+    run_ms(&mut h, 8000.0);
+    let saved = std::fs::read(&file).unwrap();
+    let directory = String::from_utf8_lossy(&saved);
+    assert!(directory.contains("HELLO   BAS"), "the disk file has no HELLO.BAS entry");
+    let backup = folder.join("data.dsk.bak");
+    assert_eq!(std::fs::read(&backup).unwrap(), blank_data_disk(), "no copy of the disk as it was");
+    // The saved disk reads back: a fresh CPC with it loads and runs the program.
+    let disk = crate::Disk { image: saved, path: file.clone() };
+    let mut h = Headless::new(crate::ui(Some(disk), None, None), 1280, 800, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+    run_ms(&mut h, 3000.0);
+    h.ui.state.typer.type_line("load \"hello\"");
+    run_ms(&mut h, 6000.0);
+    shot(&mut h, "saved_and_loaded");
+    let listing = crate::tools::listing_text(&mut h.ui.state);
+    assert!(listing.contains("10 PRINT \"saved\""), "the program did not come back from the disk: {listing}");
+    let _ = std::fs::remove_dir_all(&folder);
+}

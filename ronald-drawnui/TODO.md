@@ -25,6 +25,8 @@ Found while building the first version; none of it blocks the main path.
     on instead of stopping.
   - No recording (SAVE to tape).
   - Multi-side tapes: each side is its own CPC-Power line; the next side is inserted by hand.
+- Browser: what the CPC saves to a disk is kept for the visit only (a download of the written disk
+  is not there yet).
 - Snapshots: `.sna` is empty in ronald-core; `Driver::save_snapshot` / `load_snapshot` are `todo!()`.
 - Browser: File > Insert disk or tape opens the browser's file picker (.dsk, .cdt, .tzx, .zip). Dropping a
   file on the page is not there: DrawnUI for Rust has no file drop on any host (an engine feature).

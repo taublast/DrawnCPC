@@ -26,6 +26,9 @@ based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge and rewor
   Play downloads the title, keeps it, puts it in drive A and starts it. A ZIP of several disks offers
   each one. A ZIP of loose CPC files becomes a disk. On the desktop, lists and pictures are kept on disk,
   so the catalogue opens at once and updates in the background.
+* **Saves to its disks.** SAVE, a game's high scores or a formatted disk go into the disk in drive A;
+  on the desktop into its file, after a copy of the file as it was (`<name>.dsk.bak`). In the
+  browser the disk keeps them for the visit.
 * **Plays chip music.** A title of .YM tunes (such as Genesis8bit's collections of CPC game music)
   opens a tune player: play and pause, previous and next, the tune's name, author and length.
   The tunes are played by Arnaud Carré's ST-Sound, built in.

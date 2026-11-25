@@ -146,6 +146,8 @@ fn help_page() -> Build<SkiaLayout> {
         paragraph("The arrows move the CPC's joystick and Left Ctrl and Right Ctrl fire, as long as it is on. Settings > Joystick switches it off (the arrows are then the cursor keys) and puts it on other keys.").into(),
         sub_heading("Commands").into(),
         paragraph("Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately.").into(),
+        sub_heading("Saving").into(),
+        paragraph("SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit.").into(),
         sub_heading("Tapes").into(),
         paragraph("A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is.").into(),
         sub_heading("Debug").into(),

@@ -182,6 +182,10 @@ pub struct App {
     last_disk_file: Option<PathBuf>,
     /// The tuning panel's Play test: milliseconds since it started.
     drive_test: Option<f32>,
+    /// Emulated time since the disk in drive A was last checked for writes (`keep_written_disk`).
+    disk_check_us: f64,
+    /// Disk files backed up before their first write by the CPC (`<name>.dsk.bak`), this run.
+    backed_up: Vec<PathBuf>,
     /// Freeze and the monitor screens.
     tools: tools::Tools,
     /// The CPC, with the tool screens over it.
@@ -243,6 +247,8 @@ impl App {
             #[cfg(not(target_os = "emscripten"))]
             disk_dialog: None,
             drive_test: None,
+            disk_check_us: 0.0,
+            backed_up: Vec::new(),
             tools: tools::Tools::default(),
             shell: Handle::default(),
             debugger: debugger::Debugger::default(),
@@ -433,7 +439,32 @@ impl App {
         self.reset();
     }
 
+    /// What the CPC wrote to the disk in drive A (SAVE, a high score, a format) becomes the disk's
+    /// image, so a reset or a Recent keeps it; on the desktop it goes to the disk's file too, after a
+    /// copy of the file as it was (`<name>.dsk.bak`, made once).
+    fn keep_written_disk(&mut self) {
+        let Some(image) = self.driver.take_written_disk(0) else { return };
+        let Some(disk) = self.disk.as_mut() else { return };
+        disk.image = image;
+        #[cfg(not(target_os = "emscripten"))]
+        if disk.path.is_file() {
+            if !self.backed_up.contains(&disk.path) {
+                let mut backup = disk.path.clone().into_os_string();
+                backup.push(".bak");
+                let backup = PathBuf::from(backup);
+                if !backup.exists() {
+                    let _ = std::fs::copy(&disk.path, &backup);
+                }
+                self.backed_up.push(disk.path.clone());
+            }
+            if let Err(error) = std::fs::write(&disk.path, &disk.image) {
+                eprintln!("ronald: cannot write {}: {error}", disk.path.display());
+            }
+        }
+    }
+
     fn reset(&mut self) {
+        self.keep_written_disk();
         self.held.clear();
         self.pending_us = 0.0;
         self.driver = Driver::with_config(config());
@@ -509,6 +540,12 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     if !app.tools.frozen {
         app.sound.stepped();
+    }
+    // Once a second: what the CPC wrote to the disk is kept.
+    app.disk_check_us += steps as f64 * STEP_US;
+    if app.disk_check_us >= 1_000_000.0 {
+        app.disk_check_us = 0.0;
+        app.keep_written_disk();
     }
     if breakpoint {
         debugger::stopped(app, cx);
@@ -637,6 +674,8 @@ fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
 /// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
 /// it typed once BASIC is ready.
 pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+    // The disk taken out keeps what the CPC wrote to it.
+    app.keep_written_disk();
     remember(app, &disk);
     let music = std::mem::take(&mut app.next_disk_music);
     if music {
@@ -879,7 +918,10 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
         Action::InsertDisk => web_pick::open(),
         Action::Reset => app.reset(),
         #[cfg(not(target_os = "emscripten"))]
-        Action::Exit => cx.close_app(),
+        Action::Exit => {
+            app.keep_written_disk();
+            cx.close_app();
+        }
         Action::Type(line) => {
             // A recent line used again moves to the top; the fixed commands stay out of the list.
             if app.recent.items.iter().any(|item| *item == line) {
