@@ -714,6 +714,13 @@ fn the_french_6128_is_azerty_and_keys_can_go_by_place() {
     assert!(held(&h, "Q") && !held(&h, "A"), "a did not go to the French A (the English Q's place)");
     h.key_up("KeyA", Modifiers::default());
     run_ms(&mut h, 200.0);
+    // é (an AZERTY PC's 2 key): the French CPC's é, on its 2 key without Shift.
+    h.ui.key(KeyKind::Down, "Digit2", "", Modifiers::default(), false);
+    h.ui.key(KeyKind::Char, "", "é", Modifiers::default(), false);
+    run_ms(&mut h, 40.0);
+    assert!(held(&h, "Key2") && !held(&h, "Shift"), "é did not go to the French 2 key");
+    h.ui.key(KeyKind::Up, "Digit2", "", Modifiers::default(), false);
+    run_ms(&mut h, 200.0);
     // By place: the PC key in A's place presses the CPC key in that place.
     h.ui.state.keymap.set_by_place(true);
     h.ui.key(KeyKind::Down, "KeyA", "", Modifiers::default(), false);
