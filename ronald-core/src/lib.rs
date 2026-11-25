@@ -107,6 +107,12 @@ impl Driver {
         self.system.load_disk(drive, rom, path)
     }
 
+    /// The disk in `drive` as a DSK image, when the CPC wrote to it (SAVE, a high score, a
+    /// format) since the last call: for the frontend to keep.
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.system.take_written_disk(drive)
+    }
+
     pub fn get_json_snapshot(&self) -> serde_json::Result<String> {
         serde_json::to_string(&self.system)
     }

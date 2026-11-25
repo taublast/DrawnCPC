@@ -96,6 +96,10 @@ where
         self.bus.load_disk(drive, rom, path);
     }
 
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.bus.take_written_disk(drive)
+    }
+
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }

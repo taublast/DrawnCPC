@@ -48,6 +48,10 @@ pub trait Bus: Default {
     fn set_key(&mut self, line: usize, bit: u8);
     fn unset_key(&mut self, line: usize, bit: u8);
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf);
+    /// The disk in `drive` as a DSK image, when the CPC wrote to it since the last call.
+    fn take_written_disk(&mut self, _drive: usize) -> Option<Vec<u8>> {
+        None
+    }
     /// Whether the floppy disk controller processed a command since the last call.
     fn take_disk_activity(&mut self) -> bool {
         false
@@ -159,6 +163,10 @@ where
 
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         self.fdc.load_disk(drive, rom, path);
+    }
+
+    fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.fdc.take_written_disk(drive)
     }
 
     fn take_disk_activity(&mut self) -> bool {
