@@ -68,6 +68,8 @@ const KEYS: &[Key] = &[
     k("P", "", 10.5, 1.0, 1.0),
     k("At", "", 11.5, 1.0, 1.0),
     k("BracketLeft", "", 12.5, 1.0, 1.0),
+    // RETURN is an L, as on the 6128: its upper part (in the Q row) starts right after [, its
+    // lower part (in the A row) after ]; its legend is low. `return_top` draws the upper part.
     Key { key: "Enter", legend: "RETURN", x: 13.75, y: 1.0, w: 1.25, h: 2.0 },
     k("CapsLock", "CAPS LOCK", 0.0, 2.0, 1.75),
     k("A", "", 1.75, 2.0, 1.0),
@@ -110,7 +112,7 @@ const KEYS: &[Key] = &[
     k("Numpad3", "f3", 17.5, 2.0, 1.0),
     k("Numpad0", "f0", 15.5, 3.0, 1.0),
     k("ArrowUp", "", 16.5, 3.0, 1.0),
-    k("NumpadPeriod", "f.", 17.5, 3.0, 1.0),
+    k("NumpadPeriod", ".", 17.5, 3.0, 1.0),
     k("ArrowLeft", "", 15.5, 4.0, 1.0),
     k("ArrowDown", "", 16.5, 4.0, 1.0),
     k("ArrowRight", "", 17.5, 4.0, 1.0),
@@ -225,43 +227,20 @@ fn lighter(color: u32) -> u32 {
     (color & 0xFF00_0000) | mix(16) | mix(8) | mix(0)
 }
 
-fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
-    let (main, shifted) = legend(key);
-    let function = key.key.starts_with("Numpad") || key.key.starts_with("Arrow");
-    let base = if function { FUNCTION } else { KEY };
-    let name = key.key;
-    let words = main.len() > 2;
-    let mut labels: Vec<Detached> = Vec::new();
-    if !shifted.is_empty() && shifted != " " {
-        labels.push(SkiaLabel::new(shifted).font_size(12).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into());
-    }
-    match arrow_turn(name) {
-        Some(turn) => labels.push(SkiaSvg::from_string(ARROW).width_request(18).height_request(18).rotation(turn).tint_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION).into()),
-        None => labels.push(
-            SkiaLabel::new(main)
-                .font_size(if words { 10 } else { 15 })
-                .text_color(Color::new(TEXT))
-                .horizontal_options(LayoutOptions::Center)
-                .accessibility_role(Aria::PRESENTATION)
-                .into(),
-        ),
-    }
+/// The face of key `name` at `x`, `y` (in keys), `w` by `h` keys: its color follows held and
+/// hover, a press presses the CPC key. RETURN's upper part is a second face of the same key.
+fn key_face(index: usize, name: &'static str, base: u32, (x, y, w, h): (f32, f32, f32, f32)) -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(5)
-        .margin((key.x * UNIT + PAD, key.y * UNIT + PAD, 0.0, 0.0))
-        .width_request(key.w * UNIT - GAP)
-        .height_request(key.h * UNIT - GAP)
+        .margin((x * UNIT + PAD, y * UNIT + PAD, 0.0, 0.0))
+        .width_request(w * UNIT - GAP)
+        .height_request(h * UNIT - GAP)
         .background_color(Color::new(base))
-        .accessibility_role(Aria::BUTTON)
-        .accessibility_label(format!("{} key", spoken(key)))
         // The look follows both: held (lit) and under the mouse (a little lighter).
         .observe(move |me, app: &App| {
             let held = app.held.iter().any(|h| h.key == name && !h.released) || (name == "Shift" && app.drawn_keys.latched.contains(&"Shift"));
             let color = if held { LIT } else { base };
             me.set_background_color(Color::new(if app.drawn_keys.hovered == Some(index) { lighter(color) } else { color }));
-            if is_modifier(name) {
-                me.set_accessibility_is_pressed(Some(app.drawn_keys.latched.contains(&name)));
-            }
         })
         .on_hovered(move |_me, app: &mut App, _cx, on| {
             if on {
@@ -282,6 +261,46 @@ fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
             GestureKind::Tapped => true,
             _ => false,
         })
+}
+
+/// RETURN's upper part, the width of the Q row's last place; screen readers read the key once.
+fn return_top(index: usize) -> Build<SkiaShape> {
+    key_face(index, "Enter", KEY, (13.5, 1.0, 1.5, 1.0)).accessibility_role(Aria::PRESENTATION)
+}
+
+fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
+    let (main, shifted) = legend(key);
+    // The function keys and the cursor keys; ENTER is a key of the main block.
+    let function = (key.key.starts_with("Numpad") && key.key != "NumpadEnter") || key.key.starts_with("Arrow");
+    let base = if function { FUNCTION } else { KEY };
+    let name = key.key;
+    let words = main.len() > 2;
+    let mut labels: Vec<Detached> = Vec::new();
+    if !shifted.is_empty() && shifted != " " {
+        labels.push(SkiaLabel::new(shifted).font_size(12).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into());
+    }
+    match arrow_turn(name) {
+        Some(turn) => labels.push(SkiaSvg::from_string(ARROW).width_request(18).height_request(18).rotation(turn).tint_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION).into()),
+        None => labels.push(
+            SkiaLabel::new(main)
+                .font_size(if words { 10 } else { 15 })
+                .text_color(Color::new(TEXT))
+                .horizontal_options(LayoutOptions::Center)
+                .accessibility_role(Aria::PRESENTATION)
+                .into(),
+        ),
+    }
+    // RETURN's legend sits in its lower part.
+    let legend = SkiaStack::new().spacing(0).horizontal_options(LayoutOptions::Center).children(labels);
+    let legend = if name == "Enter" { legend.vertical_options(LayoutOptions::End).margin((0.0, 0.0, 0.0, (UNIT - GAP) / 2.0 - 7.0)) } else { legend.vertical_options(LayoutOptions::Center) };
+    key_face(index, name, base, (key.x, key.y, key.w, key.h))
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(format!("{} key", spoken(key)))
+        .observe(move |me, app: &App| {
+            if is_modifier(name) {
+                me.set_accessibility_is_pressed(Some(app.drawn_keys.latched.contains(&name)));
+            }
+        })
         // Enter or Space from the keyboard, or a screen reader's activation: a short press.
         .on_tapped(move |_me, app: &mut App, cx| {
             if cx.gesture().is_none() {
@@ -289,7 +308,7 @@ fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
                 release(app);
             }
         })
-        .children(SkiaStack::new().spacing(0).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center).children(labels))
+        .children(legend)
 }
 
 /// The keyboard: its keys at their places, fitted to the room it gets.
@@ -310,7 +329,17 @@ pub fn view(app: &mut App) -> Build<RescalingLayout> {
         })
         .assign(&mut app.keyboard_view)
         .children(SkiaLayer::new().width_request(WIDTH).height_request(HEIGHT).horizontal_options(LayoutOptions::Center).children(
-            KEYS.iter().enumerate().map(|(i, k)| Detached::from(key_view(i, k))).collect::<Vec<_>>(),
+            KEYS.iter()
+                .enumerate()
+                .flat_map(|(i, k)| {
+                    let mut faces = Vec::new();
+                    if k.key == "Enter" {
+                        faces.push(Detached::from(return_top(i)));
+                    }
+                    faces.push(Detached::from(key_view(i, k)));
+                    faces
+                })
+                .collect::<Vec<_>>(),
         ))
 }
 
