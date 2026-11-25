@@ -137,10 +137,13 @@ DrawnCPC's core started from Ronald and has been reworked to run CPC software as
 * **Gate Array:** its interrupt counter and acknowledge as on the CPC.
 * **Sound:** the CPC's AY-3-8912 (not a YM2149), with its register reads and port writes.
 * **PPI:** the control port's bit set / reset mode.
-* **Disk controller and disks:** READ ID gives a track's sectors in turn as the disk rotates; DSK and
+* **Disk controller and disks:** writes and formats (SAVE, high scores); READ ID gives a track's
+  sectors in turn as the disk rotates; DSK and
   extended DSK images with unformatted tracks, real sector lengths and loose headers; damaged images
   are refused instead of stopping the emulator.
 * **Tape:** .cdt / .tzx images played into the cassette input.
+* **No stop on any program:** every Z80 opcode runs (a test runs them all), and the chips answer
+  what the CPC answers (mode 3, the disk controller's odd cases) instead of stopping the emulator.
 * **For the tools:** reading and writing memory and registers while the CPC runs (the debugger and
   the hex editor).
 

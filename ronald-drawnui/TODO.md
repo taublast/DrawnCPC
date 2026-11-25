@@ -43,10 +43,9 @@ Found while building the first version; none of it blocks the main path.
 - Eject disk: ronald-core has no eject yet (Driver::load_disk only).
 - Sound: the CPC's sound chip is created at the device's rate once; after a device change with another rate the pitch is off until restart (ronald-core builds its PSG once).
 - Tuning panel: no scroll; on a window under ~720 pt tall its bottom is cut.
-- Core panic traps: ronald-core still has ~30 `todo!()` / `unimplemented!()` a program can reach (FDC
-  NOT READY paths and data register reads, gate array and PSG port modes, some Z80 operand forms,
-  instruction decoding). Interrupt modes 0/2 were one (Boulder Dash crash, fixed on
-  core/interrupt-modes). Fix each the moment a program hits it (crash.log names it), or audit them.
+- Core panic traps: none a program reaches (2026-11-25, core/no-panics: every opcode runs, the FDC and
+  Gate Array cases answer as the CPC does). Left: Driver::save_snapshot / load_snapshot / save_rom are
+  `todo!()` (the app does not call them), FDC SCAN is not emulated (ends with no data).
 - A disk image the core refuses (damaged file) still shows its name in the top bar: the core reports no load result yet.
 - Tools: the disassembly has no bytes column (the core reads code as the CPU sees it, ROM
   included; Driver::peek reads RAM only). Wheel up steps back 2 bytes a notch (Z80 instructions
