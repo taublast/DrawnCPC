@@ -14,6 +14,9 @@ pub struct Disk {
     pub num_sides: u8,
     pub track_size: u16,
     pub tracks: Vec<Track>,
+    /// A sector was written or a track formatted since the last `to_bytes`.
+    #[serde(default)]
+    pub modified: bool,
 }
 
 /// The bytes of a DSK file; every read checks the length, so a short or damaged file is
@@ -195,9 +198,64 @@ impl Disk {
             num_sides,
             track_size,
             tracks,
+            modified: false,
         };
 
         Ok(disk)
+    }
+
+    /// The disk as an extended DSK image (each track and sector with its own size), as `load`
+    /// reads it back.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut blocks: Vec<Vec<u8>> = Vec::new();
+        for track in &self.tracks {
+            if track.sector_infos.is_empty() {
+                // Unformatted: no block, size 0 in the table.
+                blocks.push(Vec::new());
+                continue;
+            }
+            let header_len = (0x18 + 8 * track.sector_infos.len()).div_ceil(0x100) * 0x100;
+            let mut block = b"Track-Info\r\n".to_vec();
+            block.resize(header_len, 0);
+            block[0x10] = track.track;
+            block[0x11] = track.side;
+            block[0x14] = track.sector_size;
+            block[0x15] = track.sector_infos.len() as u8;
+            block[0x16] = track.gap3_length;
+            block[0x17] = track.filler_byte;
+            for (i, (info, data)) in track.sector_infos.iter().zip(&track.sectors).enumerate() {
+                let at = 0x18 + 8 * i;
+                let length = data.len() as u16;
+                block[at..at + 8].copy_from_slice(&[
+                    info.chrn.cylinder_number,
+                    info.chrn.head_address,
+                    info.chrn.record,
+                    info.chrn.number,
+                    info.fdc_status1,
+                    info.fdc_status2,
+                    length as u8,
+                    (length >> 8) as u8,
+                ]);
+            }
+            for data in &track.sectors {
+                block.extend_from_slice(data);
+            }
+            block.resize(block.len().div_ceil(0x100) * 0x100, 0);
+            blocks.push(block);
+        }
+        let mut image = b"EXTENDED CPC DSK File\r\nDisk-Info\r\n".to_vec();
+        image.extend_from_slice(b"DrawnCPC      ");
+        image.resize(0x100, 0);
+        let sides = self.num_sides.max(1);
+        image[0x30] = (self.tracks.len() / sides as usize) as u8;
+        image[0x31] = sides;
+        for (i, block) in blocks.iter().enumerate() {
+            image[0x34 + i] = (block.len() / 0x100) as u8;
+        }
+        for block in blocks {
+            image.extend_from_slice(&block);
+        }
+        image
     }
 }
 
@@ -356,6 +414,7 @@ mod tests {
                 num_sides: 1,
                 track_size: 0,
                 tracks: self.tracks,
+                modified: false,
             }
         }
     }

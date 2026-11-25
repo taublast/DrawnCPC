@@ -100,6 +100,10 @@ where
         self.bus.load_disk(drive, rom, path);
     }
 
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.bus.take_written_disk(drive)
+    }
+
     pub fn insert_tape(&mut self, pulses: Vec<u32>) {
         self.bus.insert_tape(pulses);
     }

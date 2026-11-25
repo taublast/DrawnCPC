@@ -149,6 +149,12 @@ impl Driver {
         self.system.load_disk(drive, rom, path)
     }
 
+    /// The disk in `drive` as a DSK image, when the CPC wrote to it (SAVE, a high score, a
+    /// format) since the last call: for the frontend to keep.
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.system.take_written_disk(drive)
+    }
+
     /// Puts a tape image (.cdt / .tzx) in the deck, at its start. It plays whenever the CPC runs
     /// the tape motor, as if PLAY were pressed.
     pub fn insert_tape(&mut self, cdt: &[u8]) -> Result<(), String> {
