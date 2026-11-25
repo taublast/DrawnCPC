@@ -1,4 +1,5 @@
-//! DrawnCPC: the Amstrad CPC 6128 emulator ronald on DrawnUI for Rust: ronald-core runs the machine, this
+//! DrawnCPC: an Amstrad CPC 6128 emulator on DrawnUI for Rust: ronald-core (based on Ronald's core,
+//! reworked) runs the machine, this
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
 mod basic;

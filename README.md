@@ -1,8 +1,9 @@
 DrawnCPC
 ========
 
-DrawnCPC is an Amstrad CPC 6128 emulator for the desktop and the browser. It runs on the
-emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole interface with
+DrawnCPC is an Amstrad CPC 6128 emulator for the desktop and the browser. Its emulation core is
+based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge and reworked for DrawnCPC
+(see "The emulation core"); its whole interface is drawn with
 [DrawnUI for Rust](https://crates.io/crates/drawnui).
 
 ![Ikari Warriors running in DrawnCPC](docs/game.png)
@@ -121,18 +122,42 @@ To serve it under your own site's domain, add a route to `cors-worker/wrangler.t
 how). When the page and the helper share a domain, `/fetch` alone is enough. For local tests,
 `npx wrangler dev` runs the helper on your machine.
 
+## The emulation core
+
+DrawnCPC's core started from Ronald and has been reworked to run CPC software as the machine does:
+
+* **Z80:** interrupts in modes 0, 1 and 2, sampled and answered with the CPC's timing (the bus waits,
+  the shorter response after some instructions), port reads and writes at the right moment, the
+  refresh register, and instructions Ronald did not decode (JP (IX), JP (IY), LD SP,IX, LD SP,IY).
+* **CRTC (6845):** frames counted as the chip does, so split-screen ("rupture") code shows as on the
+  CPC; the picture locks to HSYNC as a monitor does.
+* **Gate Array:** its interrupt counter and acknowledge as on the CPC.
+* **Sound:** the CPC's AY-3-8912 (not a YM2149), with its register reads and port writes.
+* **PPI:** the control port's bit set / reset mode.
+* **Disk controller and disks:** READ ID gives a track's sectors in turn as the disk rotates; DSK and
+  extended DSK images with unformatted tracks, real sector lengths and loose headers; damaged images
+  are refused instead of stopping the emulator.
+* **Tape:** .cdt / .tzx images played into the cassette input.
+* **For the tools:** reading and writing memory and registers while the CPC runs (the debugger and
+  the hex editor).
+
+Each of these is a branch of its own (`core/<what it does>`), made from Ronald's `master`, so each
+can also go back to Ronald.
+
 ## The repository
 
 * `ronald-drawnui`: the DrawnCPC app.
-* `ronald-core`: the emulator core, from Ronald. Each change to it is on a branch of its own,
-  `core/<what it fixes>`, made from `master` as Ronald's own branches are, then merged into `drawnui`.
+* `ronald-core`: DrawnCPC's emulation core, based on Ronald's. Each change to it is on a branch of its
+  own, `core/<what it does>`, made from `master` as Ronald's own branches are, then merged into
+  `drawnui`.
 * `ronald-egui`: Ronald's own egui frontend, kept as it is.
 * `cors-worker`: the optional helper the browser build reads CPC-Power, Genesis8bit and pouet.net
   through (see "The browser build and CORS").
 
 ## Credits
 
-The emulation core is Ronald by Marc Dominik Migge, under the MIT license (see `LICENSE`). Sound comes
+The emulation core is based on Ronald by Marc Dominik Migge, under the MIT license (see `LICENSE`),
+and reworked for DrawnCPC. Sound comes
 from the [psg](https://github.com/thedjinn/psg-rs) crate. The .YM tune player is
 [ST-Sound](https://github.com/arnaud-carre/StSound) by Arnaud Carré, under the MIT license
 (`ronald-drawnui/third_party/StSound`). Amstrad allows the CPC ROMs to be shipped with
