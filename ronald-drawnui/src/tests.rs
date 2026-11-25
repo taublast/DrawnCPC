@@ -80,11 +80,12 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     let mut h = host(1280, 800);
     let before = yellow(&mut h);
     assert!(before > 200, "no boot text to clear: {before}");
-    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
+    let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, commands);
-    assert_eq!(h.ui.state.menu.open, Some(crate::menu::MACRO_MENU));
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    let cls = h.ui.state.menu.items[4];
+    // Reset, then Cat, Run, |cpm, List, Cls.
+    let cls = h.ui.state.menu.items[5];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -100,12 +101,12 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
         assert!(key(&mut h, code));
     }
     assert_eq!(h.ui.state.recent.items, ["cls"]);
-    let recent = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
+    let recent = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, recent);
     shot(&mut h, "recent");
-    // The five macros, the typed line, then Clear typed lines.
-    assert_eq!(h.ui.state.menu.items.len(), 7);
-    let line = h.ui.state.menu.items[5];
+    // Reset, the five macros, the typed line, then Clear typed lines.
+    assert_eq!(h.ui.state.menu.items.len(), 8);
+    let line = h.ui.state.menu.items[6];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
     assert!(h.ui.state.typer.is_idle(), "the recent line was not typed");
@@ -117,16 +118,17 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     let mut h = host(1280, 800);
     // The CPC's text before any menu covers part of it.
     let before = yellow(&mut h);
-    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
+    let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Macro's lines: Cat, Run, |cpm, List, Cls.
+    // Commands' lines: Reset, Cat, Run, |cpm, List, Cls.
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
     key(&mut h, "ArrowDown");
-    assert_eq!(h.ui.state.menu.highlighted, Some(4));
+    key(&mut h, "ArrowDown");
+    assert_eq!(h.ui.state.menu.highlighted, Some(5));
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -145,7 +147,7 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
 #[test]
 fn escape_leaves_the_menus_and_the_cpc_gets_its_keys_again() {
     let mut h = host(1280, 800);
-    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
+    let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, commands);
     assert!(h.ui.state.menu.open.is_some());
     key(&mut h, "Escape");
@@ -176,7 +178,7 @@ fn a_narrow_window_shows_the_hamburger_with_every_menu() {
 fn the_drive_led_lights_while_cat_reads_the_disk_and_goes_dim_after() {
     let mut h = host(1280, 800);
     assert!(!h.ui.state.led_lit);
-    let commands = h.ui.state.menu.titles[crate::menu::MACRO_MENU];
+    let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, commands);
     let cat = h.ui.state.menu.items[0];
     click(&mut h, cat);
@@ -361,15 +363,26 @@ fn f10_takes_the_keyboard_to_the_menus_and_copy_sits_on_alt() {
     let screen = h.ui.state.screen;
     let label = h.ui.tree.base(screen).map(|b| b.p.accessibility_label.clone()).unwrap_or_default();
     assert!(label.contains("F12 opens the menu"), "the screen still says {label}");
+    // The keyboard on screen from Settings, and the switch follows the top bar's button.
+    let shown = switch(&h, "CPC keyboard on screen");
+    click(&mut h, shown);
+    assert!(h.ui.state.keymap.shown, "the switch did not show the keyboard");
+    let button = h.ui.state.keyboard_button;
+    click(&mut h, button);
+    run_ms(&mut h, 60.0);
+    assert!(!h.ui.state.keymap.shown);
+    let state = h.ui.tree.find::<SkiaSwitch>(shown).map(|s| drawnui::Has::<drawnui::controls::toggle::ToggleProps>::part(s).is_toggled);
+    assert_eq!(state, Some(false), "the switch did not follow the button");
 }
 
 #[test]
 fn the_drawn_keyboard_types_and_holds_shift_for_the_next_key() {
     let mut h = host(1280, 800);
     assert!(!h.ui.state.keymap.shown);
-    menu_line(&mut h, crate::menu::HARDWARE_MENU, "CPC keyboard");
+    let button = h.ui.state.keyboard_button;
+    click(&mut h, button);
     run_ms(&mut h, 100.0);
-    assert!(h.ui.state.keymap.shown, "Hardware > CPC keyboard did not show it");
+    assert!(h.ui.state.keymap.shown, "the keyboard button did not show it");
     let view = h.ui.state.keyboard_view;
     let r = h.rect(view);
     assert!(r.height() > 100.0 && r.bottom > 700.0, "the keyboard is not under the screen: {r:?}");
@@ -390,8 +403,11 @@ fn the_drawn_keyboard_types_and_holds_shift_for_the_next_key() {
         h.ui.pointer(drawnui::PointerKind::Up, x, y, t);
         run_ms(h, 100.0);
     };
-    // Q (row 1, after TAB's 1.5): held while pressed.
+    // Q (row 1, after TAB's 1.5): lighter under the mouse, held while pressed.
     let q = at(1.5, 1.0);
+    h.hover(q.0, q.1);
+    run_ms(&mut h, 60.0);
+    assert_eq!(h.ui.state.drawn_key_hovered(), Some("Q"), "Q does not know the mouse is over it");
     press(&mut h, q);
     assert!(held(&h, "Q"), "the drawn Q did not press Q");
     lift(&mut h, q);
@@ -646,7 +662,8 @@ fn a_menu_opened_with_the_mouse_shows_no_keyboard_look_and_arrows_close_a_hovere
 fn settings_and_the_drawn_keyboard_fit_a_phone() {
     let mut h = host(390, 800);
     run_ms(&mut h, 200.0);
-    menu_line(&mut h, crate::menu::HARDWARE_MENU, "CPC keyboard");
+    let button = h.ui.state.keyboard_button;
+    click(&mut h, button);
     run_ms(&mut h, 200.0);
     let keyboard = h.rect(h.ui.state.keyboard_view);
     assert!(keyboard.width() <= 390.5 && keyboard.height() > 60.0, "the keyboard does not fit the width: {keyboard:?}");
@@ -656,4 +673,24 @@ fn settings_and_the_drawn_keyboard_fit_a_phone() {
     let menu_key = key_button(&h, crate::settings::KeySetting::Menu);
     let r = h.rect(menu_key);
     assert!(r.right <= 390.5 && r.left >= 0.0, "the key button is off the screen: {r:?}");
+}
+
+#[test]
+fn help_shows_how_to_use_and_about_and_a_letter_opens_a_menu() {
+    let mut h = host(1280, 800);
+    menu_line(&mut h, crate::menu::HELP_MENU, "How to use");
+    run_ms(&mut h, 400.0);
+    assert_eq!(h.ui.state.tools.route, "help");
+    shot(&mut h, "help");
+    menu_line(&mut h, crate::menu::HELP_MENU, "About");
+    run_ms(&mut h, 400.0);
+    assert_eq!(h.ui.state.tools.route, "about");
+    shot(&mut h, "about");
+    key(&mut h, "Escape");
+    // F10 then C: the Commands menu.
+    let screen = h.ui.state.screen;
+    click(&mut h, screen);
+    key(&mut h, "F10");
+    key(&mut h, "KeyC");
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU), "C on the bar did not open Commands");
 }

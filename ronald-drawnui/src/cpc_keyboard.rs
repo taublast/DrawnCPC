@@ -19,7 +19,6 @@ pub const MAX_HEIGHT: f32 = HEIGHT;
 
 const PANEL: u32 = 0xFF15171E;
 const KEY: u32 = 0xFF2B3042;
-const KEY_HOVER: u32 = 0xFF363C52;
 const FUNCTION: u32 = 0xFF22365A;
 const LIT: u32 = 0xFF3D6FD0;
 const TEXT: u32 = 0xFFE7EAF3;
@@ -122,6 +121,8 @@ const KEYS: &[Key] = &[
 pub struct DrawnKeys {
     /// The key down under the pointer now.
     down: Option<&'static str>,
+    /// The key under the mouse (its place in `KEYS`).
+    hovered: Option<usize>,
     /// Shift and CONTROL pressed on the drawn keyboard: they stay down for the next key.
     latched: Vec<&'static str>,
 }
@@ -215,7 +216,16 @@ fn release(app: &mut App) {
     }
 }
 
-fn key_view(key: &'static Key) -> Build<SkiaShape> {
+/// `color` a little lighter, for the key under the mouse.
+fn lighter(color: u32) -> u32 {
+    let mix = |shift: u32| {
+        let c = (color >> shift) & 0xFF;
+        (c + (255 - c) * 10 / 100) << shift
+    };
+    (color & 0xFF00_0000) | mix(16) | mix(8) | mix(0)
+}
+
+fn key_view(index: usize, key: &'static Key) -> Build<SkiaShape> {
     let (main, shifted) = legend(key);
     let function = key.key.starts_with("Numpad") || key.key.starts_with("Arrow");
     let base = if function { FUNCTION } else { KEY };
@@ -244,17 +254,20 @@ fn key_view(key: &'static Key) -> Build<SkiaShape> {
         .background_color(Color::new(base))
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(format!("{} key", spoken(key)))
+        // The look follows both: held (lit) and under the mouse (a little lighter).
         .observe(move |me, app: &App| {
             let held = app.held.iter().any(|h| h.key == name && !h.released) || (name == "Shift" && app.drawn_keys.latched.contains(&"Shift"));
-            me.set_background_color(Color::new(if held { LIT } else { base }));
+            let color = if held { LIT } else { base };
+            me.set_background_color(Color::new(if app.drawn_keys.hovered == Some(index) { lighter(color) } else { color }));
             if is_modifier(name) {
                 me.set_accessibility_is_pressed(Some(app.drawn_keys.latched.contains(&name)));
             }
         })
-        .on_hovered(move |me, app: &mut App, _cx, on| {
-            let held = app.held.iter().any(|h| h.key == name);
-            if !held {
-                me.set_background_color(Color::new(if on { KEY_HOVER } else { base }));
+        .on_hovered(move |_me, app: &mut App, _cx, on| {
+            if on {
+                app.drawn_keys.hovered = Some(index);
+            } else if app.drawn_keys.hovered == Some(index) {
+                app.drawn_keys.hovered = None;
             }
         })
         .consume_gestures(move |_me, app: &mut App, cx, g| match g.kind {
@@ -297,7 +310,7 @@ pub fn view(app: &mut App) -> Build<RescalingLayout> {
         })
         .assign(&mut app.keyboard_view)
         .children(SkiaLayer::new().width_request(WIDTH).height_request(HEIGHT).horizontal_options(LayoutOptions::Center).children(
-            KEYS.iter().map(|k| Detached::from(key_view(k))).collect::<Vec<_>>(),
+            KEYS.iter().enumerate().map(|(i, k)| Detached::from(key_view(i, k))).collect::<Vec<_>>(),
         ))
 }
 
@@ -311,5 +324,19 @@ pub fn height_for(width: f32) -> f32 {
 impl App {
     pub(crate) fn drawn_keys_latched(&self, key: &str) -> bool {
         self.drawn_keys.latched.contains(&key)
+    }
+
+    /// The key under the mouse, by its legend's CPC name.
+    pub(crate) fn drawn_key_hovered(&self) -> Option<&'static str> {
+        self.drawn_keys.hovered.map(|i| KEYS[i].key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hover_lightens_a_key_by_a_tenth_towards_white() {
+        assert_eq!(super::lighter(0xFF2B3042), 0xFF404454);
+        assert_eq!(super::lighter(0xFFFFFFFF), 0xFFFFFFFF);
     }
 }

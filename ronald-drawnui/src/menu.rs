@@ -35,10 +35,14 @@ pub enum Action {
     RewindTape,
     EjectTape,
     ClearRecent,
-    /// Opens Settings (keyboard, joystick, sound, About).
+    /// Opens Settings (keyboard, joystick, sound).
     Settings,
     /// Shows or hides the CPC's keyboard under its screen.
     ToggleKeyboard,
+    /// Help > How to use.
+    Help,
+    /// Help > About.
+    About,
     ToggleFreeze,
     HexEditor,
     Software,
@@ -81,13 +85,13 @@ fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
     Entry::Line { text: text.to_owned(), shortcut, action: Some(action), checked: None }
 }
 
-/// The titles of the bar and the letter that opens each with Alt: the software first, then the
-/// machine, what is typed into it, and the monitor last (as WinAPE's Settings before Debug).
-const TITLES: [(&str, &str); 4] = [("File", "KeyF"), ("Hardware", "KeyH"), ("Macro", "KeyM"), ("Debug", "KeyD")];
+/// The titles of the bar and the letter that opens each once the keyboard is on the bar (F10): the
+/// software first, then what is typed into the CPC, the monitor, and Help last (as desktop apps do).
+const TITLES: [(&str, &str); 4] = [("File", "KeyF"), ("Commands", "KeyC"), ("Debug", "KeyD"), ("Help", "KeyH")];
 pub const FILE_MENU: usize = 0;
-pub const HARDWARE_MENU: usize = 1;
-pub const MACRO_MENU: usize = 2;
-pub const DEBUG_MENU: usize = 3;
+pub const COMMANDS_MENU: usize = 1;
+pub const DEBUG_MENU: usize = 2;
+pub const HELP_MENU: usize = 3;
 /// `open` for the hamburger menu.
 pub(crate) const HAMBURGER: usize = usize::MAX;
 
@@ -116,16 +120,11 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
             file
         }
-        // Reset first; then the keyboard on the screen. The joystick and the sound are in Settings.
-        HARDWARE_MENU => vec![
-            line("Reset", "", Action::Reset),
-            Entry::Separator,
-            Entry::Line { text: "CPC keyboard".into(), shortcut: "", action: Some(Action::ToggleKeyboard), checked: Some(app.keymap.shown) },
-        ],
-        // What a CPC user types most, in the order of a session (see the disk, start it, read,
-        // clear); then the lines typed last.
-        MACRO_MENU => {
-            let mut macros: Vec<Entry> = [("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))).collect();
+        // Reset first (a fresh machine); then what a CPC user types most, in the order of a
+        // session (see the disk, start it, read, clear); then the lines typed last.
+        COMMANDS_MENU => {
+            let mut macros = vec![line("Reset", "", Action::Reset), Entry::Separator];
+            macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
             if !app.recent.items.is_empty() {
                 macros.push(Entry::Separator);
                 macros.push(Entry::Header("Typed lately"));
@@ -152,6 +151,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             line("Gate Array…", "", Action::GateArray),
             line("Disk controller…", "", Action::Fdc),
         ],
+        HELP_MENU => vec![line("How to use", "", Action::Help), line("About", "", Action::About)],
         _ => Vec::new(),
     }
 }
@@ -819,6 +819,14 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     }
     let n = TITLES.len();
     let open = app.menu.open.filter(|_| app.menu.popup.is_some_and(|p| cx.is_popup_window_open(p)));
+    // On the bar, a title's letter opens its menu.
+    if (open.is_some() || app.menu.bar_title.is_some())
+        && let Some(index) = TITLES.iter().position(|(_, letter)| *letter == event.key)
+    {
+        enter_bar(app, cx);
+        open_menu(app, cx, index, true);
+        return true;
+    }
     let Some(open) = open else {
         let Some(t) = app.menu.bar_title else { return false };
         match event.key {

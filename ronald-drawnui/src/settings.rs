@@ -25,11 +25,10 @@ pub enum Section {
     Keyboard,
     Joystick,
     Sound,
-    About,
 }
 
-/// In the order people look for them: the keys first, About last.
-const SECTIONS: [(Section, &str); 4] = [(Section::Keyboard, "Keyboard"), (Section::Joystick, "Joystick"), (Section::Sound, "Sound"), (Section::About, "About")];
+/// In the order people look for them: the keys first.
+const SECTIONS: [(Section, &str); 3] = [(Section::Keyboard, "Keyboard"), (Section::Joystick, "Joystick"), (Section::Sound, "Sound")];
 
 /// A setting that takes a PC key.
 #[derive(Clone, Copy, PartialEq)]
@@ -96,8 +95,61 @@ pub fn open(app: &mut App, cx: &mut Cx) {
     cx.focus(None::<ControlId>);
 }
 
+/// Opens Help's page `route` ("help" or "about") over the CPC.
+pub fn open_page(app: &mut App, cx: &mut Cx, route: &str) {
+    if app.tools.route == route {
+        return;
+    }
+    if !app.tools.route.is_empty() {
+        cx.pop_to_root(app.shell);
+    }
+    cx.go_to(app.shell, route, true);
+    cx.focus(None::<ControlId>);
+}
+
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
-    shell.titles([("settings", "Settings")]).route("settings", |app: &mut App, _| page(app))
+    shell
+        .titles([("settings", "Settings"), ("help", "How to use"), ("about", "About")])
+        .route("settings", |app: &mut App, _| page(app))
+        .route("help", |_app: &mut App, _| text_page(help_page()))
+        .route("about", |_app: &mut App, _| text_page(about_section()))
+}
+
+/// A page of text: scrolls, at most `CONTENT_WIDTH` wide.
+fn text_page(content: Build<SkiaLayout>) -> Build<SkiaScroll> {
+    SkiaScroll::new()
+        .fill()
+        .background_color(Color::new(tools::PAGE))
+        .content(SkiaLayer::new().fill_x().padding((24, 28, 24, 40)).maximum_width_request(CONTENT_WIDTH + 48.0).children(content))
+}
+
+fn paragraph(text: &str) -> Build<SkiaLabel> {
+    tools::page_text(text).font_size(14).line_height(1.35).text_color(Color::new(TEXT)).fill_x()
+}
+
+/// Help > How to use: in the order of a first session (find something, start it, type, play).
+fn help_page() -> Build<SkiaLayout> {
+    let lines: Vec<Detached> = vec![
+        heading("How to use DrawnCPC").into(),
+        sub_heading("Find software").into(),
+        paragraph("File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts.").into(),
+        paragraph("Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one). The green Play in the top bar starts what you put in last; File > Recent puts the last ones back.").into(),
+        sub_heading("Type").into(),
+        paragraph("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.").into(),
+        paragraph("COPY copies text from the screen: hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter.").into(),
+        paragraph("F10 takes the keyboard to the menus: the arrows and Enter move through them, a title's first letter opens it, Escape gives the keyboard back to the CPC.").into(),
+        sub_heading("The CPC's keyboard on screen").into(),
+        paragraph("The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up.").into(),
+        sub_heading("Joystick").into(),
+        paragraph("The arrows move the CPC's joystick and Left Ctrl and Right Ctrl fire, as long as it is on. Settings > Joystick switches it off (the arrows are then the cursor keys) and puts it on other keys.").into(),
+        sub_heading("Commands").into(),
+        paragraph("Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately.").into(),
+        sub_heading("Tapes").into(),
+        paragraph("A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is.").into(),
+        sub_heading("Debug").into(),
+        paragraph("Debug > Freeze stops the CPC where it is. The debugger, the hex editor, the disassembler, the BASIC listing and the chips' screens show and change what is inside.").into(),
+    ];
+    SkiaStack::new().spacing(8).fill_x().children(lines)
 }
 
 fn page(app: &mut App) -> Build<SkiaLayout> {
@@ -115,7 +167,6 @@ fn page(app: &mut App) -> Build<SkiaLayout> {
                 keyboard_section(app).observe(show(Section::Keyboard)),
                 joystick_section(app).observe(show(Section::Joystick)),
                 sound_section(app).observe(show(Section::Sound)),
-                about_section().observe(show(Section::About)),
             )),
     );
     let nav = SkiaLayout::new()
@@ -303,11 +354,21 @@ fn small_button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'stati
 
 /// A switch line: the name at the left, the switch at the right.
 fn switch_row(app: &mut App, name: &'static str, on: bool, set: impl Fn(&mut App, bool) + 'static) -> Build<SkiaLayout> {
+    switch_row_following(app, name, on, set, |_| None)
+}
+
+/// A switch line whose state can also change elsewhere: `now` gives it, the switch follows.
+fn switch_row_following(app: &mut App, name: &'static str, on: bool, set: impl Fn(&mut App, bool) + 'static, now: impl Fn(&App) -> Option<bool> + 'static) -> Build<SkiaLayout> {
     let mut handle = Handle::default();
     let row = setting_row(
         name,
         SkiaSwitch::new()
             .default_value(on)
+            .observe(move |me, app: &App| {
+                if let Some(on) = now(app) {
+                    me.set_default_value(on);
+                }
+            })
             .horizontal_options(LayoutOptions::End)
             .vertical_options(LayoutOptions::Center)
             .accessibility_label(name)
@@ -319,8 +380,11 @@ fn switch_row(app: &mut App, name: &'static str, on: bool, set: impl Fn(&mut App
 }
 
 fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
+    let shown = app.keymap.shown;
     let mut rows: Vec<Detached> = vec![
         heading("Keyboard").into(),
+        switch_row_following(app, "CPC keyboard on screen", shown, |app, on| app.keymap.set_shown(on), |app| Some(app.keymap.shown)).into(),
+        note("The 6128's keyboard under the CPC screen, also shown and hidden by the keyboard button in the top bar.").into(),
         note("Keys that type a character go to the CPC key typing the same character. The keys below have no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.").into(),
         sub_heading("Menu bar").into(),
         note("This key takes the keyboard from the CPC to the menus; Escape gives it back.").into(),

@@ -30,21 +30,22 @@ emulation core of [Ronald](https://github.com/mdm/ronald) and draws its whole in
   The tunes are played by Arnaud Carré's ST-Sound, built in.
 * **Joystick on the keyboard.** The arrows move, Left Ctrl and Right Ctrl fire; Settings → Joystick
   switches it on and off and puts it on any keys.
-* **Commands from the menu.** Run, Cat, List and Cls are typed for you, and the commands you typed are
+* **Commands.** Reset starts the CPC afresh; Run, Cat, List and Cls are typed for you, and the commands you typed are
   kept in Recent.
 * **Every key is the CPC's, but one.** F10 takes the keyboard to the menus (Escape gives it back).
   COPY is on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad (f0 there too). Settings →
   Keyboard puts COPY, ESC, TAB, CONTROL, the function keys and the menu key on any PC key.
-* **The CPC's keyboard on screen.** The keyboard button in the top bar (or Hardware → CPC keyboard)
+* **The CPC's keyboard on screen.** The keyboard button in the top bar (or Settings → Keyboard)
   shows the 6128's keyboard under its screen: click or touch its keys; SHIFT and CONTROL stay down for
   the next key. The keys the CPC holds light up, whatever pressed them.
 * **Sound.** The CPC's sound chip, and the clicks and hum of the disk drive (Settings → Sound, with
   its tuning).
 * **Settings** keep the keys, the joystick and the sound, on the desktop and in the browser.
+* **Help** → How to use explains it all on one page; Help → About gives the version and credits.
 
 ## Tools
 
-The Tools menu gives what a Multiface or a monitor gave on the real machine, each on a screen of its own:
+The Debug menu gives what a Multiface or a monitor gave on the real machine, each on a screen of its own:
 
 * **Freeze** stops the CPC where it stands; Resume lets it go on.
 * **Debugger**: the Z80's registers (each can be set, each flag switched), step into, over

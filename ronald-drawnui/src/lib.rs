@@ -165,6 +165,7 @@ pub struct App {
     settings: settings::Settings,
     /// The CPC's keyboard drawn under its screen, and what the pointer does on it.
     keyboard_view: Handle<RescalingLayout>,
+    keyboard_button: Handle<SkiaShape>,
     keyboard_height: f32,
     drawn_keys: cpc_keyboard::DrawnKeys,
     /// The Insert disk dialog, open on a thread of its own: the app keeps running while it is
@@ -226,6 +227,7 @@ impl App {
             keymap: keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt"))),
             settings: settings::Settings::default(),
             keyboard_view: Handle::default(),
+            keyboard_button: Handle::default(),
             keyboard_height: 0.0,
             drawn_keys: cpc_keyboard::DrawnKeys::default(),
             last_disk_file: files.as_ref().map(|d| d.join("last-disk.txt")),
@@ -875,6 +877,8 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
         }
         Action::ClearRecent => app.recent.clear(),
         Action::Settings => settings::open(app, cx),
+        Action::Help => settings::open_page(app, cx, "help"),
+        Action::About => settings::open_page(app, cx, "about"),
         Action::ToggleKeyboard => {
             let shown = !app.keymap.shown;
             app.keymap.set_shown(shown);
@@ -908,7 +912,7 @@ fn screen_label(app: &App) -> String {
 const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm1 2v8h16V8H4zm1 1h2v2H5V9zm3 0h2v2H8V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zM5 12h2v2H5v-2zm3 0h8v2H8v-2zm9 0h2v2h-2v-2z'/></svg>";
 
 /// In the bar, left of Play: shows or hides the CPC's keyboard under its screen.
-fn keyboard_button() -> Build<SkiaShape> {
+fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
         .padding((7, 5))
@@ -927,6 +931,7 @@ fn keyboard_button() -> Build<SkiaShape> {
             run_action(app, cx, Action::ToggleKeyboard);
             cx.focus(Some(app.screen));
         })
+        .assign(&mut app.keyboard_button)
         .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
 }
 
@@ -944,7 +949,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
-            keyboard_button(),
+            keyboard_button(app),
             play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 SkiaLabel::new(app.disk_text())
