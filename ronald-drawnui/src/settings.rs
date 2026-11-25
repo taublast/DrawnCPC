@@ -536,6 +536,7 @@ fn about_section() -> Build<SkiaLayout> {
         sub_heading("Credits"),
         note("The emulation core is based on Ronald by Marc Dominik Migge (MIT license) and reworked for DrawnCPC: the Z80's interrupts and timing, the CRTC's frames, the AY sound chip, the disk controller, tapes. Sound comes from the psg crate. The .YM tune player is ST-Sound by Arnaud Carré (MIT license). Amstrad allows the CPC ROMs to be shipped with emulators."),
         SkiaRow::new().spacing(8).margin((0, 8, 0, 0)).children((
+            small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC")),
             small_button("DrawnUI", "Opens drawnui.net in the browser", |_app: &mut App, cx| cx.open_url("https://drawnui.net")),
             small_button("Ronald", "Opens Ronald's page in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/mdm/ronald")),
         )),
