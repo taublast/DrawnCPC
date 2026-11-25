@@ -48,6 +48,10 @@ pub trait Bus: Default {
     fn set_key(&mut self, line: usize, bit: u8);
     fn unset_key(&mut self, line: usize, bit: u8);
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf);
+    /// Whether the floppy disk controller processed a command since the last call.
+    fn take_disk_activity(&mut self) -> bool {
+        false
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -155,6 +159,10 @@ where
 
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         self.fdc.load_disk(drive, rom, path);
+    }
+
+    fn take_disk_activity(&mut self) -> bool {
+        self.fdc.take_activity()
     }
 }
 

@@ -99,6 +99,10 @@ where
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
     }
+
+    pub fn take_disk_activity(&mut self) -> bool {
+        self.bus.take_disk_activity()
+    }
 }
 
 impl<C, M, B> AmstradCpc<C, M, B>

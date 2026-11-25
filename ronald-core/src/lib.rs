@@ -96,6 +96,12 @@ impl Driver {
         self.system.disk_drives()
     }
 
+    /// Whether the floppy disk controller processed a command since the last call, e.g. for a
+    /// drive activity indicator polled once per frame.
+    pub fn take_disk_activity(&mut self) -> bool {
+        self.system.take_disk_activity()
+    }
+
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         // TODO: Return result -> Err if slot unsuitable
         self.system.load_disk(drive, rom, path)
