@@ -853,3 +853,22 @@ fn ninja_tape() {
     }
     shot(&mut h, "ninja_tape");
 }
+
+/// SHOT_DISK=<file.dsk> SHOT_SIZE=<w>x<h> SHOT_SECONDS=<n>: autostarts the disk and saves the
+/// screen after n seconds to DRAWNCPC_SHOTS (for the README's picture and the site's share image).
+#[test]
+#[ignore = "makes pictures for the README and the site"]
+fn disk_screenshot() {
+    let Ok(file) = std::env::var("SHOT_DISK") else { return };
+    let (w, h_) = std::env::var("SHOT_SIZE").ok().and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((1280, 800));
+    let seconds: f64 = std::env::var("SHOT_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let disk = crate::Disk { image: std::fs::read(&file).unwrap(), path: file.clone().into() };
+    let mut h = Headless::new(crate::ui(Some(disk), None, None), w, h_, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+    run_ms(&mut h, 3000.0);
+    menu_line(&mut h, crate::menu::FILE_MENU, "Autostart");
+    run_ms(&mut h, seconds * 1000.0);
+    shot(&mut h, "disk_screenshot");
+}
