@@ -35,6 +35,10 @@ pub struct Amstrad40007 {
     hsyncs_since_last_vsync: u16,
     interrupt_counter: u8,
     hold_interrupt: bool,
+    /// The interrupt request on the CPU's INT line: held until the CPU acknowledges it, or a
+    /// write with bit 4 set clears it.
+    #[serde(default)]
+    interrupt_pending: bool,
     selected_pen: usize,
     pen_colors: [u8; 17], // 16 colors + border
     master_clock: MasterClockTick,
@@ -58,10 +62,14 @@ impl Amstrad40007 {
             self.hold_interrupt = true;
         }
 
+        // Two lines into the vertical sync the counter restarts; an interrupt comes then only if
+        // it had counted 32 lines or more (else the next one would come too soon after the last).
         if self.hold_interrupt && self.hsyncs_since_last_vsync == 2 {
+            if self.interrupt_counter & 0x20 != 0 {
+                generate_interrupt = true;
+            }
             self.interrupt_counter = 0;
             self.hold_interrupt = false;
-            generate_interrupt = self.interrupt_counter & 0x20 == 0;
         }
 
         if generate_interrupt {
@@ -99,6 +107,10 @@ impl Amstrad40007 {
     ) {
         if !self.vsync_active && crtc.read_vertical_sync() {
             screen.trigger_vsync(video);
+        }
+
+        if !self.hsync_active && crtc.read_horizontal_sync() {
+            screen.horizontal_sync();
         }
 
         if crtc.read_horizontal_sync() || crtc.read_vertical_sync() {
@@ -215,6 +227,7 @@ impl GateArray for Amstrad40007 {
 
                 if value & 0x10 != 0 {
                     self.interrupt_counter = 0;
+                    self.interrupt_pending = false;
                 }
             }
             3 => {
@@ -230,6 +243,7 @@ impl GateArray for Amstrad40007 {
 
     fn acknowledge_interrupt(&mut self) {
         self.interrupt_counter &= 0x1f;
+        self.interrupt_pending = false;
     }
 
     fn step(
@@ -242,14 +256,16 @@ impl GateArray for Amstrad40007 {
     ) -> bool {
         self.master_clock = master_clock;
 
-        let generate_interrupt = self.update_interrupt_counter(crtc);
+        if self.update_interrupt_counter(crtc) {
+            self.interrupt_pending = true;
+        }
         self.update_screen_mode(crtc);
         self.write_to_screen(crtc, memory, screen, video);
 
         self.hsync_active = crtc.read_horizontal_sync();
         self.vsync_active = crtc.read_vertical_sync();
 
-        generate_interrupt
+        self.interrupt_pending
     }
 }
 

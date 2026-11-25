@@ -16,7 +16,7 @@ pub mod keyboard; // TODO: refactor to not use pub
 mod ppi;
 mod psg;
 pub mod screen; // TODO: refactor to not use pub
-mod tape;
+pub mod tape;
 
 use crtc::CrtController;
 use fdc::FloppyDiskController;
@@ -48,6 +48,34 @@ pub trait Bus: Default {
     fn set_key(&mut self, line: usize, bit: u8);
     fn unset_key(&mut self, line: usize, bit: u8);
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf);
+    /// The disk in `drive` as a DSK image, when the CPC wrote to it since the last call.
+    fn take_written_disk(&mut self, _drive: usize) -> Option<Vec<u8>> {
+        None
+    }
+    /// Puts a tape (its pulses, see `tape::read_cdt`) in the deck, at its start; an empty one
+    /// takes the tape out.
+    fn insert_tape(&mut self, _pulses: Vec<u32>) {}
+    fn rewind_tape(&mut self) {}
+    /// How far the tape has played (0 to 1); None with no tape in the deck.
+    fn tape_progress(&self) -> Option<f32> {
+        None
+    }
+    /// Whether the CPC runs the tape motor (the tape plays).
+    fn tape_motor_on(&self) -> bool {
+        false
+    }
+    /// Whether the floppy disk controller processed a command since the last call.
+    fn take_disk_activity(&mut self) -> bool {
+        false
+    }
+    /// Whether the disk drive motors are switched on.
+    fn disk_motor_on(&self) -> bool {
+        false
+    }
+    /// The disk drive head steps since the last call.
+    fn take_head_steps(&mut self) -> u32 {
+        0
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -96,9 +124,11 @@ where
             _ if port & 0x4000 == 0 => self.crtc.read_byte(port),
             _ if port & 0x0800 == 0 => self.ppi.read_byte(&self.crtc, &self.psg, &self.tape, port),
             0xfb7e | 0xfb7f => self.fdc.read_byte(port),
+            // Nothing drives the data bus: it reads all ones, as on the CPC (programs probing
+            // for expansion hardware read such ports).
             _ => {
-                log::error!("Unhandled read from port {port:#06X}");
-                unimplemented!();
+                log::debug!("Read from unconnected port {port:#06X}");
+                0xff
             }
         }
     }
@@ -135,6 +165,7 @@ where
         master_clock: MasterClockTick,
     ) -> bool {
         self.fdc.step(master_clock);
+        self.tape.step();
         self.psg.step(audio);
         self.crtc.step(master_clock);
         self.gate_array
@@ -156,6 +187,38 @@ where
     fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         self.fdc.load_disk(drive, rom, path);
     }
+
+    fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.fdc.take_written_disk(drive)
+    }
+
+    fn insert_tape(&mut self, pulses: Vec<u32>) {
+        self.tape.insert(pulses);
+    }
+
+    fn rewind_tape(&mut self) {
+        self.tape.rewind();
+    }
+
+    fn tape_progress(&self) -> Option<f32> {
+        self.tape.progress()
+    }
+
+    fn tape_motor_on(&self) -> bool {
+        self.tape.motor_on()
+    }
+
+    fn take_disk_activity(&mut self) -> bool {
+        self.fdc.take_activity()
+    }
+
+    fn disk_motor_on(&self) -> bool {
+        self.fdc.motors_on()
+    }
+
+    fn take_head_steps(&mut self) -> u32 {
+        self.fdc.take_head_steps()
+    }
 }
 
 impl<C, G> Snapshottable for StandardBus<C, G>
@@ -171,5 +234,20 @@ where
             crtc: self.crtc.debug_view(),
             fdc: self.fdc.debug_view(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::bus::crtc::AnyCrtController;
+    use crate::system::bus::gate_array::AnyGateArray;
+
+    #[test]
+    fn a_port_nothing_answers_reads_all_ones() {
+        let mut bus = StandardBus::<AnyCrtController, AnyGateArray>::default();
+        // A14 and A11 set, not the FDC's ports: no device of the CPC answers.
+        assert_eq!(bus.read_byte(0xf8ff), 0xff);
+        assert_eq!(bus.read_byte(0xfbee), 0xff);
     }
 }

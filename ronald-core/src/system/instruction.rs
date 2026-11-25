@@ -245,6 +245,8 @@ impl Instruction {
                 log::error!("No timing for {self}");
                 unimplemented!()
             }
+            // The half index registers cost the DD / FD prefix: one NOP more.
+            Instruction::Add(Operand::Register8(cpu::Register8::A), Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Add(Operand::Register8(cpu::Register8::A), Operand::Register8(_)) => 1,
             Instruction::Add(Operand::Register8(cpu::Register8::A), Operand::Immediate8(_)) => 2,
             Instruction::Add(
@@ -288,6 +290,7 @@ impl Instruction {
             Instruction::Call(JumpTest::SignPositive, _) => 3,
             Instruction::Call(JumpTest::SignNegative, _) => 5,
             Instruction::Ccf => 1,
+            Instruction::Cp(Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Cp(Operand::Register8(_)) => 1,
             Instruction::Cp(Operand::Immediate8(_)) => 2,
             Instruction::Cp(Operand::RegisterIndirect(cpu::Register16::HL)) => 2,
@@ -296,12 +299,13 @@ impl Instruction {
                 log::error!("No timing for {self}");
                 unimplemented!()
             }
-            Instruction::Cpd => 5,
+            Instruction::Cpd => 4,
             Instruction::Cpdr => 6,
-            Instruction::Cpi => 5,
+            Instruction::Cpi => 4,
             Instruction::Cpir => 6,
             Instruction::Cpl => 1,
             Instruction::Daa => 1,
+            Instruction::Dec(Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Dec(Operand::Register8(_)) => 1,
             Instruction::Dec(Operand::RegisterIndirect(cpu::Register16::HL)) => 3,
             Instruction::Dec(Operand::Indexed(_, _)) => 6,
@@ -350,6 +354,7 @@ impl Instruction {
                 log::error!("No timing for {self}");
                 unimplemented!()
             }
+            Instruction::Inc(Operand::Register8(cpu::Register8::IXH | cpu::Register8::IXL | cpu::Register8::IYH | cpu::Register8::IYL)) => 2,
             Instruction::Inc(Operand::Register8(_)) => 1,
             Instruction::Inc(Operand::RegisterIndirect(cpu::Register16::HL)) => 3,
             Instruction::Inc(Operand::Indexed(_, _)) => 6,
@@ -455,10 +460,10 @@ impl Instruction {
             Instruction::Ld(Operand::Direct16(_), Operand::Register8(cpu::Register8::A)) => 4,
             Instruction::Ld(Operand::Register16(cpu::Register16::HL), Operand::Direct16(_)) => 5,
             Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::HL)) => 5,
-            Instruction::Ld(Operand::Register16(cpu::Register16::IX), Operand::Direct16(_)) => 5,
-            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IX)) => 5,
-            Instruction::Ld(Operand::Register16(cpu::Register16::IY), Operand::Direct16(_)) => 5,
-            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IY)) => 5,
+            Instruction::Ld(Operand::Register16(cpu::Register16::IX), Operand::Direct16(_)) => 6,
+            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IX)) => 6,
+            Instruction::Ld(Operand::Register16(cpu::Register16::IY), Operand::Direct16(_)) => 6,
+            Instruction::Ld(Operand::Direct16(_), Operand::Register16(cpu::Register16::IY)) => 6,
             Instruction::Ld(Operand::Register8(_), Operand::Indexed(_, _)) => 5,
             Instruction::Ld(Operand::Indexed(_, _), Operand::Register8(_)) => 5,
             Instruction::Ld(Operand::Indexed(_, _), Operand::Immediate8(_)) => 6,
@@ -466,6 +471,10 @@ impl Instruction {
                 Operand::Register16(cpu::Register16::SP),
                 Operand::Register16(cpu::Register16::HL),
             ) => 2,
+            Instruction::Ld(
+                Operand::Register16(cpu::Register16::SP),
+                Operand::Register16(cpu::Register16::IX | cpu::Register16::IY),
+            ) => 3,
             Instruction::Ld(_, _) => {
                 log::error!("No timing for {self}");
                 unimplemented!()
@@ -527,8 +536,8 @@ impl Instruction {
             Instruction::Otir => 6,
             Instruction::Outd => 5,
             Instruction::Outi => 5,
-            Instruction::Pop(Operand::Register16(cpu::Register16::IX)) => 5,
-            Instruction::Pop(Operand::Register16(cpu::Register16::IY)) => 5,
+            Instruction::Pop(Operand::Register16(cpu::Register16::IX)) => 4,
+            Instruction::Pop(Operand::Register16(cpu::Register16::IY)) => 4,
             Instruction::Pop(Operand::Register16(_)) => 3,
             Instruction::Pop(_) => {
                 log::error!("No timing for {self}");
@@ -850,6 +859,12 @@ impl fmt::Display for Instruction {
 
 pub trait Decoder: Default {
     fn decode(&mut self, memory: &impl MemRead, address: usize) -> (Instruction, usize);
+
+    /// The opcode fetches (M1 cycles) of the instruction decoded last: two after a CB, ED, DD or
+    /// FD prefix, one otherwise. The CPU counts them in its refresh register R.
+    fn opcode_fetches(&self) -> u8 {
+        1
+    }
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -878,6 +893,8 @@ pub struct AlgorithmicDecoder {
     next_address: usize,
     mode: DecoderMode,
     patched: bool,
+    #[serde(skip)]
+    opcode_fetches: u8,
 }
 
 impl Decoder for AlgorithmicDecoder {
@@ -887,7 +904,7 @@ impl Decoder for AlgorithmicDecoder {
         let opcode = memory.read_byte(self.next_address);
         self.next_address += 1;
 
-        match opcode {
+        let decoded = match opcode {
             0xcb => (self.decode_cb_instruction(memory), self.next_address),
             0xed => (self.decode_ed_instruction(memory), self.next_address),
             0xdd => (
@@ -899,7 +916,19 @@ impl Decoder for AlgorithmicDecoder {
                 self.next_address,
             ),
             _ => (self.decode_instruction(memory, opcode), self.next_address),
-        }
+        };
+        // A DD or FD that prefixes nothing runs alone, as one fetch.
+        let lone_prefix = matches!(decoded.0, Instruction::Defb(_));
+        self.opcode_fetches = match opcode {
+            0xcb | 0xed => 2,
+            0xdd | 0xfd if !lone_prefix => 2,
+            _ => 1,
+        };
+        decoded
+    }
+
+    fn opcode_fetches(&self) -> u8 {
+        self.opcode_fetches
     }
 }
 
@@ -1420,13 +1449,18 @@ impl AlgorithmicDecoder {
                     1 => match opcode_p {
                         0 => Instruction::Ret(JumpTest::Unconditional),
                         1 => Instruction::Exx,
-                        2 => Instruction::Jp(
-                            JumpTest::Unconditional,
-                            Operand::RegisterIndirect(cpu::Register16::HL),
-                        ), // TODO: decode Jp (IX) as well
+                        // JP (HL) and LD SP,HL; JP (IX) / JP (IY) and LD SP,IX / LD SP,IY
+                        // behind a DD or FD prefix.
+                        2 => match self.decode_register_pair(2, false) {
+                            Operand::Register16(register) => Instruction::Jp(
+                                JumpTest::Unconditional,
+                                Operand::RegisterIndirect(register),
+                            ),
+                            _ => unreachable!(),
+                        },
                         3 => Instruction::Ld(
                             Operand::Register16(cpu::Register16::SP),
-                            Operand::Register16(cpu::Register16::HL),
+                            self.decode_register_pair(2, false),
                         ),
                         _ => unreachable!(),
                     },
@@ -1663,5 +1697,33 @@ impl Decoder for TestDecoder {
             // Return NOP if we run out of instructions
             (Instruction::Nop, address + 1)
         }
+    }
+}
+
+#[cfg(test)]
+mod index_jump_tests {
+    use super::*;
+
+    struct Bytes(Vec<u8>);
+
+    impl MemRead for Bytes {
+        fn read_byte(&self, address: usize) -> u8 {
+            self.0.get(address).copied().unwrap_or(0)
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> (String, usize) {
+        let (instruction, next) = AlgorithmicDecoder::default().decode(&Bytes(bytes.to_vec()), 0);
+        (instruction.to_string(), next)
+    }
+
+    #[test]
+    fn jp_and_ld_sp_take_the_index_register_behind_a_prefix() {
+        assert_eq!(decode(&[0xe9]), ("jp (hl)".into(), 1));
+        assert_eq!(decode(&[0xdd, 0xe9]), ("jp (ix)".into(), 2));
+        assert_eq!(decode(&[0xfd, 0xe9]), ("jp (iy)".into(), 2));
+        assert_eq!(decode(&[0xf9]), ("ld sp,hl".into(), 1));
+        assert_eq!(decode(&[0xdd, 0xf9]), ("ld sp,ix".into(), 2));
+        assert_eq!(decode(&[0xfd, 0xf9]), ("ld sp,iy".into(), 2));
     }
 }

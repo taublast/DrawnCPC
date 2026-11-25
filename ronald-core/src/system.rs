@@ -52,6 +52,13 @@ where
     B: Bus,
 {
     pub fn emulate(&mut self, video: &mut impl VideoSink, audio: &mut impl AudioSink) -> u8 {
+        // A port access happens late in its instruction: the machine runs on until then.
+        let io_delay = self.cpu.io_delay(&self.memory);
+        let mut interrupt_line = false;
+        for _ in 0..io_delay {
+            self.master_clock.step(16);
+            interrupt_line = self.bus.step(&mut self.memory, video, audio, self.master_clock.current());
+        }
         let (cycles, interrupt_acknowledged, executed_instruction) = self.cpu.fetch_and_execute(
             &mut self.memory,
             &mut self.bus,
@@ -64,21 +71,18 @@ where
         // Master clock runs at 16MHz
         // CPU runs at 4MHz (master clock / 4)
         // cycles represents NOP time units, where 1 NOP = 4 CPU cycles = 16 master clock ticks
-        for _ in 0..cycles {
-            self.master_clock.step(16);
-            let interrupt =
-                self.bus
-                    .step(&mut self.memory, video, audio, self.master_clock.current());
-            if interrupt {
-                self.cpu.request_interrupt();
-            }
-        }
-
         if interrupt_acknowledged {
-            // TODO: communicate with gate array directly?
-            // What about external hardware triggering (non-maskable) interrupts?
+            // The acknowledge drops the Gate Array's request at once.
             self.bus.acknowledge_interrupt();
         }
+
+        for _ in io_delay.min(cycles)..cycles {
+            self.master_clock.step(16);
+            interrupt_line =
+                self.bus
+                    .step(&mut self.memory, video, audio, self.master_clock.current());
+        }
+        self.cpu.set_interrupt_line(interrupt_line);
 
         cycles
     }
@@ -96,8 +100,60 @@ where
         self.bus.load_disk(drive, rom, path);
     }
 
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.bus.take_written_disk(drive)
+    }
+
+    pub fn insert_tape(&mut self, pulses: Vec<u32>) {
+        self.bus.insert_tape(pulses);
+    }
+
+    pub fn rewind_tape(&mut self) {
+        self.bus.rewind_tape();
+    }
+
+    pub fn tape_progress(&self) -> Option<f32> {
+        self.bus.tape_progress()
+    }
+
+    pub fn tape_motor_on(&self) -> bool {
+        self.bus.tape_motor_on()
+    }
+
     pub fn disk_drives(&self) -> DiskDrives {
         self.disk_drives
+    }
+
+    pub fn take_disk_activity(&mut self) -> bool {
+        self.bus.take_disk_activity()
+    }
+
+    pub fn disk_motor_on(&self) -> bool {
+        self.bus.disk_motor_on()
+    }
+
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.bus.take_head_steps()
+    }
+
+    pub fn peek(&self, address: u16) -> u8 {
+        self.memory.read_ram_byte(address as usize)
+    }
+
+    pub fn poke(&mut self, address: u16, value: u8) {
+        self.memory.write_byte(address as usize, value);
+    }
+
+    pub fn set_register8(&mut self, register: cpu::Register8, value: u8) {
+        self.cpu.set_register8(register, value);
+    }
+
+    pub fn set_register16(&mut self, register: cpu::Register16, value: u16) {
+        self.cpu.set_register16(register, value);
+    }
+
+    pub fn set_shadow_register16(&mut self, register: cpu::Register16, value: u16) {
+        self.cpu.set_shadow_register16(register, value);
     }
 }
 

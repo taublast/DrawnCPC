@@ -4,7 +4,7 @@ use std::{collections::VecDeque, fmt::Display};
 use num_enum::TryFromPrimitive;
 use serde::{Deserialize, Serialize};
 
-mod dsk_file;
+pub mod dsk_file;
 
 use dsk_file::Disk;
 
@@ -19,6 +19,13 @@ struct Drive {
     busy: bool,
     track: usize,
     disk: Option<Disk>,
+    /// Head steps since `take_head_steps`, for a drive sound.
+    #[serde(skip)]
+    steps: u32,
+    /// Where the disk is in its turn: the sector header READ ID meets next. The disk turns under
+    /// the head, so each READ ID gives the next header of the track, as on a real drive.
+    #[serde(default)]
+    next_id: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1275,6 +1282,10 @@ pub struct FloppyDiskController {
     drives: Vec<Drive>,
     motors_on: bool,
     busy: bool,
+    /// Set when a command starts, cleared by `take_activity`: commands shorter than the
+    /// frontend's polling interval are not missed.
+    #[serde(skip)]
+    activity: bool,
     phase: Phase,
     command_buffer: Vec<u8>,
     data_buffer: VecDeque<u8>,
@@ -1296,17 +1307,40 @@ impl Default for FloppyDiskController {
 }
 
 impl FloppyDiskController {
+    /// Whether a command was processed since the last call (one is processed from its first
+    /// byte until its result is read).
+    pub fn take_activity(&mut self) -> bool {
+        std::mem::take(&mut self.activity) || self.busy
+    }
+
+    /// Whether the drive motors are switched on.
+    pub fn motors_on(&self) -> bool {
+        self.motors_on
+    }
+
+    /// The head steps of all drives since the last call.
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.drives
+            .iter_mut()
+            .map(|drive| std::mem::take(&mut drive.steps))
+            .sum()
+    }
+
     pub fn new(num_drives: usize) -> Self {
         let mut drives = vec![
             Drive {
                 busy: false,
                 track: 0,
                 disk: None,
+                steps: 0,
+                next_id: 0,
             },
             Drive {
                 busy: false,
                 track: 0,
                 disk: None,
+                steps: 0,
+                next_id: 0,
             },
         ];
         drives.truncate(num_drives);
@@ -1316,6 +1350,7 @@ impl FloppyDiskController {
             drives,
             motors_on: false,
             busy: false,
+            activity: false,
             phase: Phase::Command,
             command_buffer: Vec::new(),
             data_buffer: VecDeque::new(),
@@ -1426,6 +1461,7 @@ impl FloppyDiskController {
                 match &self.phase {
                     Phase::Command => {
                         self.busy = true;
+                        self.activity = true;
 
                         if self.command_buffer.is_empty()
                             || self.command_buffer.len()
@@ -1951,20 +1987,94 @@ impl FloppyDiskController {
         }
     }
 
-    #[allow(clippy::too_many_arguments, unused_variables)]
+    /// The disk in `drive` as a DSK image, when something was written to it since the last call.
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        let disk = self.drives.get_mut(drive)?.disk.as_mut()?;
+        if !std::mem::take(&mut disk.modified) {
+            return None;
+        }
+        Some(disk.to_bytes())
+    }
+
+    /// WRITE DATA / WRITE DELETED DATA: the sector the host sent goes into the disk image; the
+    /// command ends as a read does (end of cylinder once R reaches EOT, as on the CPC, whose FDC has
+    /// no terminal count).
+    #[allow(clippy::too_many_arguments)]
     fn command_write_data(
         &mut self,
-        multi_track: bool,
-        mode: Mode,
+        _multi_track: bool,
+        _mode: Mode,
         head: u8,
         unit_select: u8,
-        chrn: Chrn,
+        mut chrn: Chrn,
         end_of_track: u8,
-        gap_length: u8,
-        data_length: u8,
+        _gap_length: u8,
+        _data_length: u8,
         deleted: bool,
     ) -> CommandResult {
-        todo!("support write commands") // TODO: remove allow(unused_variables) when implemented
+        let written: Vec<u8> = self.data_buffer.drain(..).collect();
+        let wrap = |result: StandardResult| {
+            if deleted {
+                CommandResult::WriteDeletedData(result)
+            } else {
+                CommandResult::WriteData(result)
+            }
+        };
+        let Some(drive) = self.drives.get_mut(unit_select as usize) else {
+            return wrap(StandardResult::not_ready(chrn));
+        };
+        let track = drive.track;
+        let Some(disk) = drive.disk.as_mut().filter(|_| head == 0) else {
+            return wrap(StandardResult::not_ready(chrn));
+        };
+        let mut interrupt_code = InterruptCode::NormalTermination;
+        let (mut no_data, mut end_of_cylinder) = (false, false);
+        match disk
+            .tracks
+            .get_mut(track)
+            .and_then(|t| t.find_sector(chrn, false).map(|s| (t, s)))
+        {
+            Some((track, sector)) => {
+                let data = &mut track.sectors[sector];
+                let len = data.len().min(written.len());
+                data[..len].copy_from_slice(&written[..len]);
+                let info = &mut track.sector_infos[sector];
+                info.fdc_status2 = if deleted {
+                    info.fdc_status2 | 0b0100_0000
+                } else {
+                    info.fdc_status2 & !0b0100_0000
+                };
+                disk.modified = true;
+                if chrn.record < end_of_track {
+                    chrn.record += 1;
+                } else {
+                    end_of_cylinder = true;
+                    interrupt_code = InterruptCode::AbnormalTermination;
+                    chrn.cylinder_number += 1;
+                    chrn.record = 1;
+                }
+            }
+            None => {
+                log::debug!("Sector ID {} not found for writing", chrn);
+                no_data = true;
+                interrupt_code = InterruptCode::AbnormalTermination;
+            }
+        }
+        wrap(StandardResult {
+            st0: StatusRegister0 {
+                interrupt_code,
+                head_address: 0,
+                unit_select,
+                ..Default::default()
+            },
+            st1: StatusRegister1 {
+                end_of_cylinder,
+                no_data,
+                ..Default::default()
+            },
+            st2: StatusRegister2::default(),
+            chrn,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2089,6 +2199,17 @@ impl FloppyDiskController {
         }
         let head_address = 0;
 
+        // The header under the head now; the next one passes under it for the next READ ID.
+        let turn = self
+            .drives
+            .get_mut(unit_select as usize)
+            .map(|drive| {
+                let turn = drive.next_id;
+                drive.next_id = turn.wrapping_add(1);
+                turn
+            })
+            .unwrap_or(0);
+
         match self.drives.get(unit_select as usize) {
             Some(drive) => {
                 let Some(disk) = &drive.disk else {
@@ -2123,7 +2244,8 @@ impl FloppyDiskController {
                         number: 0,
                     }
                 } else {
-                    let sector_info = &disk.tracks[track].sector_infos[0];
+                    let infos = &disk.tracks[track].sector_infos;
+                    let sector_info = &infos[turn % infos.len()];
 
                     if sector_info.fdc_status1 & 0b0000_0001 != 0 {
                         missing_address_mark = true;
@@ -2180,10 +2302,12 @@ impl FloppyDiskController {
         }
     }
 
-    #[allow(clippy::too_many_arguments, unused_variables)]
+    /// FORMAT TRACK: the track under the head gets the sectors whose IDs the host sent (C, H, R, N
+    /// each), every one `128 << number` bytes of `data`.
+    #[allow(clippy::too_many_arguments)]
     fn command_format_track(
         &mut self,
-        mode: Mode,
+        _mode: Mode,
         head: u8,
         unit_select: u8,
         number: u8,
@@ -2191,7 +2315,73 @@ impl FloppyDiskController {
         gap_length: u8,
         data: u8,
     ) -> CommandResult {
-        todo!("support write commands") // TODO: remove allow(unused_variables) when implemented
+        let ids: Vec<u8> = self.data_buffer.drain(..).collect();
+        let mut chrn = Chrn {
+            cylinder_number: 0,
+            head_address: 0,
+            record: 0,
+            number,
+        };
+        let Some(drive) = self.drives.get_mut(unit_select as usize) else {
+            return CommandResult::FormatTrack(StandardResult::not_ready(chrn));
+        };
+        let track_number = drive.track;
+        let Some(disk) = drive.disk.as_mut().filter(|_| head == 0) else {
+            return CommandResult::FormatTrack(StandardResult::not_ready(chrn));
+        };
+        let size = (128usize << number.min(7)).min(0x1800);
+        let mut sector_infos = Vec::new();
+        let mut sectors = Vec::new();
+        for id in ids.chunks_exact(4).take(sector as usize) {
+            chrn = Chrn {
+                cylinder_number: id[0],
+                head_address: id[1],
+                record: id[2],
+                number: id[3],
+            };
+            sector_infos.push(dsk_file::SectorInfo {
+                chrn,
+                fdc_status1: 0,
+                fdc_status2: 0,
+                actual_length: Some(size as u16),
+            });
+            sectors.push(vec![data; size]);
+        }
+        // A track past the image's last one (a blank disk formatted further) is added.
+        let sides = disk.num_sides.max(1) as usize;
+        while disk.tracks.len() <= track_number * sides {
+            let next = (disk.tracks.len() / sides) as u8;
+            disk.tracks.push(dsk_file::Track {
+                track: next,
+                side: 0,
+                sector_size: number,
+                num_sectors: 0,
+                gap3_length: gap_length,
+                filler_byte: data,
+                sector_infos: Vec::new(),
+                sectors: Vec::new(),
+            });
+        }
+        let track = &mut disk.tracks[track_number * sides];
+        track.sector_size = number;
+        track.num_sectors = sector_infos.len() as u8;
+        track.gap3_length = gap_length;
+        track.filler_byte = data;
+        track.sector_infos = sector_infos;
+        track.sectors = sectors;
+        disk.num_tracks = disk.num_tracks.max(track_number as u8 + 1);
+        disk.modified = true;
+        CommandResult::FormatTrack(StandardResult {
+            st0: StatusRegister0 {
+                interrupt_code: InterruptCode::NormalTermination,
+                head_address: 0,
+                unit_select,
+                ..Default::default()
+            },
+            st1: StatusRegister1::default(),
+            st2: StatusRegister2::default(),
+            chrn,
+        })
     }
 
     #[allow(clippy::too_many_arguments, unused_variables)]
@@ -2233,7 +2423,9 @@ impl FloppyDiskController {
                 };
 
                 drive.busy = true;
-                drive.track = drive.track.saturating_sub(77);
+                let track = drive.track.saturating_sub(77);
+                drive.steps += (drive.track - track) as u32;
+                drive.track = track;
 
                 let mut interrupt_code = InterruptCode::NormalTermination;
                 let seek_end = true;
@@ -2384,7 +2576,9 @@ impl FloppyDiskController {
                 };
 
                 drive.busy = true;
-                drive.track = new_cylinder_number as usize; // TODO: what happens if NCN is out of bounds?
+                let track = new_cylinder_number as usize; // TODO: what happens if NCN is out of bounds?
+                drive.steps += drive.track.abs_diff(track) as u32;
+                drive.track = track;
 
                 let interrupt_code = InterruptCode::NormalTermination;
                 let seek_end = true;
@@ -2435,8 +2629,15 @@ impl FloppyDiskController {
         // TODO: Can we ever observe RQM cleared? We execute commands instantly.
         value |= 1 << 7;
 
-        // Data input/output
-        if matches!(self.phase, Phase::Execution | Phase::Result) {
+        // Data input/output: towards the CPU in the result phase and while a read gives its data;
+        // from the CPU while a write (or a format) takes its bytes.
+        let writing = self
+            .current_command
+            .as_ref()
+            .is_some_and(|c| c.write_len() > 0);
+        if matches!(self.phase, Phase::Result)
+            || (matches!(self.phase, Phase::Execution) && !writing)
+        {
             value |= 1 << 6;
         }
 
@@ -2958,6 +3159,116 @@ mod tests {
         .collect::<Vec<_>>();
 
         assert_eq!(result, expected_result);
+    }
+
+    fn write_sector_command(record: u8) -> Command {
+        Command::WriteData {
+            multi_track: false,
+            mode: Mode::ModifiedFrequencyModulation,
+            head: 0,
+            unit_select: 0,
+            chrn: Chrn {
+                cylinder_number: 0,
+                head_address: 0,
+                record,
+                number: 2,
+            },
+            end_of_track: record,
+            gap_length: 0x2a,
+            data_length: 0xff,
+        }
+    }
+
+    fn sector_chrn(record: u8) -> Chrn {
+        Chrn {
+            cylinder_number: 0,
+            head_address: 0,
+            record,
+            number: 2,
+        }
+    }
+
+    #[test]
+    fn test_command_write_data_writes_the_sector_and_the_image_keeps_it() {
+        let mut host = FdcHost::default();
+        host.fdc.drives[0].disk = Some(
+            DiskBuilder::new()
+                .add_track(0)
+                .with_sector(sector_chrn(0xc1), vec![0xe5; 512], 0, 0)
+                .with_sector(sector_chrn(0xc2), vec![0xe5; 512], 0, 0)
+                .build(),
+        );
+
+        host.write_command(&write_sector_command(0xc2));
+        // The FDC now takes the sector's bytes from the CPU.
+        let msr = host.wait_for_rqm();
+        assert_eq!(
+            msr & MSR_DIO,
+            0,
+            "the FDC asks to be read while it takes a sector"
+        );
+        for i in 0..512u32 {
+            host.fdc.write_byte(Register::Data as u16, i as u8);
+        }
+        let result = host.read_result(7);
+        assert_eq!(
+            result[0] & 0b1100_0000,
+            0b0100_0000,
+            "ST0: end of cylinder (no terminal count on the CPC)"
+        );
+        assert_eq!(
+            result[1] & 0b1000_0101,
+            0b1000_0000,
+            "ST1: end of cylinder, no other error"
+        );
+
+        let disk = host.fdc.drives[0].disk.as_ref().unwrap();
+        assert_eq!(disk.tracks[0].sectors[1][..4], [0, 1, 2, 3]);
+        assert_eq!(disk.tracks[0].sectors[0][0], 0xe5, "another sector changed");
+
+        // The image saved and read back holds the written sector.
+        let image = host.fdc.take_written_disk(0).expect("the disk was written");
+        assert!(
+            host.fdc.take_written_disk(0).is_none(),
+            "the write is reported once"
+        );
+        let again = dsk_file::Disk::load(image, "again.dsk".into()).unwrap();
+        assert_eq!(again.tracks[0].sectors[1][..4], [0, 1, 2, 3]);
+        assert_eq!(again.tracks[0].sector_infos[1].chrn.record, 0xc2);
+    }
+
+    #[test]
+    fn test_command_format_track_lays_out_new_sectors() {
+        let mut host = FdcHost::default();
+        host.fdc.drives[0].disk = Some(DiskBuilder::new().add_track(0).build());
+
+        let command = Command::FormatTrack {
+            mode: Mode::ModifiedFrequencyModulation,
+            head: 0,
+            unit_select: 0,
+            number: 2,
+            sector: 9,
+            gap_length: 0x52,
+            data: 0xe5,
+        };
+        host.write_command(&command);
+        for record in 0xc1..=0xc9u8 {
+            for byte in [0, 0, record, 2] {
+                host.fdc.write_byte(Register::Data as u16, byte);
+            }
+        }
+        let result = host.read_result(7);
+        assert_eq!(result[0] & 0b1100_0000, 0, "ST0: normal termination");
+
+        let track = &host.fdc.drives[0].disk.as_ref().unwrap().tracks[0];
+        assert_eq!(track.sector_infos.len(), 9);
+        assert_eq!(track.sector_infos[8].chrn.record, 0xc9);
+        assert!(
+            track
+                .sectors
+                .iter()
+                .all(|s| s.len() == 512 && s.iter().all(|b| *b == 0xe5))
+        );
     }
 
     #[test]
@@ -4283,6 +4594,51 @@ mod tests {
     }
 
     #[test]
+    fn test_command_read_id_gives_the_headers_of_the_track_in_turn() {
+        let mut host = FdcHost::default();
+        let chrn = |record| Chrn {
+            cylinder_number: 0,
+            head_address: 0,
+            record,
+            number: 2,
+        };
+        host.fdc.drives[0].disk = Some(
+            DiskBuilder::new()
+                .add_track(0)
+                .with_sector(chrn(1), Vec::new(), 0, 0)
+                .with_sector(chrn(2), Vec::new(), 0, 0)
+                .with_sector(chrn(3), Vec::new(), 0, 0)
+                .build(),
+        );
+        let command = Command::ReadId {
+            mode: Mode::ModifiedFrequencyModulation,
+            head: 0,
+            unit_select: 0,
+        };
+        // As the disk turns: 1, 2, 3, then 1 again (copy protections check this order).
+        for record in [1, 2, 3, 1] {
+            host.write_command(&command);
+            let result = host.read_result(7);
+            let expected = CommandResult::ReadId(StandardResult {
+                st0: StatusRegister0 {
+                    interrupt_code: InterruptCode::NormalTermination,
+                    ..Default::default()
+                },
+                st1: StatusRegister1 {
+                    ..Default::default()
+                },
+                st2: StatusRegister2 {
+                    ..Default::default()
+                },
+                chrn: chrn(record),
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+            assert_eq!(result, expected, "record {record}");
+        }
+    }
+
+    #[test]
     fn test_command_read_id_without_disk_fails() {
         let mut host = FdcHost::default();
 
@@ -4679,6 +5035,29 @@ mod tests {
         .collect::<Vec<_>>();
 
         assert_eq!(result, expected_result);
+    }
+
+    #[test]
+    fn test_seek_and_recalibrate_count_head_steps() {
+        let mut host = FdcHost::default();
+        host.fdc.drives[0].disk = Some(DiskBuilder::new().add_track(0).build());
+
+        let command = Command::Seek {
+            head: 0,
+            unit_select: 0,
+            new_cylinder_number: 10,
+        };
+        host.write_command(&command);
+        host.write_command(&Command::SenseInterruptStatus);
+        host.read_result(2);
+        assert_eq!(host.fdc.take_head_steps(), 10);
+        assert_eq!(host.fdc.take_head_steps(), 0);
+
+        let command = Command::Recalibrate { unit_select: 0 };
+        host.write_command(&command);
+        host.write_command(&Command::SenseInterruptStatus);
+        host.read_result(2);
+        assert_eq!(host.fdc.take_head_steps(), 10);
     }
 
     #[test]

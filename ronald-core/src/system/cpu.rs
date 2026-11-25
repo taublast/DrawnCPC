@@ -62,6 +62,14 @@ impl RegisterFile {
         self.master_clock = master_clock;
     }
 
+    /// The refresh register counts every opcode fetch in its low 7 bits; bit 7 stays as loaded.
+    /// Not a debug event: it changes on every instruction.
+    fn count_refresh(&mut self, fetches: u8) {
+        let r = self.data[9] & 0xff;
+        let r = (r & 0x80) | ((r + fetches as u16) & 0x7f);
+        self.data[9] = (self.data[9] & 0xff00) | r;
+    }
+
     fn read_byte(&self, register: &Register8) -> u8 {
         let value = match register {
             Register8::A => self.data[0] >> 8,
@@ -696,6 +704,24 @@ pub trait Cpu: Default {
         master_clock: MasterClockTick,
     ) -> (u8, bool, Option<DecodedInstruction>);
     fn request_interrupt(&mut self);
+    /// The level of the INT line: the Gate Array holds it high until the CPU acknowledges the
+    /// interrupt, or until a program clears the request.
+    fn set_interrupt_line(&mut self, high: bool);
+    /// The NOPs the next instruction runs before its port read or write happens: on the CPC an
+    /// OUT (C),r writes in its fourth NOP, an IN r,(C) reads at its end. 0 when the next step is
+    /// no port access (or an interrupt is taken first).
+    fn io_delay(&self, _memory: &impl MemRead) -> u8 {
+        0
+    }
+
+    /// Sets an 8-bit register (a debugger's register edit).
+    fn set_register8(&mut self, register: Register8, value: u8);
+
+    /// Sets a 16-bit register pair, PC and SP included (a debugger's register edit).
+    fn set_register16(&mut self, register: Register16, value: u16);
+
+    /// Sets a pair of the shadow set: AF', BC', DE' or HL' (a debugger's register edit).
+    fn set_shadow_register16(&mut self, register: Register16, value: u16);
 }
 
 #[derive(Serialize, Deserialize)]
@@ -713,6 +739,13 @@ where
     interrupt_mode: InterruptMode,
     enable_interrupt: bool,
     irq_received: bool,
+    /// Set by EI and prefix-like bytes: no interrupt is taken right after them.
+    #[serde(default)]
+    interrupt_shadow: bool,
+    /// The last instruction ends with an internal cycle the interrupt acknowledge overlaps: the
+    /// interrupt then takes 4 NOPs instead of 5.
+    #[serde(default)]
+    quick_interrupt: bool,
     master_clock: MasterClockTick,
 }
 
@@ -740,6 +773,8 @@ where
             halted: false,
             decoder: D::default(),
             interrupt_mode: InterruptMode::default(),
+            interrupt_shadow: false,
+            quick_interrupt: false,
             enable_interrupt: false,
             irq_received: false,
             master_clock: MasterClockTick::default(),
@@ -860,26 +895,36 @@ where
         if self.irq_received && self.iff1 {
             // TODO: allow non-maskable interrupts (they are not used in the CPC)?
             self.halted = false;
-            self.irq_received = false; // TODO: make requester hold interrupt until acknowledged?
+            self.irq_received = false;
+            // Taking an interrupt disables interrupts: the handler enables them again with EI.
+            self.iff1 = false;
+            self.iff2 = false;
 
-            match self.interrupt_mode {
-                InterruptMode::Mode1 => {
-                    log::trace!("Handling interrupt");
-                    self.emit_debug_event(
-                        CpuDebugEvent::CallFetched { interrupt: true },
-                        self.master_clock,
-                    );
-                    let old_pc = self.registers.read_word(&Register16::PC); // PC has already been set to next instruction
-                    let new_sp = self.registers.read_word(&Register16::SP) - 2;
-                    self.registers.write_word(&Register16::SP, new_sp);
-                    memory.write_word(new_sp as usize, old_pc);
+            log::trace!("Handling interrupt");
+            // The acknowledge is an opcode fetch too.
+            self.registers.count_refresh(1);
+            self.emit_debug_event(
+                CpuDebugEvent::CallFetched { interrupt: true },
+                self.master_clock,
+            );
+            let old_pc = self.registers.read_word(&Register16::PC); // PC has already been set to next instruction
+            let new_sp = self.registers.read_word(&Register16::SP).wrapping_sub(2);
+            self.registers.write_word(&Register16::SP, new_sp);
+            memory.write_word(new_sp as usize, old_pc);
 
-                    self.registers.write_word(&Register16::PC, 0x0038);
-
-                    // timing_in_nops += 4; // + Instruction::Rst(_).timing()
+            // Nothing drives the data bus during the CPC's interrupt acknowledge: it reads 0xFF.
+            let target = match self.interrupt_mode {
+                // Mode 0 executes the instruction on the bus: 0xFF is RST 38h, as in mode 1.
+                InterruptMode::Mode0 | InterruptMode::Mode1 => 0x0038,
+                // Mode 2 jumps through the vector table: I is the high byte, the bus the low one.
+                InterruptMode::Mode2 => {
+                    let vector = ((self.registers.read_byte(&Register8::I) as u16) << 8) | 0xff;
+                    memory.read_word(vector as usize)
                 }
-                _ => unimplemented!(),
-            }
+            };
+            self.registers.write_word(&Register16::PC, target);
+
+            // timing_in_nops += 4; // + Instruction::Rst(_).timing()
 
             true
         } else {
@@ -901,11 +946,17 @@ where
         self.master_clock = master_clock;
         self.registers.step(self.master_clock);
 
-        if self.halted {
-            if self.handle_interrupt(memory) {
-                return (4, true, None);
-            }
+        // The Z80 looks at its INT line at the end of each instruction: an interrupt raised while
+        // the previous instruction ran is taken now, before the next one (not after it).
+        let quick = std::mem::replace(&mut self.quick_interrupt, false);
+        if !std::mem::replace(&mut self.interrupt_shadow, false) && self.handle_interrupt(memory) {
+            // The acknowledge and the RST: 5 NOPs on the CPC.
+            return (if quick { 4 } else { 5 }, true, None);
+        }
 
+        if self.halted {
+            // HALT runs NOPs: one fetch each.
+            self.registers.count_refresh(1);
             return (1, false, None);
         }
 
@@ -920,6 +971,7 @@ where
         let pc = self.registers.read_word(&Register16::PC);
 
         let (instruction, next_address) = self.decoder.decode(memory, pc as usize);
+        self.registers.count_refresh(self.decoder.opcode_fetches());
 
         log::trace!("{:#06X}: {}", pc, instruction);
 
@@ -1046,14 +1098,21 @@ where
                     CpuDebugEvent::CallFetched { interrupt: false },
                     self.master_clock,
                 );
+                // A conditional CALL takes 5 NOPs when it calls, 3 when it does not, whatever
+                // its condition.
+                let conditional = !matches!(jump_test, JumpTest::Unconditional);
                 if self.check_jump(jump_test) {
                     let new_sp = self.registers.read_word(&Register16::SP) - 2;
                     self.registers.write_word(&Register16::SP, new_sp);
                     memory.write_word(new_sp as usize, next_address as u16);
                     self.registers.write_word(&Register16::PC, *address);
+                    if conditional {
+                        timing_in_nops = 5;
+                    }
                 } else {
                     self.registers
                         .write_word(&Register16::PC, next_address as u16);
+                    timing_in_nops = 3;
                 }
             }
             Instruction::Call(_, _) => {
@@ -1126,7 +1185,7 @@ where
                 if counter == 0 || value == 0 {
                     self.registers
                         .write_word(&Register16::PC, next_address as u16);
-                    timing_in_nops = 5; // not having to adjust the PC saves time
+                    timing_in_nops = 4; // the last round takes as long as CPI / CPD
                 }
             }
             Instruction::Cpi => {
@@ -1169,7 +1228,7 @@ where
                 if counter == 0 || value == 0 {
                     self.registers
                         .write_word(&Register16::PC, next_address as u16);
-                    timing_in_nops = 5; // not having to adjust the PC saves time
+                    timing_in_nops = 4; // the last round takes as long as CPI / CPD
                 }
             }
             Instruction::Cpl => {
@@ -1787,14 +1846,20 @@ where
                     CpuDebugEvent::ReturnFetched { interrupt: false },
                     self.master_clock,
                 );
+                // A conditional RET takes 4 NOPs when it returns, 2 when it does not.
+                let conditional = !matches!(jump_test, JumpTest::Unconditional);
                 if self.check_jump(jump_test) {
                     let old_sp = self.registers.read_word(&Register16::SP);
                     self.registers.write_word(&Register16::SP, old_sp + 2);
                     self.registers
                         .write_word(&Register16::PC, memory.read_word(old_sp as usize));
+                    if conditional {
+                        timing_in_nops = 4;
+                    }
                 } else {
                     self.registers
                         .write_word(&Register16::PC, next_address as u16);
+                    timing_in_nops = 2;
                 }
             }
             Instruction::Reti => {
@@ -2168,15 +2233,64 @@ where
             length: next_address - pc as usize,
         };
 
-        if !prevent_interrupt && self.handle_interrupt(memory) {
-            return (timing_in_nops + 4, true, Some(decoded_instruction));
-        }
+        // EI takes effect after the instruction that follows it.
+        self.interrupt_shadow = prevent_interrupt || self.enable_interrupt;
+        self.quick_interrupt = match &decoded_instruction.instruction {
+            Instruction::Inc(Operand::Register16(_)) | Instruction::Dec(Operand::Register16(_)) => true,
+            Instruction::Ex(Operand::RegisterIndirect(Register16::SP), _) => true,
+            Instruction::Ld(Operand::Register16(Register16::SP), Operand::Register16(_)) => true,
+            Instruction::Ld(Operand::Register8(Register8::A), Operand::Register8(Register8::I | Register8::R))
+            | Instruction::Ld(Operand::Register8(Register8::I | Register8::R), Operand::Register8(Register8::A)) => true,
+            Instruction::Ldi | Instruction::Ldd | Instruction::Ldir | Instruction::Lddr => true,
+            // Repeating (6 NOPs), not the last round.
+            Instruction::Cpir | Instruction::Cpdr => timing_in_nops == 6,
+            // A conditional RET that does not return.
+            Instruction::Ret(jump_test) => !matches!(jump_test, JumpTest::Unconditional) && timing_in_nops == 2,
+            _ => false,
+        };
 
         (timing_in_nops, false, Some(decoded_instruction))
     }
 
     fn request_interrupt(&mut self) {
         self.irq_received = true;
+    }
+
+    fn set_interrupt_line(&mut self, high: bool) {
+        self.irq_received = high;
+    }
+
+    fn io_delay(&self, memory: &impl MemRead) -> u8 {
+        if self.halted || (!self.interrupt_shadow && self.irq_received && self.iff1) {
+            return 0;
+        }
+        let pc = self.registers.read_word(&Register16::PC) as usize;
+        match memory.read_byte(pc) {
+            0xD3 => 2, // OUT (n),A writes in its third NOP
+            0xDB => 3, // IN A,(n) reads at its end
+            0xED => match memory.read_byte((pc + 1) & 0xFFFF) {
+                op @ 0x40..=0x7F if op & 0x07 == 0x00 => 4, // IN r,(C): at its end
+                op @ 0x40..=0x7F if op & 0x07 == 0x01 => 3, // OUT (C),r: in its fourth NOP
+                0xA2 | 0xAA | 0xB2 | 0xBA => 5,             // INI, IND, INIR, INDR: at the end
+                0xA3 | 0xAB | 0xB3 | 0xBB => 4,             // OUTI, OUTD, OTIR, OTDR: in the fifth
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    fn set_register8(&mut self, register: Register8, value: u8) {
+        self.registers.write_byte(&register, value);
+    }
+
+    fn set_register16(&mut self, register: Register16, value: u16) {
+        self.registers.write_word(&register, value);
+    }
+
+    fn set_shadow_register16(&mut self, register: Register16, value: u16) {
+        self.registers.swap_word(&register);
+        self.registers.write_word(&register, value);
+        self.registers.swap_word(&register);
     }
 }
 
@@ -2262,6 +2376,41 @@ mod tests {
         memory: Ram,
         bus: BlackHole,
         master_clock: MasterClock,
+    }
+
+    #[test]
+    fn the_refresh_register_counts_opcode_fetches() {
+        // NOP, NOP, RLC A (CB), LD IX,0 (DD), LD A,R (ED): 1 + 1 + 2 + 2 + 2 fetches, LD A,R
+        // reading R after its own two.
+        let program = [0x00, 0x00, 0xcb, 0x07, 0xdd, 0x21, 0x00, 0x00, 0xed, 0x5f];
+        let mut memory = Ram::from_bytes(0x10000, &program, 0x100);
+        let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0x100);
+        let mut bus = BlackHole::new();
+        let master_clock = MasterClock::default();
+        for _ in 0..5 {
+            cpu.fetch_and_execute(&mut memory, &mut bus, master_clock.current());
+        }
+        assert_eq!(cpu.registers.read_byte(&Register8::A), 8);
+        // Bit 7 stays: R loaded with &FF counts &80, &81 ...
+        cpu.registers.write_byte(&Register8::R, 0xff);
+        cpu.registers.count_refresh(2);
+        assert_eq!(cpu.registers.read_byte(&Register8::R), 0x81);
+    }
+
+    #[test]
+    fn a_debugger_sets_registers_and_the_shadow_set() {
+        let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0);
+        cpu.set_register8(Register8::A, 0x12);
+        cpu.set_register16(Register16::HL, 0x4000);
+        cpu.set_register16(Register16::PC, 0x8000);
+        cpu.set_shadow_register16(Register16::BC, 0x7f89);
+        assert_eq!(cpu.registers.read_byte(&Register8::A), 0x12);
+        assert_eq!(cpu.registers.read_word(&Register16::HL), 0x4000);
+        assert_eq!(cpu.registers.read_word(&Register16::PC), 0x8000);
+        // The main BC untouched, the shadow one set.
+        assert_eq!(cpu.registers.read_word(&Register16::BC), 0);
+        cpu.registers.swap_word(&Register16::BC);
+        assert_eq!(cpu.registers.read_word(&Register16::BC), 0x7f89);
     }
 
     impl ZexHarness {
@@ -3041,6 +3190,82 @@ mod tests {
         assert!(
             return_event_pos.unwrap() < pc_change_pos.unwrap(),
             "ReturnFetched event should come before PC change event for RETN"
+        );
+    }
+
+    fn timing_of(instruction: Instruction, zero: bool) -> u8 {
+        let mut cpu: ZilogZ80<TestDecoder> = ZilogZ80::new(0x1000);
+        cpu.decoder = TestDecoder::new(vec![instruction]);
+        cpu.registers.write_word(&Register16::SP, 0x8000);
+        cpu.set_flag(Flag::Zero, zero);
+        let mut memory = TestMemory::new(vec![]);
+        let mut bus = BlackHole::new();
+        cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default()).0
+    }
+
+    #[test]
+    fn test_conditional_call_and_ret_take_longer_when_they_jump() {
+        let call = |jump| Instruction::Call(jump, Operand::Immediate16(0x2000));
+        assert_eq!(timing_of(call(JumpTest::NonZero), false), 5);
+        assert_eq!(timing_of(call(JumpTest::NonZero), true), 3);
+        assert_eq!(timing_of(call(JumpTest::Zero), true), 5);
+        assert_eq!(timing_of(call(JumpTest::Zero), false), 3);
+        assert_eq!(timing_of(Instruction::Ret(JumpTest::NonZero), false), 4);
+        assert_eq!(timing_of(Instruction::Ret(JumpTest::NonZero), true), 2);
+        assert_eq!(timing_of(Instruction::Ret(JumpTest::Zero), true), 4);
+        assert_eq!(timing_of(Instruction::Ret(JumpTest::Zero), false), 2);
+    }
+
+    #[test]
+    fn test_an_interrupt_is_taken_between_instructions_and_disables_interrupts() {
+        let mut cpu: ZilogZ80<TestDecoder> = ZilogZ80::new(0x1000);
+        cpu.decoder = TestDecoder::new(vec![Instruction::Ei, Instruction::Nop, Instruction::Nop]);
+        cpu.registers.write_word(&Register16::SP, 0x8000);
+        cpu.interrupt_mode = InterruptMode::Mode1;
+        let mut memory = TestMemory::new(vec![]);
+        let mut bus = BlackHole::new();
+        let mut step = |cpu: &mut ZilogZ80<TestDecoder>| cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default());
+        step(&mut cpu); // EI
+        cpu.set_interrupt_line(true);
+        // EI takes effect after the next instruction: that one still runs.
+        assert_eq!(step(&mut cpu).1, false);
+        // Then the interrupt, before the next instruction: 5 NOPs, interrupts off.
+        let (nops, taken, _) = step(&mut cpu);
+        assert_eq!((nops, taken), (5, true));
+        assert_eq!(cpu.registers.read_word(&Register16::PC), 0x0038);
+        assert!(!cpu.iff1 && !cpu.iff2);
+    }
+
+    fn interrupt_target(mode: InterruptMode, memory: Vec<u8>) -> (u16, u16) {
+        let mut cpu: ZilogZ80<TestDecoder> = ZilogZ80::new(0x1000);
+        cpu.decoder = TestDecoder::new(vec![Instruction::Nop]);
+        cpu.registers.write_word(&Register16::SP, 0x8000);
+        cpu.registers.write_byte(&Register8::I, 0x12);
+        let mut memory = TestMemory::new(memory);
+        let mut bus = BlackHole::new();
+        cpu.iff1 = true;
+        cpu.interrupt_mode = mode;
+        cpu.request_interrupt();
+        cpu.fetch_and_execute(&mut memory, &mut bus, MasterClockTick::default());
+        (
+            cpu.registers.read_word(&Register16::PC),
+            cpu.registers.read_word(&Register16::SP),
+        )
+    }
+
+    #[test]
+    fn test_interrupt_mode_0_runs_rst_38_from_the_idle_bus() {
+        assert_eq!(
+            interrupt_target(InterruptMode::Mode0, vec![]),
+            (0x0038, 0x7ffe)
+        );
+    }
+
+    #[test]
+    fn test_interrupt_mode_2_jumps_through_the_vector_table() {
+        assert_eq!(
+            interrupt_target(InterruptMode::Mode2, vec![0xcd, 0xab]),
+            (0xabcd, 0x7ffe)
         );
     }
 

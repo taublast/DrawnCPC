@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::PathBuf};
 use constants::KeyDefinition;
 use debug::{Snapshottable, breakpoint::BreakpointManager, view::SystemDebugView};
 use system::bus::{StandardBus, crtc::AnyCrtController, gate_array::AnyGateArray};
-use system::cpu::ZilogZ80;
+use system::cpu::{Register8, Register16, ZilogZ80};
 use system::instruction::AlgorithmicDecoder;
 use system::memory::AnyMemory;
 use system::{AmstradCpc, SystemConfig};
@@ -96,9 +96,88 @@ impl Driver {
         self.system.disk_drives()
     }
 
+    /// Whether the floppy disk controller processed a command since the last call, e.g. for a
+    /// drive activity indicator polled once per frame.
+    pub fn take_disk_activity(&mut self) -> bool {
+        self.system.take_disk_activity()
+    }
+
+    /// Whether the disk drive motors are switched on, e.g. for a drive sound.
+    pub fn disk_motor_on(&self) -> bool {
+        self.system.disk_motor_on()
+    }
+
+    /// The disk drive head steps since the last call (a seek over 10 tracks is 10 steps), e.g.
+    /// for a drive sound polled once per frame.
+    pub fn take_head_steps(&mut self) -> u32 {
+        self.system.take_head_steps()
+    }
+
+    /// The RAM byte at `address` as the CPU's bank configuration maps it, with no ROM over it:
+    /// what a program in memory holds (a debugger's PEEK).
+    pub fn peek(&self, address: u16) -> u8 {
+        self.system.peek(address)
+    }
+
+    /// Writes `value` to RAM at `address` (a debugger's POKE).
+    pub fn poke(&mut self, address: u16, value: u8) {
+        self.system.poke(address, value);
+        // The next debug view shows the new byte.
+        self.cached_debug_view = None;
+    }
+
+    /// Sets an 8-bit register of the Z80 (a debugger's register edit; F holds the flags).
+    pub fn set_register8(&mut self, register: Register8, value: u8) {
+        self.system.set_register8(register, value);
+        self.cached_debug_view = None;
+    }
+
+    /// Sets a 16-bit register pair of the Z80, PC and SP included.
+    pub fn set_register16(&mut self, register: Register16, value: u16) {
+        self.system.set_register16(register, value);
+        self.cached_debug_view = None;
+    }
+
+    /// Sets AF', BC', DE' or HL', the Z80's shadow set.
+    pub fn set_shadow_register16(&mut self, register: Register16, value: u16) {
+        self.system.set_shadow_register16(register, value);
+        self.cached_debug_view = None;
+    }
+
     pub fn load_disk(&mut self, drive: usize, rom: Vec<u8>, path: PathBuf) {
         // TODO: Return result -> Err if slot unsuitable
         self.system.load_disk(drive, rom, path)
+    }
+
+    /// The disk in `drive` as a DSK image, when the CPC wrote to it (SAVE, a high score, a
+    /// format) since the last call: for the frontend to keep.
+    pub fn take_written_disk(&mut self, drive: usize) -> Option<Vec<u8>> {
+        self.system.take_written_disk(drive)
+    }
+
+    /// Puts a tape image (.cdt / .tzx) in the deck, at its start. It plays whenever the CPC runs
+    /// the tape motor, as if PLAY were pressed.
+    pub fn insert_tape(&mut self, cdt: &[u8]) -> Result<(), String> {
+        self.system.insert_tape(system::bus::tape::read_cdt(cdt)?);
+        Ok(())
+    }
+
+    pub fn eject_tape(&mut self) {
+        self.system.insert_tape(Vec::new());
+    }
+
+    pub fn rewind_tape(&mut self) {
+        self.system.rewind_tape();
+    }
+
+    /// How far the tape has played (0 to 1); None with no tape in the deck.
+    pub fn tape_progress(&self) -> Option<f32> {
+        self.system.tape_progress()
+    }
+
+    /// Whether the CPC runs the tape motor: the tape is playing.
+    pub fn tape_motor_on(&self) -> bool {
+        self.system.tape_motor_on()
     }
 
     pub fn get_json_snapshot(&self) -> serde_json::Result<String> {

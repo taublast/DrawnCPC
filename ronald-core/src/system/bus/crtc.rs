@@ -104,6 +104,16 @@ pub struct HitachiHd6845s {
     previous_vsync: bool,
     previous_display_enabled: bool,
     previous_address: usize,
+    /// In the frame's vertical total adjust: R5 extra scan lines after its last row.
+    #[serde(default)]
+    vertical_adjust: bool,
+    /// Decided at the start of a row's last scan line (its characters 1 and 2): the row is the
+    /// frame's last (C4 = R4). An R4 written later in that line counts for the next frame only.
+    #[serde(default)]
+    frame_end_due: bool,
+    /// R5 as read with that decision: 0 ends the frame at once, else its adjust lines follow.
+    #[serde(default)]
+    adjust_due: u8,
 }
 
 impl HitachiHd6845s {
@@ -193,21 +203,57 @@ impl CrtController for HitachiHd6845s {
         let scan_line_was = self.scan_line_counter;
         let character_row_was = self.character_row_counter;
 
-        self.horizontal_counter += 1;
-
-        if self.horizontal_counter > self.registers[Register::HorizontalTotal as usize] {
-            self.scan_line_counter += 1;
+        // As the 6845 counts: a counter is compared with its register when it ends a unit (a
+        // character, a scan line, a row), not at every step, so a register changed mid-frame takes
+        // effect at the next end, as split-screen ("rupture") code relies on.
+        let mut frame_start = false;
+        if self.horizontal_counter == self.registers[Register::HorizontalTotal as usize] {
             self.horizontal_counter = 0;
-        }
-
-        if self.scan_line_counter > self.registers[Register::MaximumRasterAddress as usize] {
-            self.character_row_counter += 1;
-            self.scan_line_counter = 0;
-        }
-
-        if self.character_row_counter > self.registers[Register::VerticalTotal as usize] {
-            // TODO: take VerticalTotalAdjust into account
-            self.character_row_counter = 0;
+            let adjust = self.registers[Register::VerticalTotalAdjust as usize] & 0x1F;
+            if self.vertical_adjust {
+                // R5 lines after the last row, then the next frame.
+                if self.scan_line_counter + 1 >= adjust {
+                    self.vertical_adjust = false;
+                    self.scan_line_counter = 0;
+                    self.character_row_counter = 0;
+                    frame_start = true;
+                } else {
+                    self.scan_line_counter += 1;
+                }
+            } else if self.scan_line_counter == self.registers[Register::MaximumRasterAddress as usize] {
+                self.scan_line_counter = 0;
+                if std::mem::replace(&mut self.frame_end_due, false) {
+                    if self.adjust_due == 0 {
+                        self.character_row_counter = 0;
+                        frame_start = true;
+                    } else {
+                        self.vertical_adjust = true;
+                        self.character_row_counter = (self.character_row_counter + 1) & 0x7F;
+                    }
+                } else {
+                    self.character_row_counter = (self.character_row_counter + 1) & 0x7F;
+                }
+            } else {
+                self.scan_line_counter = (self.scan_line_counter + 1) & 0x1F;
+            }
+        } else {
+            self.horizontal_counter = self.horizontal_counter.wrapping_add(1);
+            // Whether this line ends the frame is settled early in the line: C9 = R9 and C4 = R4
+            // at its first character, C4 = R4 and R5 again at its second.
+            if !self.vertical_adjust {
+                let at_total = self.character_row_counter == self.registers[Register::VerticalTotal as usize];
+                match self.horizontal_counter {
+                    1 => {
+                        self.frame_end_due = at_total
+                            && self.scan_line_counter == self.registers[Register::MaximumRasterAddress as usize];
+                    }
+                    2 => {
+                        self.frame_end_due &= at_total;
+                        self.adjust_due = self.registers[Register::VerticalTotalAdjust as usize] & 0x1F;
+                    }
+                    _ => {}
+                }
+            }
         }
 
         self.emit_debug_event(
@@ -222,7 +268,8 @@ impl CrtController for HitachiHd6845s {
             master_clock,
         );
 
-        if self.horizontal_counter == 0 && self.character_row_counter == 0 {
+        // The screen's start address is read once a frame, as it starts.
+        if frame_start {
             self.display_start_address =
                 ((self.registers[Register::DisplayStartAddressHigh as usize] as u16) << 8)
                     + self.registers[Register::DisplayStartAddressLow as usize] as u16;
@@ -373,5 +420,72 @@ impl CrtController for AnyCrtController {
         match self {
             AnyCrtController::HitachiHd6845s(crtc) => crtc.read_vertical_sync(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crtc(r4: u8, r5: u8) -> HitachiHd6845s {
+        let mut crtc = HitachiHd6845s::default();
+        for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 0x8e), (4, r4), (5, r5), (6, 25), (7, 127), (9, 7)] {
+            set(&mut crtc, register, value);
+        }
+        crtc
+    }
+
+    fn set(crtc: &mut HitachiHd6845s, register: u8, value: u8) {
+        crtc.write_byte(0xbc00, register);
+        crtc.write_byte(0xbd00, value);
+    }
+
+    /// Steps until the counters are back at the start of a frame; the lines it took.
+    fn frame(crtc: &mut HitachiHd6845s, mut at: impl FnMut(&mut HitachiHd6845s)) -> u32 {
+        let mut steps = 0;
+        loop {
+            at(crtc);
+            crtc.step(MasterClockTick::default());
+            steps += 1;
+            if crtc.horizontal_counter == 0 && crtc.scan_line_counter == 0 && crtc.character_row_counter == 0 {
+                return steps / 64;
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_is_r4_plus_one_rows_and_r5_lines() {
+        let mut c = crtc(4, 3);
+        assert_eq!(frame(&mut c, |_| {}), 5 * 8 + 3);
+        assert_eq!(frame(&mut c, |_| {}), 5 * 8 + 3);
+        let mut c = crtc(38, 0);
+        assert_eq!(frame(&mut c, |_| {}), 312);
+    }
+
+    #[test]
+    fn r4_written_in_the_last_line_counts_for_the_next_frame() {
+        // Split-screen code writes the next split's height early; on the last line of a split
+        // the CRTC has already decided that the split ends there.
+        let mut c = crtc(7, 0);
+        let mut written = false;
+        let lines = frame(&mut c, |c| {
+            if !written && c.character_row_counter == 7 && c.scan_line_counter == 7 && c.horizontal_counter == 30 {
+                set(c, 4, 5);
+                written = true;
+            }
+        });
+        assert_eq!(lines, 8 * 8);
+        assert_eq!(frame(&mut c, |_| {}), 6 * 8);
+    }
+
+    #[test]
+    fn r4_written_before_the_last_line_ends_the_frame_there() {
+        let mut c = crtc(15, 0);
+        let lines = frame(&mut c, |c| {
+            if c.character_row_counter == 3 && c.scan_line_counter == 6 && c.horizontal_counter == 50 {
+                set(c, 4, 3);
+            }
+        });
+        assert_eq!(lines, 4 * 8);
     }
 }
