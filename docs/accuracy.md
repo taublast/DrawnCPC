@@ -1,7 +1,8 @@
 # DrawnCPC accuracy
 
-Measured on 2026-11-26, DrawnCPC `drawnui` at commit 9922e61 (core with the `core/accuracy-harness`
-and `core/ssm` test support). Measurements only: no core change was made for these results.
+Measured on 2026-11-26. Z80 and Plustest: DrawnCPC `drawnui` at commit 9922e61. Shaker: commit 76ef324,
+with the CRTC counted as the chip counts (`core/crtc0-counters`); the first Shaker run, before that
+work, matched 96 of 472 screens.
 
 ## Summary
 
@@ -17,7 +18,7 @@ and `core/ssm` test support). Measurements only: no core change was made for the
 | Z80 Full Test, CPC build | z80test on the CPC itself | 62 of 138 match |
 | Plustest (Richard Wilson), instruction timing | every opcode's length in NOPs | all match except ED 77, ED 7F |
 | Plustest, interrupt wait states | the interrupt's timing after each opcode | all match except ED 46, 4E, 5E, 66, 6E, 7E, 77, 7F |
-| Shaker 2.7, CRTC 0 | video chips (CRTC, Gate Array), against real-CPC photos | 17 of 51 tests match on every screen, 5 more with small differences; 96 of 472 screens match, 60 more are close |
+| Shaker 2.7, CRTC 0 | video chips (CRTC, Gate Array), against real-CPC photos | 19 of 51 tests match on every screen, 6 more with small differences; 139 of 472 screens match, 103 more are close |
 
 Shaker identifies the CRTC of DrawnCPC as type 0 (its own detection), so the CRTC 0 photos are the
 reference. The core has a single CRTC model; the CRTC type setting does not change it yet.
@@ -55,43 +56,45 @@ Shaker run headless from its own CSL scripts (`ronald-drawnui/src/shaker.rs`): e
 sends saves the CPC frame at that moment. Each screen is compared with AMSpiriT-lite 1.15's capture
 of the same code (the portal's emulator closest to the real machine; both are mapped to the CPC's
 27 colours and aligned): match = 99 % of pixels or more, close = 93 % or more. Screens that are not a
-match also go on side-by-side sheets with the real-CPC photo for a human eye. 48 screens of module E
-were not captured: its tests do not reach the SSM code its script waits for.
+match also go on side-by-side sheets with the real-CPC photo for a human eye. Screens not captured:
+module E's tests do not reach the SSM code its script waits for, and AI's screens are missed because
+its key arrives while the test before it (AE, the Gate Array's mode change, still differing) runs;
+run alone, AI's first screen matches.
 
 | Test | Name | Match | Close | Differ | Not captured | Verdict |
 |---|---|---|---|---|---|---|
 | A1 | UPDATE VRAM VS CRTC/GA | 5/5 | 0 | 0 | 0 | pass |
-| A2 | SKEWDISP ON R0 RUPTURE | 0/5 | 1 | 4 | 0 | differs |
-| A3 | CRTC RVMB | 0/44 | 0 | 44 | 0 | fails |
+| A2 | SKEWDISP ON R0 RUPTURE | 0/5 | 4 | 1 | 0 | differs |
+| A3 | CRTC RVMB | 0/44 | 28 | 16 | 0 | differs |
 | A4 | UPDATE CRTC R0 TIMING | 1/1 | 0 | 0 | 0 | pass |
-| A5 | R13 UPDATE IN 4 USEC SCREENS | 0/5 | 0 | 5 | 0 | fails |
-| A6 | R13 UPDATE IN 2 USEC SCREENS | 0/5 | 0 | 4 | 1 | fails |
+| A5 | R13 UPDATE IN 4 USEC SCREENS | 0/5 | 5 | 0 | 0 | pass, small differences |
+| A6 | R13 UPDATE IN 2 USEC SCREENS | 0/5 | 4 | 0 | 1 | differs |
 | A7 | R13 UPDATE IN 1 USEC SCREENS | 0/5 | 0 | 5 | 0 | fails |
 | A8 | GATE ARRAY PIXELISATION | 1/1 | 0 | 0 | 0 | pass |
 | A9 | GATE ARRAY INKERISATION | 0/3 | 3 | 0 | 0 | pass, small differences |
 | AE | GATE ARRAY MODERISATION | 0/1 | 0 | 1 | 0 | fails |
-| AI | VSYNC CONDITIONS | 5/5 | 0 | 0 | 0 | pass |
-| AO | R1 STORIES | 0/9 | 4 | 5 | 0 | differs |
-| AP | R6 STORIES | 4/12 | 2 | 6 | 0 | differs |
+| AI | VSYNC CONDITIONS | 0/5 | 0 | 0 | 5 | fails |
+| AO | R1 STORIES | 6/9 | 1 | 2 | 0 | differs |
+| AP | R6 STORIES | 12/12 | 0 | 0 | 0 | pass |
 | AR | MODE UPD > HSYNC DELAY | 0/6 | 0 | 6 | 0 | fails |
 | AT | R2 UPD DURING & AFTER HSYNC | 0/6 | 0 | 6 | 0 | fails |
-| AU | R4 & R9 CHECKINGS | 0/1 | 1 | 0 | 0 | pass, small differences |
+| AU | R4 & R9 CHECKINGS | 1/1 | 0 | 0 | 0 | pass |
 | AY | R3 UPD DURING HSYNC | 0/8 | 0 | 8 | 0 | fails |
-| B0 | VERTICAL SCROLLING SUB-PIXEL 8,16,32,64,128 | 4/5 | 1 | 0 | 0 | pass, small differences |
+| B0 | VERTICAL SCROLLING SUB-PIXEL 8,16,32,64,128 | 5/5 | 0 | 0 | 0 | pass |
 | B1 | INTERLACE C4/C9 COUNTERS | 24/92 | 7 | 15 | 46 | differs |
-| B4 | FIND C0 MIN (CRTC 2 NOT EXCLUSIVE) | 0/9 | 0 | 9 | 0 | fails |
+| B4 | FIND C0 MIN (CRTC 2 NOT EXCLUSIVE) | 0/9 | 8 | 1 | 0 | differs |
 | B5 | CRTC 2 : RLAL | 0/2 | 0 | 2 | 0 | fails |
 | B6 | CRTC 1 : BUG OUTI R0 | 1/1 | 0 | 0 | 0 | pass |
-| B7 | CRTC 0 : BUG OVF C4 | 0/25 | 8 | 17 | 0 | differs |
+| B7 | CRTC 0 : BUG OVF C4 | 0/25 | 7 | 18 | 0 | differs |
 | B9 | INTERLACE IVM DELAYS | 4/4 | 0 | 0 | 0 | pass |
-| BCAPS | RVNI LTD (NON INVISIBLE VERTICAL RUPTURE) | 0/5 | 0 | 5 | 0 | fails |
-| BCOPY | CRTC 1 : RFD R5 OTHER TESTS | 4/5 | 0 | 1 | 0 | differs |
+| BCAPS | RVNI LTD (NON INVISIBLE VERTICAL RUPTURE) | 0/5 | 4 | 1 | 0 | differs |
+| BCOPY | CRTC 1 : RFD R5 OTHER TESTS | 4/5 | 1 | 0 | 0 | pass, small differences |
 | BF0 | BOUNGA! | 0/1 | 0 | 1 | 0 | fails |
-| BI | R3 JIT | 0/8 | 0 | 8 | 0 | fails |
-| BP | ANALYZER : FIRST TRY TO STAB ON R0=0 | 0/8 | 0 | 8 | 0 | fails |
+| BI | R3 JIT | 1/8 | 0 | 7 | 0 | differs |
+| BP | ANALYZER : FIRST TRY TO STAB ON R0=0 | 0/8 | 8 | 0 | 0 | pass, small differences |
 | BR | INTERRUPT DELAY FROM R2 (SHAKER KILLER) | 5/6 | 0 | 1 | 0 | differs |
 | BRETURN | R5 STORIES | 0/30 | 9 | 21 | 0 | differs |
-| BU | CRTC 0 : R0 = 0 | 0/19 | 0 | 19 | 0 | fails |
+| BU | CRTC 0 : R0 = 0 | 12/19 | 0 | 7 | 0 | differs |
 | C5 | CRTC 0/2 : PARITY CHECK SELECT | 1/1 | 0 | 0 | 0 | pass |
 | CE | ADD LINE R5 ON LAST LINE | 1/1 | 0 | 0 | 0 | pass |
 | CP | ADD LINE R8 | 1/1 | 0 | 0 | 0 | pass |
@@ -102,8 +105,8 @@ were not captured: its tests do not reach the SSM code its script waits for.
 | CO | INTERLACE VSYNC NIGHTMARE | 0/8 | 8 | 0 | 0 | pass, small differences |
 | DI | SHAKER KILLER 2 | 6/7 | 1 | 0 | 0 | pass, small differences |
 | DR | VSYNC TORTURE (LOCK MECHANISM) | 1/1 | 0 | 0 | 0 | pass |
-| DT | VSYNC GATE ARRAY | 9/25 | 6 | 10 | 0 | differs |
-| DH | HSYNC GATE ARRAY | 0/10 | 8 | 2 | 0 | differs |
+| DT | VSYNC GATE ARRAY | 24/25 | 0 | 1 | 0 | differs |
+| DH | HSYNC GATE ARRAY | 4/10 | 4 | 2 | 0 | differs |
 | D1 | CSYNC4 VS 2 X CSYNC2 | 1/2 | 0 | 1 | 0 | differs |
 | D2 | CSYNC NOT RELATED TO R2.JIT | 2/2 | 0 | 0 | 0 | pass |
 | D3 | 2XCSYNC RELATIVE | 0/44 | 0 | 44 | 0 | fails |
@@ -114,18 +117,21 @@ were not captured: its tests do not reach the SSM code its script waits for.
 
 ## Fix list, worst first
 
-1. **CRTC: register changes inside a frame.** R0 rupture and very short lines (A2, A3, B4, BP, BU),
-   R12 / R13 updates every 1 to 4 µs (A5 to A7), R1 and R6 (AO, AP), R2 and R3 during HSYNC (AT, AY,
-   BI), R5 vertical adjust (BRETURN), the C4 overflow of CRTC 0 (B7), vertical rupture (BCAPS) and
-   interlace (B1, CO). These are the tricks of modern demos; most of the Shaker differences are here.
-2. **Gate Array and monitor sync.** Mode and ink changes against HSYNC (AR, AE, A9), the Gate Array's
-   VSYNC and HSYNC (DT, DH), C-SYNC and the monitor's response (D3, D4, D7: the picture's bend and
-   position on screen).
+1. **CRTC: what is left after the rework.** Interlace (B1, CO); C4 stepping at C0 = 2 when R0 = 1
+   (B7); 1 µs frames with R13 changes (A7); the C9 order when R9 changes during the vertical adjust
+   (BRETURN); R0 = 1 lines (A3, close). Done: the pointer, DISPEN with R1, R6 and skew, HSYNC and VSYNC
+   counted with R3, the VSYNC protection, the C0 = 0, 1, 2 states, R0 = 0 and 1, R2 / R3 written in
+   time, the half character of border.
+2. **Gate Array and monitor sync.** Mode and ink changes against HSYNC (AR, AE, A9), the C-HSYNC the
+   monitor locks to (its 2 µs delay, R3l under 6 moving the picture half a character), R2 changes
+   per line and C-SYNC (D3, D4, D7, AT, AY, BI: the picture's bend and position on screen). Done: the
+   Gate Array's own 26-line VSYNC (DT 24 of 25).
 3. **Z80, documented flags.** BIT n flags; P/V of LD A,I and LD A,R.
 4. **Z80 timing.** Interrupt response after IM n; ED 77 and ED 7F take 2 NOPs.
 5. **Z80, undocumented flag bits 5 and 3.**
 6. **Z80 internals.** MEMPTR and Q.
-7. **CRTC types.** The CRTC type setting picks no model; types 1, 2, 3 and 4 behave as type 0.
+7. **CRTC types.** The CRTC type setting picks no model; types 1, 2, 3 and 4 behave as type 0 (now
+   a faithful type 0).
 8. **Shaker module E** stops sending its sync code on DrawnCPC (48 screens): to look at.
 
 ## Run it again
