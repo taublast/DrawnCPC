@@ -722,6 +722,10 @@ pub trait Cpu: Default {
 
     /// Sets a pair of the shadow set: AF', BC', DE' or HL' (a debugger's register edit).
     fn set_shadow_register16(&mut self, register: Register16, value: u16);
+    /// The SSM codes (ScreenShot Management, see `ZilogZ80::ssm_codes`) met since the last call.
+    fn take_ssm_codes(&mut self) -> Vec<u16> {
+        Vec::new()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -747,6 +751,13 @@ where
     #[serde(default)]
     quick_interrupt: bool,
     master_clock: MasterClockTick,
+    /// SSM (ScreenShot Management, a test programs' standard from Shakerland): `ED ll ED hh`, two
+    /// opcodes the Z80 does not use one after the other, asks an emulator for a screenshot coded
+    /// `hhll`. The low byte waits here for the next instruction; any other instruction drops it.
+    #[serde(skip)]
+    ssm_low: Option<u8>,
+    #[serde(skip)]
+    ssm_codes: Vec<u16>,
 }
 
 impl<D> Default for ZilogZ80<D>
@@ -778,6 +789,8 @@ where
             enable_interrupt: false,
             irq_received: false,
             master_clock: MasterClockTick::default(),
+            ssm_low: None,
+            ssm_codes: Vec::new(),
         };
 
         cpu.reset();
@@ -976,6 +989,18 @@ where
         log::trace!("{:#06X}: {}", pc, instruction);
 
         let mut timing_in_nops = instruction.timing();
+
+        // An unused ED opcode: half of an SSM request, or its second half.
+        match &instruction {
+            Instruction::Defw(Operand::Immediate16(word)) if word & 0xff == 0xed => {
+                let opcode = (word >> 8) as u8;
+                match self.ssm_low.take() {
+                    Some(low) => self.ssm_codes.push(u16::from_le_bytes([low, opcode])),
+                    None => self.ssm_low = Some(opcode),
+                }
+            }
+            _ => self.ssm_low = None,
+        }
 
         match &instruction {
             Instruction::Adc(destination, source) => {
@@ -2302,6 +2327,10 @@ where
         self.registers.write_word(&register, value);
         self.registers.swap_word(&register);
     }
+
+    fn take_ssm_codes(&mut self) -> Vec<u16> {
+        std::mem::take(&mut self.ssm_codes)
+    }
 }
 
 impl<D> Snapshottable for ZilogZ80<D>
@@ -2645,6 +2674,23 @@ mod tests {
         let rom = include_bytes!("../../tests/roms/zexdoc.rom");
         let mut harness = ZexHarness::new(rom);
         assert_eq!(harness.emulate(), 67);
+    }
+
+    #[test]
+    fn an_ssm_request_is_two_unused_ed_opcodes_in_a_row() {
+        // ED 3F, NOP (drops it), ED 3E, ED 3D: code &3D3E. Then ED 00 ED 00: code 0.
+        let program = [
+            0xed, 0x3f, 0x00, 0xed, 0x3e, 0xed, 0x3d, 0xed, 0x00, 0xed, 0x00,
+        ];
+        let mut memory = Ram::from_bytes(0x10000, &program, 0x100);
+        let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0x100);
+        let mut bus = BlackHole::new();
+        let master_clock = MasterClock::default();
+        for _ in 0..6 {
+            cpu.fetch_and_execute(&mut memory, &mut bus, master_clock.current());
+        }
+        assert_eq!(cpu.take_ssm_codes(), [0x3d3e, 0x0000]);
+        assert!(cpu.take_ssm_codes().is_empty());
     }
 
     #[test]

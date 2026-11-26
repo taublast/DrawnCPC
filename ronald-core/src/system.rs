@@ -51,6 +51,11 @@ where
     M: MemRead + MemWrite + MemManage,
     B: Bus,
 {
+    /// The SSM codes (ScreenShot Management) the program asked for since the last call.
+    pub fn take_ssm_codes(&mut self) -> Vec<u16> {
+        self.cpu.take_ssm_codes()
+    }
+
     pub fn emulate(&mut self, video: &mut impl VideoSink, audio: &mut impl AudioSink) -> u8 {
         // A port access happens late in its instruction: the machine runs on until then.
         let io_delay = self.cpu.io_delay(&self.memory);

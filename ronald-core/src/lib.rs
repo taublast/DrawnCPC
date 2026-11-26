@@ -196,6 +196,13 @@ impl Driver {
         todo!()
     }
 
+    /// The SSM codes the program asked for since the last call: `ED ll ED hh` in its code, the
+    /// ScreenShot Management standard of Shakerland's test programs (code `hhll`), for a test
+    /// harness to take the screen at that moment.
+    pub fn take_ssm_codes(&mut self) -> Vec<u16> {
+        self.system.take_ssm_codes()
+    }
+
     pub fn debug_view(&mut self) -> &SystemDebugView {
         if self.cached_debug_view.is_none() {
             self.cached_debug_view = Some(self.system.debug_view());
