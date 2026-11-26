@@ -22,6 +22,10 @@ const PIXELS_PER_WRITE: usize = 16;
 /// picture as on the real monitor.
 const HSYNC_X: usize = 46 * PIXELS_PER_WRITE;
 
+/// The monitor locks to the middle of the Gate Array's C-HSYNC pulse, which starts 2 µs into the
+/// CRTC's HSYNC: with the usual pulse (4 µs) that is 4 µs after HSYNC's start.
+const C_HSYNC_MIDDLE_X: usize = HSYNC_X + 4 * PIXELS_PER_WRITE;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Screen {
@@ -54,8 +58,10 @@ impl Screen {
         let y = position / VIRTUAL_BUFFER_WIDTH;
 
         if y >= BORDER_HEIGHT && x < SCREEN_BUFFER_WIDTH {
+            // A line locked half a character off writes its last pixels short of the row's end.
+            let count = PIXELS_PER_WRITE.min(SCREEN_BUFFER_WIDTH - x);
             let start = ((y - BORDER_HEIGHT) * SCREEN_BUFFER_WIDTH + x) * 4;
-            let end = start + PIXELS_PER_WRITE * 4;
+            let end = start + count * 4;
             for (pixel, color) in self.buffer[start..end]
                 .as_chunks_mut::<4>()
                 .0
@@ -76,19 +82,32 @@ impl Screen {
         self.width_counter += PIXELS_PER_WRITE;
 
         if self.width_counter >= VIRTUAL_BUFFER_WIDTH {
-            debug_assert_eq!(self.width_counter, VIRTUAL_BUFFER_WIDTH);
             self.gun_position += VIRTUAL_BUFFER_WIDTH;
-            self.width_counter = 0;
+            self.width_counter -= VIRTUAL_BUFFER_WIDTH;
         }
 
         if self.gun_position >= FRAME_LENGTH {
-            debug_assert_eq!(self.gun_position, FRAME_LENGTH);
-            self.gun_position = 0;
+            // A line locked half a character off keeps its remainder in both counts.
+            self.gun_position -= FRAME_LENGTH;
             self.waiting_for_vsync = true;
         }
     }
 
-    /// HSYNC starts: the line continues from where the monitor puts the start of HSYNC.
+    /// The Gate Array's C-HSYNC pulse ended, `half_us` half microseconds long (4 µs: 8): the
+    /// monitor locks the line to the pulse's middle, `half_us / 2` half microseconds ago, so a
+    /// shorter pulse (CRTC R3 under 6) moves the picture right by half a character a step.
+    pub fn c_hsync_end(&mut self, half_us: usize) {
+        let x = C_HSYNC_MIDDLE_X + half_us * PIXELS_PER_WRITE / 4;
+        if self.waiting_for_vsync || self.width_counter == x {
+            return;
+        }
+        self.gun_position = self.gun_position - self.width_counter + x;
+        self.width_counter = x;
+    }
+
+    /// HSYNC starts: the line continues from where the monitor puts the start of HSYNC (the usual
+    /// 4 µs C-HSYNC, for tests).
+    #[cfg(test)]
     pub fn horizontal_sync(&mut self) {
         if self.waiting_for_vsync || self.width_counter == HSYNC_X {
             return;
@@ -145,6 +164,36 @@ mod tests {
         // HSYNC 6 characters earlier: the picture moves 6 characters (96 pixels) right.
         let early = white_in_row_20(40);
         assert_eq!(early[0], default[0] + 96);
+    }
+
+    /// Like `white_in_row_20`, the monitor locked at the end of a C-HSYNC of `hsync` µs of HSYNC
+    /// starting at character 46.
+    fn white_in_row_20_locked(hsync: usize) -> Vec<usize> {
+        let mut screen = Screen::default();
+        screen.trigger_vsync(&mut NullVideo);
+        for _line in 0..60 {
+            for char in 0..64 {
+                if char == 46 + hsync.min(6) {
+                    screen.c_hsync_end((hsync.min(6) - 2) * 2);
+                }
+                screen.write(&[if char == 0 { 11 } else { 20 }; 16]);
+            }
+        }
+        let row = &screen.buffer[20 * ROW_LENGTH..21 * ROW_LENGTH];
+        let white = HARDWARE_COLORS[11];
+        (0..SCREEN_BUFFER_WIDTH)
+            .filter(|x| row[x * 4..x * 4 + 4] == white)
+            .collect()
+    }
+
+    #[test]
+    fn a_shorter_c_hsync_moves_the_picture_half_a_character_right() {
+        let usual = white_in_row_20_locked(14);
+        assert_eq!(usual, white_in_row_20(46), "a 4 µs C-HSYNC puts the picture where HSYNC did");
+        let five = white_in_row_20_locked(5);
+        assert_eq!(five[0], usual[0] + 8);
+        let four = white_in_row_20_locked(4);
+        assert_eq!(four[0], usual[0] + 16);
     }
 
     #[test]

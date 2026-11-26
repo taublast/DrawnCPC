@@ -48,6 +48,15 @@ pub struct Amstrad40007 {
     ga_vsync: bool,
     #[serde(default)]
     ga_vsync_hsyncs: u8,
+    /// The microseconds of the CRTC's HSYNC so far (the Gate Array's HSYNC-GA count).
+    #[serde(default)]
+    hsync_us: u8,
+    /// This HSYNC's C-HSYNC has gone to the monitor.
+    #[serde(default)]
+    c_hsync_sent: bool,
+    /// Microseconds since the last HSYNC started, whether it still runs or not.
+    #[serde(default)]
+    since_hsync: u8,
 }
 
 impl Amstrad40007 {
@@ -85,9 +94,11 @@ impl Amstrad40007 {
         generate_interrupt
     }
 
-    fn update_screen_mode(&mut self, crtc: &impl crtc::CrtController) {
-        if !self.hsync_active
-            && crtc.read_horizontal_sync()
+    /// A mode written takes effect on the 3rd µs from an HSYNC's start, when that HSYNC lasted 2 µs
+    /// or more (a 2 µs HSYNC has ended by then).
+    fn update_screen_mode(&mut self, _crtc: &impl crtc::CrtController) {
+        if self.since_hsync == 3
+            && self.hsync_us >= 2
             && let Some(requested) = self.requested_screen_mode.take()
         {
             let was = self.current_screen_mode;
@@ -101,6 +112,29 @@ impl Amstrad40007 {
                 },
                 self.master_clock,
             );
+        }
+    }
+
+    /// Counts the HSYNC's microseconds; when its C-HSYNC ends (the CRTC's HSYNC ends, or 6 µs in),
+    /// the monitor locks to it: the pulse runs from the 3rd µs to that end, none when the HSYNC is
+    /// 2 µs or shorter.
+    fn update_hsync(&mut self, crtc: &impl crtc::CrtController, screen: &mut screen::Screen) {
+        if crtc.read_horizontal_sync() {
+            if !self.hsync_active {
+                self.hsync_us = 0;
+                self.c_hsync_sent = false;
+                self.since_hsync = 0;
+            }
+            self.hsync_us = self.hsync_us.saturating_add(1);
+        }
+        self.since_hsync = self.since_hsync.saturating_add(1);
+        let ended = (self.hsync_active && !crtc.read_horizontal_sync()) || self.hsync_us == 7;
+        if ended && !self.c_hsync_sent {
+            self.c_hsync_sent = true;
+            let length = if crtc.read_horizontal_sync() { 6 } else { self.hsync_us.min(6) as usize };
+            if length > 2 {
+                screen.c_hsync_end((length - 2) * 2);
+            }
         }
     }
 
@@ -126,10 +160,6 @@ impl Amstrad40007 {
     ) {
         if !self.vsync_active && crtc.read_vertical_sync() {
             screen.trigger_vsync(video);
-        }
-
-        if !self.hsync_active && crtc.read_horizontal_sync() {
-            screen.horizontal_sync();
         }
 
         if crtc.read_horizontal_sync() || self.ga_vsync {
@@ -287,6 +317,7 @@ impl GateArray for Amstrad40007 {
         if self.update_interrupt_counter(crtc) {
             self.interrupt_pending = true;
         }
+        self.update_hsync(crtc, screen);
         self.update_screen_mode(crtc);
         self.update_ga_vsync(crtc);
         self.write_to_screen(crtc, memory, screen, video);
