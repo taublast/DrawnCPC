@@ -2239,6 +2239,9 @@ where
 }
 
 #[cfg(test)]
+mod z80_suites;
+
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
