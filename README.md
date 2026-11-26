@@ -169,5 +169,6 @@ The emulation core is based on Ronald by Marc Dominik Migge, under the MIT licen
 and reworked for DrawnCPC. Sound comes
 from the [psg](https://github.com/thedjinn/psg-rs) crate. The .YM tune player is
 [ST-Sound](https://github.com/arnaud-carre/StSound) by Arnaud Carré, under the MIT license
-(`ronald-drawnui/third_party/StSound`). Amstrad allows the CPC ROMs to be shipped with
-emulators.
+(`ronald-drawnui/third_party/StSound`). The CRTC is emulated from the technical information of
+the "Amstrad CPC CRTC Compendium" by Longshot (Logon System), CC BY-NC-ND. Amstrad allows the CPC
+ROMs to be shipped with emulators.
