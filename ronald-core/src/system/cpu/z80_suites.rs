@@ -210,6 +210,10 @@ fn z80_suites_z80test() {
     files(&folder, "tap", &mut taps);
     for tap in taps {
         let name = tap.file_stem().unwrap().to_string_lossy().into_owned();
+        // z80ccfscr draws CCF's flags on the screen forever: a picture for the eye, no result.
+        if name == "z80ccfscr" {
+            continue;
+        }
         let start = std::time::Instant::now();
         let text = z80test(&std::fs::read(&tap).unwrap());
         println!("\n{name}: {:.0} s", start.elapsed().as_secs_f64());
