@@ -51,6 +51,11 @@ where
     M: MemRead + MemWrite + MemManage,
     B: Bus,
 {
+    /// The SSM codes (ScreenShot Management) the program asked for since the last call.
+    pub fn take_ssm_codes(&mut self) -> Vec<u16> {
+        self.cpu.take_ssm_codes()
+    }
+
     pub fn emulate(&mut self, video: &mut impl VideoSink, audio: &mut impl AudioSink) -> u8 {
         let (cycles, interrupt_acknowledged, executed_instruction) = self.cpu.fetch_and_execute(
             &mut self.memory,
