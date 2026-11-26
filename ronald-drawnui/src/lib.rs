@@ -35,7 +35,7 @@ use std::path::PathBuf;
 use drawnui::prelude::*;
 use drawnui::skia::{AlphaType, ColorType, Data, ImageInfo, images};
 use ronald_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
-use ronald_core::system::SystemConfig;
+use ronald_core::system::{CrtcType, SystemConfig};
 use ronald_core::system::memory::RomSlot;
 use drawnui_audio::Audio;
 use ronald_core::{Driver, VideoSink};
@@ -73,9 +73,15 @@ const LED_LIT: u32 = 0xFFFF3B2E;
 const TEXT_DIM: u32 = 0xFF9AA1B5;
 const BAR_HEIGHT: f32 = 48.0;
 
-/// The 6128 of the model in use (`typing::model`): its OS and BASIC ROMs, AMSDOS.
+thread_local! {
+    /// The CRTC type the settings chose.
+    static CRTC: std::cell::Cell<CrtcType> = const { std::cell::Cell::new(CrtcType::Type0) };
+}
+
+/// The 6128 of the model in use (`typing::model`): its OS and BASIC ROMs, AMSDOS; the chosen CRTC.
 fn config() -> SystemConfig {
     let mut config = SystemConfig::default();
+    config.crtc = CRTC.get();
     let (os, basic) = typing::model().roms();
     config.roms.insert(RomSlot::Lower, os.to_vec());
     config.roms.insert(RomSlot::Upper(0), basic.to_vec());
@@ -210,6 +216,7 @@ impl App {
         // The CPC model comes first: it picks the ROMs and the keyboard.
         let keymap = keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt")));
         typing::set_model(keymap.model);
+        CRTC.set(keymap.crtc);
         let mut app = App {
             driver: Driver::with_config(config()),
             video: Video::default(),
@@ -437,6 +444,17 @@ impl App {
         }
         self.keymap.set_model(model);
         typing::set_model(model);
+        self.release_all();
+        self.reset();
+    }
+
+    /// Another CRTC chip, from a reset.
+    fn set_crtc(&mut self, crtc: CrtcType) {
+        if self.keymap.crtc == crtc {
+            return;
+        }
+        self.keymap.set_crtc(crtc);
+        CRTC.set(crtc);
         self.release_all();
         self.reset();
     }

@@ -11,6 +11,7 @@ use crate::keys::KEYS;
 use crate::menu::BUTTON_HOVER;
 use crate::tools::{self, ACCENT, BUTTON, SELECTED};
 use crate::typing::Model;
+use ronald_core::system::CrtcType;
 use crate::App;
 
 const TEXT: u32 = 0xFFE7EAF3;
@@ -431,6 +432,19 @@ fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
         )
         .into(),
         note("The French 6128 has its own ROMs: an AZERTY keyboard and its accented letters (é, è, à, ù, ç). Changing the model restarts the CPC.").into(),
+        choice_row(
+            "CRTC type",
+            [
+                ("0 (HD6845S, UM6845)", CrtcType::Type0),
+                ("1 (UM6845R)", CrtcType::Type1),
+                ("2 (MC6845)", CrtcType::Type2),
+                ("4 (AMS40226)", CrtcType::Type4),
+            ],
+            |app| app.keymap.crtc,
+            |app, crtc| app.set_crtc(crtc),
+        )
+        .into(),
+        note("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.").into(),
         choice_row(
             "PC keys go by",
             [("What they type", false), ("Where they sit", true)],

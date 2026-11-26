@@ -333,7 +333,8 @@ fn the_joystick_moves_with_the_arrows_and_keys_can_be_reassigned() {
 #[test]
 fn f10_takes_the_keyboard_to_the_menus_and_copy_sits_on_alt() {
     use crate::settings::KeySetting;
-    let mut h = host(1280, 800);
+    // Tall enough that the Keyboard page shows the COPY key's row without scrolling.
+    let mut h = host(1280, 1000);
     // COPY on Left Alt by default.
     h.ui.key(KeyKind::Down, "AltLeft", "", Modifiers { alt: true, ..Default::default() }, false);
     run_ms(&mut h, 40.0);

@@ -118,14 +118,16 @@ register.
 CRTC 1 scripts run with CRTC type set to 1: 98 of 465 screens match and 129 more are close, against
 92 and 102 when the same scripts run on type 0. 163 screens are not captured: those tests wait for
 behaviour type 1 does not model yet (interlace on type 1 among them). Per-test results are in
-`per-test-crtc1.csv` of the run folder. Types 2 and 4 are compared once their AMSpiriT-lite
-references are in.
+`per-test-crtc1.csv` of the run folder. The CRTC type is picked in Settings > Keyboard > CRTC type.
 
-## Next steps, most screens first
+## Limitations
 
-1. **CRTC types 1, 2 and 4, what they still lack.** Interlace (19.4 to 19.8 of the Compendium), the
+What the emulation does not cover yet, most Shaker screens first. Games and demos run without them;
+each can be added later if a program needs it.
+
+1. **CRTC types 1, 2 and 4.** Interlace (19.4 to 19.8 of the Compendium), the
    R1 > R0 pointer freeze, CRTC 2's ghost VSYNC and last-line evaluation on R4 / R9 writes, CRTC 3 and
-   4's status registers R10 / R11; then their Shaker comparison (types 2 and 4).
+   4's status registers R10 / R11. Types 2 and 4 are not compared with Shaker yet.
 2. **Monitor sync, last screens.** Two C-HSYNCs a line (D3: 24 of 44 close), R2 moving from line to
    line (D7), the 1-pixel scroll of D6.
 3. **Gate Array pixel timing.** Exact pixel where an ink or a mode change lands (A9, AE, AR).
