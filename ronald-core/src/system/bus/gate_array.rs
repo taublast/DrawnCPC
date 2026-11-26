@@ -57,6 +57,9 @@ pub struct Amstrad40007 {
     /// Microseconds since the last HSYNC started, whether it still runs or not.
     #[serde(default)]
     since_hsync: u8,
+    /// The mode before the one applied in this microsecond: its first 5 pixels keep it.
+    #[serde(default)]
+    mode_switch_from: Option<u8>,
 }
 
 impl Amstrad40007 {
@@ -96,13 +99,17 @@ impl Amstrad40007 {
 
     /// A mode written takes effect on the 3rd µs from an HSYNC's start, when that HSYNC lasted 2 µs
     /// or more (a 2 µs HSYNC has ended by then).
-    fn update_screen_mode(&mut self, _crtc: &impl crtc::CrtController) {
+    /// An HSYNC of 2 µs, or one still on in its 3rd µs: one cut by R3.JIT in its 2nd µs changes
+    /// nothing. The new mode starts at the 6th pixel of that microsecond.
+    fn update_screen_mode(&mut self, crtc: &impl crtc::CrtController) {
+        self.mode_switch_from = None;
         if self.since_hsync == 3
-            && self.hsync_us >= 2
+            && (self.hsync_us >= 3 || (self.hsync_us == 2 && !crtc.read_hsync_cut()))
             && let Some(requested) = self.requested_screen_mode.take()
         {
             let was = self.current_screen_mode;
             self.current_screen_mode = requested;
+            self.mode_switch_from = Some(was);
             log::trace!("New screen mode: {}", self.current_screen_mode);
             self.emit_debug_event(
                 GateArrayDebugEvent::ScreenModeChanged {
@@ -180,11 +187,29 @@ impl Amstrad40007 {
         // does its gun arithmetic once per gate array step.
         let mut colors = [0; 16];
         memory.force_base_ram_read(true);
-        for offset in 0..2 {
-            let address = crtc.read_address() + offset;
-            let packed = memory.read_byte(address) as usize;
+        let mut packed = [0; 2];
+        for (offset, byte) in packed.iter_mut().enumerate() {
+            *byte = memory.read_byte(crtc.read_address() + offset) as usize;
+        }
+        memory.force_base_ram_read(false);
+        self.decode(self.current_screen_mode, packed, &mut colors);
+        if let Some(was) = self.mode_switch_from {
+            let mut old = [0; 16];
+            self.decode(was, packed, &mut old);
+            colors[..5].copy_from_slice(&old[..5]);
+        }
+        if crtc.read_half_border() {
+            colors[8..].fill(self.pen_colors[0x10]);
+        }
+
+        screen.write(&colors);
+    }
+
+    /// The two bytes of a microsecond as 16 pixels in `mode`.
+    fn decode(&self, mode: u8, packed: [usize; 2], colors: &mut [u8; 16]) {
+        for (offset, &packed) in packed.iter().enumerate() {
             let colors = &mut colors[offset * 8..][..8];
-            match self.current_screen_mode {
+            match mode {
                 0 => {
                     for (index, color) in colors.iter_mut().enumerate() {
                         *color = self.pen_colors[MODE0_PEN_LUT[packed][index / 4] as usize];
@@ -209,12 +234,6 @@ impl Amstrad40007 {
                 }
             }
         }
-        memory.force_base_ram_read(false);
-        if crtc.read_half_border() {
-            colors[8..].fill(self.pen_colors[0x10]);
-        }
-
-        screen.write(&colors);
     }
 }
 

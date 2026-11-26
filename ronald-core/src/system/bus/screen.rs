@@ -120,9 +120,13 @@ impl Screen {
         if step == 0 {
             return;
         }
-        let new = (at + step).clamp(0, width - 1);
-        self.gun_position = (self.gun_position as isize - at + new) as usize;
-        self.width_counter = new as usize;
+        // A pull past the line's start or end makes that line longer or shorter (a scan line
+        // takes two rows of the buffer: crossing one skips the doubled row too).
+        let new = at + step;
+        let rows = if new < 0 { -width } else if new >= width { width } else { 0 };
+        let gun = (self.gun_position as isize + step + rows).max(0);
+        self.gun_position = gun as usize;
+        self.width_counter = new.rem_euclid(width) as usize;
     }
 
     /// HSYNC starts: the line continues from where the monitor puts the start of HSYNC (the usual
