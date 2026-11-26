@@ -182,6 +182,36 @@ pub struct HitachiHd6845s {
     /// This character's second half is border.
     #[serde(default)]
     half_border: bool,
+    /// The frame's parity (odd = true); ParityR6 the next frame's, set when C4 reaches R6;
+    /// ParityC9 bit 0 of C9 as interlace video mode shows it.
+    #[serde(default)]
+    parity_frame: bool,
+    #[serde(default)]
+    parity_r6: bool,
+    #[serde(default)]
+    parity_c9: bool,
+    /// This line counts C9 in interlace video mode (R8 = 3 when the line started).
+    #[serde(default)]
+    ivm_line: bool,
+    /// The frame's extra interlace line.
+    #[serde(default)]
+    extra_line: bool,
+    /// A VSYNC of an even interlaced frame waits for C0 = R0 / 2; one started there ends there.
+    #[serde(default)]
+    mid_vsync_due: bool,
+    #[serde(default)]
+    vsync_half: bool,
+    #[serde(default)]
+    vsync_end_due: bool,
+    /// C0 met R0 = 1 on a row's last line (C9 = R9): if R0 grows, C4 steps at C0 = 2 and C9
+    /// goes on counting instead of going back to 0.
+    #[serde(default)]
+    c4_step_due: bool,
+    #[serde(default)]
+    c9_goes_on: bool,
+    /// The adjust that step opened runs until C9 meets R5 (through 31 when R5 = 0).
+    #[serde(default)]
+    adjust_to_r5: bool,
 }
 
 impl HitachiHd6845s {
@@ -264,8 +294,48 @@ impl HitachiHd6845s {
     }
 
     fn last_line(&self) -> bool {
-        self.character_row_counter == self.register(Register::VerticalTotal)
-            && self.scan_line_counter == self.register(Register::MaximumRasterAddress)
+        self.character_row_counter == self.register(Register::VerticalTotal) && self.row_end()
+    }
+
+    /// R8 = 1 or 3: interlace sync (extra line, mid-line VSYNC); 3: interlace video mode.
+    fn interlace(&self) -> bool {
+        self.register(Register::InterlaceAndSkew) & 1 != 0
+    }
+
+    fn ivm(&self) -> bool {
+        self.register(Register::InterlaceAndSkew) & 3 == 3
+    }
+
+    /// C9 as the display sees it: in interlace video mode doubled, bit 0 the parity (5 bits).
+    fn shown_scan_line(&self) -> u8 {
+        if self.ivm_line {
+            ((self.scan_line_counter << 1) | self.parity_c9 as u8) & 0x1f
+        } else {
+            self.scan_line_counter
+        }
+    }
+
+    /// C9 = R9, the row's last line. The line R8 goes to 3 compares C9 with "R9 or ParityFrame";
+    /// in interlace video mode the doubled C9 meets R9 plus the line parity it ends on; the line
+    /// R8 goes back to 0, the doubled C9 meets R9 alone.
+    fn row_end(&self) -> bool {
+        let r9 = self.register(Register::MaximumRasterAddress);
+        match (self.ivm_line, self.ivm()) {
+            (false, false) => self.scan_line_counter == r9,
+            (false, true) => self.scan_line_counter == r9 | self.parity_frame as u8,
+            (true, false) => self.shown_scan_line() == r9,
+            (true, true) => {
+                self.shown_scan_line() == (r9 + (self.parity_c9 as u8 ^ (r9 & 1))) & 0x1f
+            }
+        }
+    }
+
+    /// A row starts (C9 back to 0): with R9 odd, interlace video mode alternates the line parity
+    /// from row to row.
+    fn row_start(&mut self) {
+        if self.register(Register::MaximumRasterAddress) & 1 != 0 {
+            self.parity_c9 = (self.character_row_counter & 1 != 0) ^ self.parity_frame;
+        }
     }
 
     /// A line starts (C0 back to 0): C4 and C9 take what the line before decided, the pointer
@@ -273,33 +343,45 @@ impl HitachiHd6845s {
     fn line_start(&mut self) {
         let r4 = self.register(Register::VerticalTotal);
         let r5 = self.register(Register::VerticalTotalAdjust);
-        let r9 = self.register(Register::MaximumRasterAddress);
         let row_was = self.character_row_counter;
+        let row_end = self.row_end();
+        // C0 reached 1 on the line that ends: with R0 = 0 every counter, C3h included, stands still.
+        let counted = self.scan_line_managed;
         let mut frame_start = false;
+        let was_extra = std::mem::take(&mut self.extra_line);
 
-        if self.scan_line_managed {
+        self.c4_step_due = false;
+        if was_extra {
+            frame_start = true;
+        } else if std::mem::take(&mut self.c9_goes_on) {
+            self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
+        } else if self.scan_line_managed {
             if self.vertical_adjust {
-                if !self.adjust_stepped && row_was == r4 && self.scan_line_counter == r9 {
+                if !self.adjust_stepped && row_was == r4 && row_end {
                     // The adjust's one C4 step, on its first line.
                     self.scan_line_counter = 0;
                     self.character_row_counter = (row_was + 1) & 0x7f;
                     self.adjust_stepped = true;
+                    self.row_start();
                 } else {
                     self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
                 }
-                if self.adjust_lines > 0 && (self.scan_line_counter == r5 || r5 == 0) {
+                if self.adjust_lines > 0
+                    && (self.scan_line_counter == r5 || (r5 == 0 && !self.adjust_to_r5))
+                {
                     frame_start = true;
                 }
                 self.adjust_lines = self.adjust_lines.saturating_add(1);
             } else if self.frame_end_due {
                 frame_start = true;
-            } else if self.scan_line_counter == r9 {
+            } else if row_end {
                 self.scan_line_counter = 0;
                 self.character_row_counter = (row_was + 1) & 0x7f;
+                self.row_start();
             } else {
                 self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
             }
-        } else if self.frame_end_due || self.scan_line_counter == r9 {
+        } else if self.frame_end_due || row_end {
             // C0 never reached 1 (R0 = 0): C9 stays; C4 makes the step that was armed, once.
             if self.frame_end_due {
                 frame_start = true;
@@ -310,14 +392,25 @@ impl HitachiHd6845s {
         }
         self.frame_end_due = false;
         self.scan_line_managed = false;
+        self.ivm_line = self.ivm();
+
+        // Interlace adds a line to the frame that reached R6 on an even parity (ParityR6 odd).
+        if frame_start && !was_extra && self.interlace() && self.parity_r6 {
+            self.extra_line = true;
+            frame_start = false;
+            self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
+        }
 
         if frame_start {
+            self.parity_frame = self.parity_r6;
+            self.parity_c9 = self.parity_frame;
             self.character_row_counter = 0;
             self.scan_line_counter = 0;
             self.vertical_adjust = false;
             self.adjust_armed = false;
             self.adjust_stepped = false;
             self.adjust_lines = 0;
+            self.adjust_to_r5 = false;
             self.vertical_border = false;
             self.display_start_address =
                 ((self.register(Register::DisplayStartAddressHigh) as u16 & 0x3f) << 8)
@@ -340,19 +433,35 @@ impl HitachiHd6845s {
         if self.vsync {
             if std::mem::take(&mut self.vsync_mid_line) {
                 self.vsync_lines = 0;
-            } else {
+            } else if counted {
                 self.vsync_lines = (self.vsync_lines + 1) & 0x0f;
                 if self.vsync_lines == self.register(Register::HorizontalAndVerticalSyncWidths) >> 4
                 {
-                    self.vsync = false;
-                    self.vsync_blocked = !std::mem::take(&mut self.vsync_rearm);
+                    if self.vsync_half {
+                        // Started half a line in: it ends half a line in.
+                        self.vsync_end_due = true;
+                    } else {
+                        self.end_vsync();
+                    }
                 }
             }
         }
-        if !self.vsync && equal && !self.vsync_blocked && self.vsync_allowed {
-            self.vsync = true;
-            self.vsync_lines = 0;
+        // In interlace video mode with R9 odd, a VSYNC on an odd row waits for its line 2 when the
+        // row starts on line 0 (the even and odd frames then sync alike).
+        let held = self.ivm_line
+            && self.register(Register::MaximumRasterAddress) & 1 != 0
+            && self.character_row_counter & 1 != 0
+            && self.shown_scan_line() == 0;
+        if !self.vsync && equal && !self.vsync_blocked && self.vsync_allowed && !held {
             self.vsync_blocked = true;
+            if self.interlace() && !self.parity_frame {
+                // The even frame's VSYNC starts in the middle of the line.
+                self.mid_vsync_due = true;
+            } else {
+                self.vsync = true;
+                self.vsync_lines = 0;
+                self.vsync_half = false;
+            }
         }
         self.vsync_allowed = false;
 
@@ -363,8 +472,23 @@ impl HitachiHd6845s {
         }
     }
 
+    fn end_vsync(&mut self) {
+        self.vsync = false;
+        self.vsync_end_due = false;
+        self.vsync_blocked = !std::mem::take(&mut self.vsync_rearm);
+    }
+
     /// The character the counters reach: the compares this position makes.
     fn at_character(&mut self) {
+        if self.horizontal_counter == self.register(Register::HorizontalTotal) / 2 {
+            if std::mem::take(&mut self.mid_vsync_due) {
+                self.vsync = true;
+                self.vsync_lines = 0;
+                self.vsync_half = true;
+            } else if self.vsync_end_due {
+                self.end_vsync();
+            }
+        }
         match self.horizontal_counter {
             1 => {
                 self.scan_line_managed = true;
@@ -380,9 +504,22 @@ impl HitachiHd6845s {
                         self.adjust_armed = last;
                     }
                 }
+                self.c4_step_due =
+                    self.register(Register::HorizontalTotal) == 1 && self.row_end();
             }
             2 => {
                 self.vsync_allowed = true;
+                if std::mem::take(&mut self.c4_step_due) {
+                    // R0 grew after C0 met R0 = 1 on C9 = R9: C4 steps now; on the frame's last
+                    // line the adjust goes on from C9, elsewhere C9 just counts on.
+                    self.character_row_counter = (self.character_row_counter + 1) & 0x7f;
+                    if self.vertical_adjust {
+                        self.adjust_stepped = true;
+                        self.adjust_to_r5 = true;
+                    } else {
+                        self.c9_goes_on = true;
+                    }
+                }
                 if std::mem::take(&mut self.adjust_armed) {
                     if self.register(Register::VerticalTotalAdjust) > 0 {
                         self.vertical_adjust = true;
@@ -411,11 +548,12 @@ impl HitachiHd6845s {
         if self.horizontal_counter == self.register(Register::HorizontalDisplayed) {
             self.horizontal_display = false;
             self.r1_reached = true;
-            if self.scan_line_counter == self.register(Register::MaximumRasterAddress) {
+            if self.row_end() {
                 self.display_start_address = self.address;
             }
         }
         if self.character_row_counter == self.register(Register::VerticalDisplayed) {
+            self.parity_r6 = !self.parity_frame;
             let first_line = self.character_row_counter == 0 && self.scan_line_counter == 0;
             if !first_line || !self.horizontal_display {
                 self.vertical_border = true;
@@ -574,7 +712,7 @@ impl CrtController for HitachiHd6845s {
     fn read_address(&self) -> usize {
         let vma = self.address as usize;
         ((vma & 0x3000) << 2)
-            | (((self.scan_line_counter & 0b111) as usize) << 11)
+            | (((self.shown_scan_line() & 0b111) as usize) << 11)
             | ((vma & 0x3ff) << 1)
     }
 
@@ -711,6 +849,83 @@ mod tests {
                 return steps / 64;
             }
         }
+    }
+
+    /// (C4, C9, C9 as shown) at the start of each of the next `count` lines.
+    fn lines(crtc: &mut HitachiHd6845s, count: usize, mut at: impl FnMut(&mut HitachiHd6845s)) -> Vec<(u8, u8, u8)> {
+        let mut seen = Vec::new();
+        while seen.len() < count {
+            at(crtc);
+            crtc.step(MasterClockTick::default());
+            if crtc.horizontal_counter == 0 {
+                seen.push((crtc.character_row_counter, crtc.scan_line_counter, crtc.shown_scan_line()));
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn r8_going_to_3_mid_row_overflows_c9_as_the_compendium_shows() {
+        // Compendium 19.8.1: R9 = 6, R8 = 3 written on C9 = 3 of an even frame.
+        let mut c = crtc(4, 0);
+        set(&mut c, 9, 6);
+        frame(&mut c, |_| {});
+        let mut written = false;
+        let seen = lines(&mut c, 23, |c| {
+            if !written && c.scan_line_counter == 3 && c.horizontal_counter == 10 {
+                set(c, 8, 3);
+                written = true;
+            }
+        });
+        let shown: Vec<u8> = seen[3..21].iter().map(|l| l.2).collect();
+        assert_eq!(shown, [8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 0, 2, 4, 6, 0, 2]);
+        assert_eq!((seen[18].0, seen[18].1), (0, 19));
+        assert_eq!((seen[19].0, seen[19].1), (1, 0));
+    }
+
+    #[test]
+    fn interlace_video_mode_with_r9_odd_alternates_row_parity() {
+        // R9 = 7 on an even frame: 5 even lines on row 0, 4 odd lines on row 1.
+        let mut c = crtc(4, 0);
+        set(&mut c, 8, 3);
+        frame(&mut c, |_| {});
+        let seen = lines(&mut c, 9, |_| {});
+        let shown: Vec<(u8, u8)> = seen.iter().map(|l| (l.0, l.2)).collect();
+        assert_eq!(shown, [(0, 2), (0, 4), (0, 6), (0, 8), (1, 1), (1, 3), (1, 5), (1, 7), (2, 0)]);
+    }
+
+    #[test]
+    fn interlace_adds_a_line_to_the_even_frame() {
+        let mut c = crtc(4, 0);
+        set(&mut c, 6, 2);
+        set(&mut c, 8, 1);
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            frames.push(frame(&mut c, |_| {}));
+        }
+        assert!(frames.contains(&41) && frames.contains(&40), "{frames:?}");
+        assert_ne!(frames[2], frames[3]);
+    }
+
+    #[test]
+    fn r0_grown_after_c0_met_r0_1_on_c9_r9_steps_c4_and_c9_goes_on() {
+        // Compendium 13.7.2: on C9 = R9 = 7, C0 = 0 and 1 with R0 = 1, then R0 = 63: C4 steps at
+        // C0 = 2 and C9 counts on to 8.
+        let mut c = crtc(10, 0);
+        frame(&mut c, |_| {});
+        let mut stage = 0;
+        let seen = lines(&mut c, 17, |c| {
+            if stage == 0 && c.character_row_counter == 1 && c.scan_line_counter == 7 && c.horizontal_counter == 0 {
+                set(c, 0, 1);
+                stage = 1;
+            } else if stage == 1 && c.horizontal_counter == 1 {
+                set(c, 0, 63);
+                stage = 2;
+            }
+        });
+        let rows: Vec<(u8, u8)> = seen.iter().map(|l| (l.0, l.1)).collect();
+        assert_eq!(&rows[14..17], &[(1, 7), (2, 8), (2, 9)]);
+        assert_eq!(c.character_row_counter, 2);
     }
 
     #[test]
