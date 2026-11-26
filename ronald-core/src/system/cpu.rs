@@ -975,8 +975,9 @@ where
         // the previous instruction ran is taken now, before the next one (not after it).
         let quick = std::mem::replace(&mut self.quick_interrupt, false);
         if !std::mem::replace(&mut self.interrupt_shadow, false) && self.handle_interrupt(memory) {
-            // The acknowledge and the RST: 5 NOPs on the CPC.
-            return (if quick { 4 } else { 5 }, true, None);
+            // The acknowledge and the RST: 5 NOPs on the CPC; the jump through IM 2's vector table, 7.
+            let nops = if matches!(self.interrupt_mode, InterruptMode::Mode2) { 7 } else { 5 };
+            return (if quick { nops - 1 } else { nops }, true, None);
         }
 
         if self.halted {
