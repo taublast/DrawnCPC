@@ -1179,8 +1179,8 @@ impl AlgorithmicDecoder {
                 ),
                 4 => Instruction::Rrd,
                 5 => Instruction::Rld,
-                6 => Instruction::Nop,
-                7 => Instruction::Nop,
+                // ED 77 and ED 7F do nothing, in 2 NOPs as every unused ED opcode.
+                6 | 7 => Instruction::Defw(Operand::Immediate16(u16::from_le_bytes([0xed, opcode]))),
                 _ => unreachable!(),
             },
             (2, _, _) => match opcode_z {
