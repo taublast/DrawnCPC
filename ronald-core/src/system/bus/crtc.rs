@@ -226,8 +226,16 @@ impl HitachiHd6845s {
             self.master_clock,
         );
 
-        if self.selected_register == Register::VerticalSyncPosition as usize {
-            self.r7_written();
+        match self.selected_register {
+            // R2.JIT: R2 written with C0 still starts the HSYNC in this character.
+            2 if !self.hsync && self.horizontal_counter == value => {
+                self.horizontal_sync_width_counter = 0;
+                self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0;
+            }
+            // R3.JIT: R3l written with the HSYNC's count ends it here.
+            3 if self.hsync && self.horizontal_sync_width_counter == value & 0x0f => self.hsync = false,
+            7 => self.r7_written(),
+            _ => {}
         }
     }
 
