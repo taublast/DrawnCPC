@@ -1,19 +1,20 @@
-"""Downloads Shakerland's CRTC 0 references one file at a time, 2.5 s apart: the real-CPC photo
-and AMSpiriT-lite's capture of every subtest. Skips files already there.
-python fetch_photos.py <shaker folder>"""
+"""Downloads Shakerland's references for one CRTC type one file at a time, 2.5 s apart: the
+real-CPC photo and AMSpiriT-lite's capture of every subtest. Skips files already there.
+python fetch_photos.py <shaker folder> [crtc type, default 0]"""
 import json, os, sys, time, urllib.request
 
 root = sys.argv[1]
+crtc = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 tests = json.load(open(os.path.join(root, 'portal', 'tests.json'), encoding='utf-8'))
 sources = [('photos', 'cpc/CPC'), ('lite', 'amspirit/lite-1.15')]
 done = missing = 0
 for test in tests:
     for sub in test['subtests']:
-        if 0 not in sub.get('crtcs', []):
+        if crtc not in sub.get('crtcs', []):
             continue
-        parts = [test['id'], 'CRTC0'] + ([sub['subfolder']] if sub.get('subfolder') else []) + [sub['subTest']]
+        parts = [test['id'], f'CRTC{crtc}'] + ([sub['subfolder']] if sub.get('subfolder') else []) + [sub['subTest']]
         for folder, arch in sources:
-            out = os.path.join(root, folder, 'crtc0', f"{sub['hex']}.webp")
+            out = os.path.join(root, folder, f'crtc{crtc}', f"{sub['hex']}.webp")
             if os.path.exists(out):
                 continue
             os.makedirs(os.path.dirname(out), exist_ok=True)
