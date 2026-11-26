@@ -758,6 +758,15 @@ where
     ssm_low: Option<u8>,
     #[serde(skip)]
     ssm_codes: Vec<u16>,
+    /// MEMPTR (WZ), the internal address register (see `flags.rs`).
+    #[serde(default)]
+    memptr: u16,
+    /// Q: the F the last instruction left when it changed the flags, else 0 (SCF and CCF read it).
+    #[serde(default)]
+    q: u8,
+    /// The byte the last IN r,(C) read (IN (C) keeps only its flags).
+    #[serde(default)]
+    last_in: u8,
 }
 
 impl<D> Default for ZilogZ80<D>
@@ -791,6 +800,9 @@ where
             master_clock: MasterClockTick::default(),
             ssm_low: None,
             ssm_codes: Vec::new(),
+            memptr: 0,
+            q: 0,
+            last_in: 0,
         };
 
         cpu.reset();
@@ -989,6 +1001,7 @@ where
         log::trace!("{:#06X}: {}", pc, instruction);
 
         let mut timing_in_nops = instruction.timing();
+        let before = self.before();
 
         // An unused ED opcode: half of an SSM request, or its second half.
         match &instruction {
@@ -1420,6 +1433,7 @@ where
                 let port = self.registers.read_word(&Register16::BC);
 
                 let value = bus.read_byte(port);
+                self.last_in = value;
                 // ED 70, IN (C) (decoded with (HL) in the register's place): only the flags
                 // change, as on the Z80.
                 if let Operand::Register8(destination) = destination {
@@ -2252,6 +2266,8 @@ where
             }
         }
 
+        self.complete(&instruction, &before, memory);
+
         let decoded_instruction = DecodedInstruction {
             address: pc,
             instruction,
@@ -2390,6 +2406,8 @@ where
     const SOURCE: DebugSource = DebugSource::Cpu;
     type Event = CpuDebugEvent;
 }
+
+mod flags;
 
 #[cfg(test)]
 mod z80_suites;

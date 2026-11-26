@@ -23,9 +23,10 @@ use crate::{
 struct NoBus {}
 
 impl Bus for NoBus {
-    /// Port &FE answers as a Spectrum with no key down and the MIC bit at 0 (z80test checks it).
+    /// Even ports answer as a Spectrum's ULA with no key down and the MIC bit at 0 (z80test reads
+    /// them), odd ones float.
     fn read_byte(&mut self, port: u16) -> u8 {
-        if port & 0xff == 0xfe { 0xbf } else { 0xff }
+        if port & 1 == 0 { 0xbf } else { 0xff }
     }
 
     fn write_byte(&mut self, _memory: &mut impl MemManage, _port: u16, _value: u8) {}
