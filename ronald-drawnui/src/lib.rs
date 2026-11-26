@@ -27,6 +27,8 @@ mod ym;
 mod zip;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod shaker;
 
 use std::path::PathBuf;
 
