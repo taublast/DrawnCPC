@@ -872,3 +872,27 @@ fn disk_screenshot() {
     run_ms(&mut h, seconds * 1000.0);
     shot(&mut h, "disk_screenshot");
 }
+
+/// SHOT_BASIC=<file of BASIC lines> SHOT_SIZE=<w>x<h> SHOT_SECONDS=<n>: types the lines (the last one
+/// usually RUN) with the drawn keyboard shown, and saves the screen after n seconds to DRAWNCPC_SHOTS.
+#[test]
+#[ignore = "makes pictures for the README and the site"]
+fn basic_screenshot() {
+    let Ok(file) = std::env::var("SHOT_BASIC") else { return };
+    let (w, h_) = std::env::var("SHOT_SIZE").ok().and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((1280, 800));
+    let seconds: f64 = std::env::var("SHOT_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(10.0);
+    let mut h = host(w, h_);
+    if !h.ui.state.keymap.shown {
+        let button = h.ui.state.keyboard_button;
+        click(&mut h, button);
+        run_ms(&mut h, 200.0);
+    }
+    for line in std::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+        h.ui.state.typer.type_line(line);
+        while !h.ui.state.typer.is_idle() {
+            run_ms(&mut h, 200.0);
+        }
+    }
+    run_ms(&mut h, seconds * 1000.0);
+    shot(&mut h, "basic_screenshot");
+}
