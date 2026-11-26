@@ -14,6 +14,8 @@ based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge and rewor
   command that starts a disk, as WinAPE's autorun does. A disk of music with no program of its own
   starts the program that plays it (Soundtrakker 128 for its songs, The Soundtrakker Player for
   compiled tunes), then goes back in the drive for it to read.
+* **Split-mode and modern overscan tricks.** The reworked core runs split screens (CRTC
+  "rupture"), overscan and the other screen tricks of modern CPC demos.
 * **Finds software for you.** File → From Internet… is a catalogue of thousands of CPC titles, with
   search, a filter per source, and the same title from several places grouped into one card:
   * the Internet Archive's CPC library,
@@ -133,8 +135,8 @@ DrawnCPC's core started from Ronald and has been reworked to run CPC software as
 * **Z80:** interrupts in modes 0, 1 and 2, sampled and answered with the CPC's timing (the bus waits,
   the shorter response after some instructions), port reads and writes at the right moment, the
   refresh register, and instructions Ronald did not decode (JP (IX), JP (IY), LD SP,IX, LD SP,IY).
-* **CRTC (6845):** frames counted as the chip does, so split-screen ("rupture") code shows as on the
-  CPC; the picture locks to HSYNC as a monitor does.
+* **CRTC (6845):** frames counted as the chip does, so split-mode ("rupture") and overscan code shows
+  as on the CPC; the picture locks to HSYNC as a monitor does.
 * **Gate Array:** its interrupt counter and acknowledge as on the CPC.
 * **Sound:** the CPC's AY-3-8912 (not a YM2149), with its register reads and port writes.
 * **PPI:** the control port's bit set / reset mode.
