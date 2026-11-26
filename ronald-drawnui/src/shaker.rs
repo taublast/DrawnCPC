@@ -45,6 +45,8 @@ struct Run {
     /// Sync codes (0000, FFxx) the program sent since the last `wait_ssm`: one sent while a key was
     /// held still ends the wait that follows.
     sync_codes: Vec<u16>,
+    /// Module B's R9 base was set for its scripts.
+    base_set: bool,
 }
 
 impl Run {
@@ -133,8 +135,10 @@ impl Run {
                         },
                     }
                 }
+                // A letter names its key: CSL types it without Shift (Shaker's menus ignore
+                // Shift + letter).
                 c => {
-                    if let Some((k, shift)) = crate::typing::key_of(c) {
+                    if let Some((k, shift)) = crate::typing::key_of(c.to_ascii_lowercase()) {
                         if shift {
                             keys.push("Shift");
                         }
@@ -178,7 +182,10 @@ impl Run {
             let quoted = || rest.trim_matches(|c| c == '\'' || c == '"' || c == '‘' || c == '’').to_string();
             match command {
                 "csl_version" | "crtc_select" | "cpc_model" | "gate_array" | "memory_exp" => {}
-                "reset" => self.driver = Driver::with_config(config()),
+                "reset" => {
+                    self.driver = Driver::with_config(config());
+                    self.base_set = false;
+                }
                 "wait" => {
                     self.emulate(rest.parse().unwrap_or(0.0), None);
                 }
@@ -203,6 +210,11 @@ impl Run {
                     let text = quoted();
                     // A key typed at Shaker's menu picks a test; spaces go to its next screen.
                     let pick = text.trim();
+                    // Shaker 2.7's module B starts with R9 base 06; its scripts, written for 2.6,
+                    // expect 07 (X steps it up) before the first test.
+                    if self.module == 'B' && pick == "1" && !std::mem::replace(&mut self.base_set, true) {
+                        self.type_text("x");
+                    }
                     if !pick.is_empty() && pick != " " && !pick.contains("RUN") {
                         let key = if pick == "\\(COP)" { "COPY".to_string() } else { pick.to_uppercase() };
                         self.test = Some(format!("{}{key}", self.module));
@@ -298,6 +310,7 @@ fn shaker() {
             log: Vec::new(),
             shot_name: String::new(),
             sync_codes: Vec::new(),
+            base_set: false,
         };
         let start = std::time::Instant::now();
         run.script(&format!("SHAKER-{script}"));
@@ -326,6 +339,7 @@ fn csl() {
         log: Vec::new(),
         shot_name: String::new(),
         sync_codes: Vec::new(),
+        base_set: false,
     };
     let name = file.file_stem().unwrap().to_string_lossy().into_owned();
     let start = std::time::Instant::now();
