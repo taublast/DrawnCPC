@@ -1,8 +1,8 @@
 # DrawnCPC accuracy
 
-Measured on 2026-11-26. Z80 and Plustest: DrawnCPC `drawnui` at commit 9922e61. Shaker: commit 76ef324,
-with the CRTC counted as the chip counts (`core/crtc0-counters`); the first Shaker run, before that
-work, matched 96 of 472 screens.
+Measured on 2026-11-26. Z80 and Plustest: DrawnCPC `drawnui` at commit 9922e61. Shaker: commit 4360c37,
+with the CRTC counted as the chip counts (`core/crtc0-counters`) and the Gate Array's sync to the
+monitor (`core/ga-monitor-sync`); the first Shaker run, before that work, matched 96 of 472 screens.
 
 ## Summary
 
@@ -18,7 +18,7 @@ work, matched 96 of 472 screens.
 | Z80 Full Test, CPC build | z80test on the CPC itself | 62 of 138 match |
 | Plustest (Richard Wilson), instruction timing | every opcode's length in NOPs | all match except ED 77, ED 7F |
 | Plustest, interrupt wait states | the interrupt's timing after each opcode | all match except ED 46, 4E, 5E, 66, 6E, 7E, 77, 7F |
-| Shaker 2.7, CRTC 0 | video chips (CRTC, Gate Array), against real-CPC photos | 19 of 51 tests match on every screen, 6 more with small differences; 139 of 472 screens match, 103 more are close |
+| Shaker 2.7, CRTC 0 | video chips (CRTC, Gate Array), against real-CPC photos | 18 of 51 tests match on every screen, 7 more with small differences; 138 of 472 screens match, 111 more are close |
 
 Shaker identifies the CRTC of DrawnCPC as type 0 (its own detection), so the CRTC 0 photos are the
 reference. The core has a single CRTC model; the CRTC type setting does not change it yet.
@@ -90,7 +90,7 @@ run alone, AI's first screen matches.
 | BCAPS | RVNI LTD (NON INVISIBLE VERTICAL RUPTURE) | 0/5 | 4 | 1 | 0 | differs |
 | BCOPY | CRTC 1 : RFD R5 OTHER TESTS | 4/5 | 1 | 0 | 0 | pass, small differences |
 | BF0 | BOUNGA! | 0/1 | 0 | 1 | 0 | fails |
-| BI | R3 JIT | 1/8 | 0 | 7 | 0 | differs |
+| BI | R3 JIT | 1/8 | 4 | 3 | 0 | differs |
 | BP | ANALYZER : FIRST TRY TO STAB ON R0=0 | 0/8 | 8 | 0 | 0 | pass, small differences |
 | BR | INTERRUPT DELAY FROM R2 (SHAKER KILLER) | 5/6 | 0 | 1 | 0 | differs |
 | BRETURN | R5 STORIES | 0/30 | 9 | 21 | 0 | differs |
@@ -106,12 +106,12 @@ run alone, AI's first screen matches.
 | DI | SHAKER KILLER 2 | 6/7 | 1 | 0 | 0 | pass, small differences |
 | DR | VSYNC TORTURE (LOCK MECHANISM) | 1/1 | 0 | 0 | 0 | pass |
 | DT | VSYNC GATE ARRAY | 24/25 | 0 | 1 | 0 | differs |
-| DH | HSYNC GATE ARRAY | 4/10 | 4 | 2 | 0 | differs |
+| DH | HSYNC GATE ARRAY | 4/10 | 5 | 1 | 0 | differs |
 | D1 | CSYNC4 VS 2 X CSYNC2 | 1/2 | 0 | 1 | 0 | differs |
 | D2 | CSYNC NOT RELATED TO R2.JIT | 2/2 | 0 | 0 | 0 | pass |
-| D3 | 2XCSYNC RELATIVE | 0/44 | 0 | 44 | 0 | fails |
+| D3 | 2XCSYNC RELATIVE | 0/44 | 2 | 42 | 0 | differs |
 | D4 | CSYNC MULTIPLES | 0/2 | 0 | 1 | 1 | fails |
-| D6 | HARDWARE SCROLL 1 PIXEL MODE 1/0 (NO BUFFERING) | 2/2 | 0 | 0 | 0 | pass |
+| D6 | HARDWARE SCROLL 1 PIXEL MODE 1/0 (NO BUFFERING) | 1/2 | 1 | 0 | 0 | pass, small differences |
 | D7 | R2 OSCILLATION STORY | 0/10 | 1 | 9 | 0 | differs |
 | D8 | NO HSYNC FOR XX LINES | 6/6 | 0 | 0 | 0 | pass |
 
@@ -122,10 +122,13 @@ run alone, AI's first screen matches.
    (BRETURN); R0 = 1 lines (A3, close). Done: the pointer, DISPEN with R1, R6 and skew, HSYNC and VSYNC
    counted with R3, the VSYNC protection, the C0 = 0, 1, 2 states, R0 = 0 and 1, R2 / R3 written in
    time, the half character of border.
-2. **Gate Array and monitor sync.** Mode and ink changes against HSYNC (AR, AE, A9), the C-HSYNC the
-   monitor locks to (its 2 µs delay, R3l under 6 moving the picture half a character), R2 changes
-   per line and C-SYNC (D3, D4, D7, AT, AY, BI: the picture's bend and position on screen). Done: the
-   Gate Array's own 26-line VSYNC (DT 24 of 25).
+2. **Gate Array and monitor sync: what is left.** A monitor that follows the sync gradually, as its
+   oscillator does, rather than locking each line at once (the picture's bend when R2 moves from line
+   to line: D3, D7, AT, AY); C-HSYNC finer than half a character (R3.JIT's quarter µs, the 1-pixel
+   scroll of D6); the exact pixel where an ink or a mode change lands (A9, AE, AR). Done: the Gate
+   Array's own 26-line VSYNC (DT 24 of 25); the monitor locked to the middle of C-HSYNC, so an HSYNC
+   under 6 µs moves the picture half a character a step; a mode written taking effect on HSYNC's 3rd
+   µs after an HSYNC of 2 µs or more.
 3. **Z80, documented flags.** BIT n flags; P/V of LD A,I and LD A,R.
 4. **Z80 timing.** Interrupt response after IM n; ED 77 and ED 7F take 2 NOPs.
 5. **Z80, undocumented flag bits 5 and 3.**
