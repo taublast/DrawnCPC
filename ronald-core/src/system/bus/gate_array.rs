@@ -158,6 +158,9 @@ impl Amstrad40007 {
             }
         }
         memory.force_base_ram_read(false);
+        if crtc.read_half_border() {
+            colors[8..].fill(self.pen_colors[0x10]);
+        }
 
         screen.write(&colors);
     }

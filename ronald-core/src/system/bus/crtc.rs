@@ -16,6 +16,11 @@ pub trait CrtController: Default {
     fn read_display_enabled(&self) -> bool;
     fn read_horizontal_sync(&self) -> bool;
     fn read_vertical_sync(&self) -> bool;
+    /// The character's second half is border although DISPEN is on (CRTC 0: the last character
+    /// of a line that never reached R1, and R6 = 0 on a frame's first line).
+    fn read_half_border(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
@@ -89,34 +94,101 @@ impl fmt::Display for Register {
     }
 }
 
+/// The CRTC of type 0 (Hitachi HD6845S / UMC UM6845), counted as the chip counts: a register
+/// is compared with its counter at given moments, never latched, so a register written during a
+/// line or a frame acts at once where the chip would see it ("rupture", overscan, line tricks).
+///
+/// Technical information sourced from the "Amstrad CPC CRTC Compendium" by Longshot (CC BY-NC-ND).
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HitachiHd6845s {
     registers: [u8; 18],
     selected_register: usize,
+    /// C0, the character in the line.
     horizontal_counter: u8,
+    /// C3l, the characters since HSYNC started.
     horizontal_sync_width_counter: u8,
+    /// C4, the character row.
     character_row_counter: u8,
+    /// C9, the scan line in the row (also counts the vertical adjust lines on this CRTC).
     scan_line_counter: u8,
+    /// VMA', the address the next line starts from (set from R12/R13 at a frame's start, from
+    /// VMA when C0 = R1 on a row's last line).
     display_start_address: u16,
     master_clock: MasterClockTick,
     previous_hsync: bool,
     previous_vsync: bool,
     previous_display_enabled: bool,
     previous_address: usize,
-    /// In the frame's vertical total adjust: R5 extra scan lines after its last row.
+    /// In the frame's vertical adjust (R5 lines after its last row).
     #[serde(default)]
     vertical_adjust: bool,
-    /// Decided at the start of a row's last scan line (its characters 1 and 2): the row is the
-    /// frame's last (C4 = R4). An R4 written later in that line counts for the next frame only.
+    /// The line ends the frame: C4 and C9 go to 0 at the next line.
     #[serde(default)]
     frame_end_due: bool,
-    /// R5 as read with that decision: 0 ends the frame at once, else its adjust lines follow.
+    /// Set at C0 = 0 on a frame's last line (C4 = R4, C9 = R9): the adjust starts unless C0 = 2
+    /// finds R5 = 0.
     #[serde(default)]
-    adjust_due: u8,
+    adjust_armed: bool,
+    /// The adjust has made its one C4 step.
+    #[serde(default)]
+    adjust_stepped: bool,
+    /// Lines of the adjust so far.
+    #[serde(default)]
+    adjust_lines: u8,
+    /// C9 is counted at the next line start: C0 reached 1 on this line.
+    #[serde(default)]
+    scan_line_managed: bool,
+    /// The last line state found at C0 = 0 (for the R4 / R9 write at C0 = 1).
+    #[serde(default)]
+    last_line_at_0: bool,
+    /// VMA, the address of the current character.
+    #[serde(default)]
+    address: u16,
+    /// HSYNC is on.
+    #[serde(default)]
+    hsync: bool,
+    /// VSYNC is on; C3h its lines.
+    #[serde(default)]
+    vsync: bool,
+    #[serde(default)]
+    vsync_lines: u8,
+    /// VSYNC started inside a line (R7 written with C4): its line count starts at the next line.
+    #[serde(default)]
+    vsync_mid_line: bool,
+    /// C0 reached 2 on the line before: a VSYNC may start at the next C0 = 0.
+    #[serde(default)]
+    vsync_allowed: bool,
+    /// The C4 = R7 equality already gave (or refused) its VSYNC.
+    #[serde(default)]
+    vsync_blocked: bool,
+    #[serde(default)]
+    vsync_equal: bool,
+    /// The C4 = R7 equality changed during the VSYNC: a new one may follow it.
+    #[serde(default)]
+    vsync_rearm: bool,
+    /// The characters are on (C0 between 0 and R1).
+    #[serde(default)]
+    horizontal_display: bool,
+    /// The border R6 is on until the next frame.
+    #[serde(default)]
+    vertical_border: bool,
+    /// DISPEN of this character and the two before (the R8 skew delays it by 1 or 2).
+    #[serde(default)]
+    display_history: [bool; 3],
+    /// C0 reached R1 on this line.
+    #[serde(default)]
+    r1_reached: bool,
+    /// This character's second half is border.
+    #[serde(default)]
+    half_border: bool,
 }
 
 impl HitachiHd6845s {
+    fn register(&self, register: Register) -> u8 {
+        self.registers[register as usize]
+    }
+
     fn select_register(&mut self, register: usize) {
         let Ok(register) = Register::try_from(register) else {
             return;
@@ -130,7 +202,18 @@ impl HitachiHd6845s {
     }
 
     fn write_register(&mut self, value: u8) {
-        // TODO: restrict to writable registers
+        if self.selected_register >= self.registers.len() {
+            return;
+        }
+        // The register's own width (CRTC 0).
+        let value = match self.selected_register {
+            4 | 6 | 7 => value & 0x7f,
+            5 | 9 => value & 0x1f,
+            12 | 14 => value & 0x3f,
+            10 => value & 0x7f,
+            11 => value & 0x1f,
+            _ => value,
+        };
         let was = self.registers[self.selected_register];
         self.registers[self.selected_register] = value;
 
@@ -142,12 +225,212 @@ impl HitachiHd6845s {
             },
             self.master_clock,
         );
+
+        if self.selected_register == Register::VerticalSyncPosition as usize {
+            self.r7_written();
+        }
+    }
+
+    /// R7 written: with the value of C4, the VSYNC starts at once (C0 > 1) or is blocked for that
+    /// equality (C0 < 2); a VSYNC under way goes on.
+    fn r7_written(&mut self) {
+        let equal = self.character_row_counter == self.register(Register::VerticalSyncPosition);
+        if equal != self.vsync_equal {
+            self.vsync_blocked = false;
+            self.vsync_equal = equal;
+        }
+        if self.vsync || !equal || self.vsync_blocked {
+            return;
+        }
+        self.vsync_blocked = true;
+        if self.horizontal_counter > 1 {
+            self.vsync = true;
+            self.vsync_mid_line = true;
+        }
     }
 
     fn read_register(&self) -> u8 {
         // TODO: restrict to readable registers
         // TODO: handle type 4 reads (see https://www.cpcwiki.eu/index.php/Extra_CPC_Plus_Hardware_Information#CRTC)
         self.registers[self.selected_register]
+    }
+
+    fn last_line(&self) -> bool {
+        self.character_row_counter == self.register(Register::VerticalTotal)
+            && self.scan_line_counter == self.register(Register::MaximumRasterAddress)
+    }
+
+    /// A line starts (C0 back to 0): C4 and C9 take what the line before decided, the pointer
+    /// reloads, and this line's states are armed.
+    fn line_start(&mut self) {
+        let r4 = self.register(Register::VerticalTotal);
+        let r5 = self.register(Register::VerticalTotalAdjust);
+        let r9 = self.register(Register::MaximumRasterAddress);
+        let row_was = self.character_row_counter;
+        let mut frame_start = false;
+
+        if self.scan_line_managed {
+            if self.vertical_adjust {
+                if !self.adjust_stepped && row_was == r4 && self.scan_line_counter == r9 {
+                    // The adjust's one C4 step, on its first line.
+                    self.scan_line_counter = 0;
+                    self.character_row_counter = (row_was + 1) & 0x7f;
+                    self.adjust_stepped = true;
+                } else {
+                    self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
+                }
+                if self.adjust_lines > 0 && (self.scan_line_counter == r5 || r5 == 0) {
+                    frame_start = true;
+                }
+                self.adjust_lines = self.adjust_lines.saturating_add(1);
+            } else if self.frame_end_due {
+                frame_start = true;
+            } else if self.scan_line_counter == r9 {
+                self.scan_line_counter = 0;
+                self.character_row_counter = (row_was + 1) & 0x7f;
+            } else {
+                self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
+            }
+        } else if self.frame_end_due || self.scan_line_counter == r9 {
+            // C0 never reached 1 (R0 = 0): C9 stays; C4 makes the step that was armed, once.
+            if self.frame_end_due {
+                frame_start = true;
+            } else if !self.adjust_stepped {
+                self.character_row_counter = (row_was + 1) & 0x7f;
+                self.adjust_stepped = true;
+            }
+        }
+        self.frame_end_due = false;
+        self.scan_line_managed = false;
+
+        if frame_start {
+            self.character_row_counter = 0;
+            self.scan_line_counter = 0;
+            self.vertical_adjust = false;
+            self.adjust_armed = false;
+            self.adjust_stepped = false;
+            self.adjust_lines = 0;
+            self.vertical_border = false;
+            self.display_start_address =
+                ((self.register(Register::DisplayStartAddressHigh) as u16 & 0x3f) << 8)
+                    | self.register(Register::DisplayStartAddressLow) as u16;
+        }
+        self.address = self.display_start_address;
+        self.horizontal_display = true;
+        self.r1_reached = false;
+
+        // The C4 = R7 equality, and the VSYNC lines.
+        let equal = self.character_row_counter == self.register(Register::VerticalSyncPosition);
+        if equal != self.vsync_equal {
+            self.vsync_equal = equal;
+            if self.vsync {
+                self.vsync_rearm = true;
+            } else {
+                self.vsync_blocked = false;
+            }
+        }
+        if self.vsync {
+            if std::mem::take(&mut self.vsync_mid_line) {
+                self.vsync_lines = 0;
+            } else {
+                self.vsync_lines = (self.vsync_lines + 1) & 0x0f;
+                if self.vsync_lines == self.register(Register::HorizontalAndVerticalSyncWidths) >> 4
+                {
+                    self.vsync = false;
+                    self.vsync_blocked = !std::mem::take(&mut self.vsync_rearm);
+                }
+            }
+        }
+        if !self.vsync && equal && !self.vsync_blocked && self.vsync_allowed {
+            self.vsync = true;
+            self.vsync_lines = 0;
+            self.vsync_blocked = true;
+        }
+        self.vsync_allowed = false;
+
+        // The last line: the frame ends, or the adjust starts (decided at C0 = 2).
+        self.last_line_at_0 = !self.vertical_adjust && self.last_line();
+        if self.last_line_at_0 {
+            self.adjust_armed = true;
+        }
+    }
+
+    /// The character the counters reach: the compares this position makes.
+    fn at_character(&mut self) {
+        match self.horizontal_counter {
+            1 => {
+                self.scan_line_managed = true;
+                if !self.vertical_adjust {
+                    let last = self.last_line();
+                    if self.last_line_at_0 && !last {
+                        // R4 or R9 written at C0 = 1 on a last line: the line opens the adjust.
+                        self.vertical_adjust = true;
+                        self.adjust_armed = false;
+                        self.adjust_stepped = true;
+                        self.adjust_lines = 1;
+                    } else {
+                        self.adjust_armed = last;
+                    }
+                }
+            }
+            2 => {
+                self.vsync_allowed = true;
+                if std::mem::take(&mut self.adjust_armed) {
+                    if self.register(Register::VerticalTotalAdjust) > 0 {
+                        self.vertical_adjust = true;
+                        self.adjust_stepped = false;
+                        self.adjust_lines = 0;
+                    } else {
+                        self.frame_end_due = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        // R0 < 2: the adjust armed at C0 = 0 or 1 is never cancelled.
+        if self.horizontal_counter == self.register(Register::HorizontalTotal)
+            && self.horizontal_counter < 2
+            && self.adjust_armed
+        {
+            self.adjust_armed = false;
+            self.vertical_adjust = true;
+            self.adjust_stepped = false;
+            self.adjust_lines = 0;
+        }
+
+        // DISPEN: off from C0 = R1 (the pointer of the row's last line saved there), and from C4 =
+        // R6 to the frame's end.
+        if self.horizontal_counter == self.register(Register::HorizontalDisplayed) {
+            self.horizontal_display = false;
+            self.r1_reached = true;
+            if self.scan_line_counter == self.register(Register::MaximumRasterAddress) {
+                self.display_start_address = self.address;
+            }
+        }
+        if self.character_row_counter == self.register(Register::VerticalDisplayed) {
+            let first_line = self.character_row_counter == 0 && self.scan_line_counter == 0;
+            if !first_line || !self.horizontal_display {
+                self.vertical_border = true;
+            }
+        }
+
+        // HSYNC from C0 = R2, for R3l characters (none for 0).
+        if !self.hsync && self.horizontal_counter == self.register(Register::HorizontalSyncPosition)
+        {
+            self.horizontal_sync_width_counter = 0;
+            self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0;
+        }
+
+        let first_line_r6 = self.character_row_counter == 0
+            && self.scan_line_counter == 0
+            && self.register(Register::VerticalDisplayed) == 0;
+        let shown = self.horizontal_display && !self.vertical_border;
+        self.display_history = [shown, self.display_history[0], self.display_history[1]];
+        // Half a character of border: R6 = 0 on the first line, and the line's last character
+        // when C0 never met R1 (C0 = R0 takes its place).
+        let last_without_r1 =
+            self.horizontal_counter == self.register(Register::HorizontalTotal) && !self.r1_reached;
+        self.half_border = shown && (first_line_r6 || last_without_r1);
     }
 }
 
@@ -196,6 +479,8 @@ impl CrtController for HitachiHd6845s {
         }
     }
 
+    /// One character (1 µs): the character left behind ends (HSYNC count, pointer), the counters
+    /// move on, then the new position's compares.
     fn step(&mut self, master_clock: MasterClockTick) {
         self.master_clock = master_clock;
 
@@ -203,58 +488,22 @@ impl CrtController for HitachiHd6845s {
         let scan_line_was = self.scan_line_counter;
         let character_row_was = self.character_row_counter;
 
-        // As the 6845 counts: a counter is compared with its register when it ends a unit (a
-        // character, a scan line, a row), not at every step, so a register changed mid-frame takes
-        // effect at the next end, as split-screen ("rupture") code relies on.
-        let mut frame_start = false;
-        if self.horizontal_counter == self.registers[Register::HorizontalTotal as usize] {
-            self.horizontal_counter = 0;
-            let adjust = self.registers[Register::VerticalTotalAdjust as usize] & 0x1F;
-            if self.vertical_adjust {
-                // R5 lines after the last row, then the next frame.
-                if self.scan_line_counter + 1 >= adjust {
-                    self.vertical_adjust = false;
-                    self.scan_line_counter = 0;
-                    self.character_row_counter = 0;
-                    frame_start = true;
-                } else {
-                    self.scan_line_counter += 1;
-                }
-            } else if self.scan_line_counter == self.registers[Register::MaximumRasterAddress as usize] {
-                self.scan_line_counter = 0;
-                if std::mem::replace(&mut self.frame_end_due, false) {
-                    if self.adjust_due == 0 {
-                        self.character_row_counter = 0;
-                        frame_start = true;
-                    } else {
-                        self.vertical_adjust = true;
-                        self.character_row_counter = (self.character_row_counter + 1) & 0x7F;
-                    }
-                } else {
-                    self.character_row_counter = (self.character_row_counter + 1) & 0x7F;
-                }
-            } else {
-                self.scan_line_counter = (self.scan_line_counter + 1) & 0x1F;
-            }
-        } else {
-            self.horizontal_counter = self.horizontal_counter.wrapping_add(1);
-            // Whether this line ends the frame is settled early in the line: C9 = R9 and C4 = R4
-            // at its first character, C4 = R4 and R5 again at its second.
-            if !self.vertical_adjust {
-                let at_total = self.character_row_counter == self.registers[Register::VerticalTotal as usize];
-                match self.horizontal_counter {
-                    1 => {
-                        self.frame_end_due = at_total
-                            && self.scan_line_counter == self.registers[Register::MaximumRasterAddress as usize];
-                    }
-                    2 => {
-                        self.frame_end_due &= at_total;
-                        self.adjust_due = self.registers[Register::VerticalTotalAdjust as usize] & 0x1F;
-                    }
-                    _ => {}
-                }
+        if self.hsync {
+            self.horizontal_sync_width_counter = (self.horizontal_sync_width_counter + 1) & 0x0f;
+            if self.horizontal_sync_width_counter
+                == self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f
+            {
+                self.hsync = false;
             }
         }
+        self.address = (self.address + 1) & 0x3fff;
+        if self.horizontal_counter == self.register(Register::HorizontalTotal) {
+            self.horizontal_counter = 0;
+            self.line_start();
+        } else {
+            self.horizontal_counter = self.horizontal_counter.wrapping_add(1);
+        }
+        self.at_character();
 
         self.emit_debug_event(
             CrtcDebugEvent::CountersChanged {
@@ -267,13 +516,6 @@ impl CrtController for HitachiHd6845s {
             },
             master_clock,
         );
-
-        // The screen's start address is read once a frame, as it starts.
-        if frame_start {
-            self.display_start_address =
-                ((self.registers[Register::DisplayStartAddressHigh as usize] as u16) << 8)
-                    + self.registers[Register::DisplayStartAddressLow as usize] as u16;
-        }
 
         // Check for sync state changes
         let new_hsync = self.read_horizontal_sync();
@@ -319,42 +561,33 @@ impl CrtController for HitachiHd6845s {
         }
     }
 
+    /// VMA and C9 as the 16-bit address the Gate Array reads: VMA bits 0-9 to bits 1-10, C9 bits
+    /// 0-2 to bits 11-13, VMA bits 12-13 to bits 14-15.
     fn read_address(&self) -> usize {
-        let refresh_memory_address = self.display_start_address
-            + self.registers[Register::HorizontalDisplayed as usize] as u16
-                * self.character_row_counter as u16
-            + self.horizontal_counter as u16;
-
-        let bits_14_and_15 = (refresh_memory_address & (0b11 << 12)) << 2;
-        let bits_11_to_13 = ((self.scan_line_counter & 0b111) as u16) << 11;
-        let bits_0_to_10 = (refresh_memory_address & 0b11_1111_1111) << 1;
-
-        (bits_14_and_15 | bits_11_to_13 | bits_0_to_10) as usize
+        let vma = self.address as usize;
+        ((vma & 0x3000) << 2)
+            | (((self.scan_line_counter & 0b111) as usize) << 11)
+            | ((vma & 0x3ff) << 1)
     }
 
+    /// DISPEN, delayed by R8's skew (1 or 2 characters; 3 keeps the border on).
     fn read_display_enabled(&self) -> bool {
-        self.horizontal_counter < self.registers[Register::HorizontalDisplayed as usize]
-            && self.character_row_counter < self.registers[Register::VerticalDisplayed as usize]
+        match (self.register(Register::InterlaceAndSkew) >> 4) & 0x03 {
+            3 => false,
+            skew => self.display_history[skew as usize],
+        }
     }
 
     fn read_horizontal_sync(&self) -> bool {
-        // TODO: what happens before registers are initialized?
-        let sync_start = self.registers[Register::HorizontalSyncPosition as usize];
-        let sync_end = self.registers[Register::HorizontalSyncPosition as usize]
-            + (self.registers[Register::HorizontalAndVerticalSyncWidths as usize] & 0b1111);
-        self.horizontal_counter >= sync_start && self.horizontal_counter < sync_end
-        // this results in NO sync if the horizontal sync width is 0
+        self.hsync
     }
 
     fn read_vertical_sync(&self) -> bool {
-        // TODO: what happens before registers are initialized?
-        let sync_start = self.registers[Register::VerticalSyncPosition as usize] as i32;
-        let character_rows_since_start = self.character_row_counter as i32 - sync_start;
-        let scan_lines_since_start =
-            (self.registers[Register::MaximumRasterAddress as usize] as i32 + 1)
-                * character_rows_since_start
-                + self.scan_line_counter as i32;
-        (0..16).contains(&scan_lines_since_start)
+        self.vsync
+    }
+
+    fn read_half_border(&self) -> bool {
+        self.half_border
     }
 }
 
@@ -421,6 +654,12 @@ impl CrtController for AnyCrtController {
             AnyCrtController::HitachiHd6845s(crtc) => crtc.read_vertical_sync(),
         }
     }
+
+    fn read_half_border(&self) -> bool {
+        match self {
+            AnyCrtController::HitachiHd6845s(crtc) => crtc.read_half_border(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -429,7 +668,17 @@ mod tests {
 
     fn crtc(r4: u8, r5: u8) -> HitachiHd6845s {
         let mut crtc = HitachiHd6845s::default();
-        for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 0x8e), (4, r4), (5, r5), (6, 25), (7, 127), (9, 7)] {
+        for (register, value) in [
+            (0, 63),
+            (1, 40),
+            (2, 46),
+            (3, 0x8e),
+            (4, r4),
+            (5, r5),
+            (6, 25),
+            (7, 127),
+            (9, 7),
+        ] {
             set(&mut crtc, register, value);
         }
         crtc
@@ -447,7 +696,10 @@ mod tests {
             at(crtc);
             crtc.step(MasterClockTick::default());
             steps += 1;
-            if crtc.horizontal_counter == 0 && crtc.scan_line_counter == 0 && crtc.character_row_counter == 0 {
+            if crtc.horizontal_counter == 0
+                && crtc.scan_line_counter == 0
+                && crtc.character_row_counter == 0
+            {
                 return steps / 64;
             }
         }
@@ -469,7 +721,11 @@ mod tests {
         let mut c = crtc(7, 0);
         let mut written = false;
         let lines = frame(&mut c, |c| {
-            if !written && c.character_row_counter == 7 && c.scan_line_counter == 7 && c.horizontal_counter == 30 {
+            if !written
+                && c.character_row_counter == 7
+                && c.scan_line_counter == 7
+                && c.horizontal_counter == 30
+            {
                 set(c, 4, 5);
                 written = true;
             }
@@ -482,7 +738,10 @@ mod tests {
     fn r4_written_before_the_last_line_ends_the_frame_there() {
         let mut c = crtc(15, 0);
         let lines = frame(&mut c, |c| {
-            if c.character_row_counter == 3 && c.scan_line_counter == 6 && c.horizontal_counter == 50 {
+            if c.character_row_counter == 3
+                && c.scan_line_counter == 6
+                && c.horizontal_counter == 50
+            {
                 set(c, 4, 3);
             }
         });
