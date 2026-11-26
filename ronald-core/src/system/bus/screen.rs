@@ -26,6 +26,13 @@ const HSYNC_X: usize = 46 * PIXELS_PER_WRITE;
 /// CRTC's HSYNC: with the usual pulse (4 µs) that is 4 µs after HSYNC's start.
 const C_HSYNC_MIDDLE_X: usize = HSYNC_X + 4 * PIXELS_PER_WRITE;
 
+/// How the monitor's line oscillator follows C-HSYNC: the error a pulse can show at most (in
+/// pixels, 16 a microsecond), the part of it one pulse corrects, and the error corrected at once.
+/// Tuned on Shaker's module D (2 C-HSYNCs a line, R2 moving from line to line).
+const SYNC_PULL_MAX: isize = 16;
+const SYNC_PULL_DIVISOR: isize = 2;
+const SYNC_PULL_SNAP: isize = 2;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Screen {
@@ -93,16 +100,29 @@ impl Screen {
         }
     }
 
-    /// The Gate Array's C-HSYNC pulse ended, `half_us` half microseconds long (4 µs: 8): the
-    /// monitor locks the line to the pulse's middle, `half_us / 2` half microseconds ago, so a
-    /// shorter pulse (CRTC R3 under 6) moves the picture right by half a character a step.
-    pub fn c_hsync_end(&mut self, half_us: usize) {
-        let x = C_HSYNC_MIDDLE_X + half_us * PIXELS_PER_WRITE / 4;
-        if self.waiting_for_vsync || self.width_counter == x {
+    /// The Gate Array's C-HSYNC pulse ended, `since_middle` pixels (16 a µs) after its middle
+    /// (a 4 µs pulse: 32): the monitor locks the line to the pulse's middle, so a shorter pulse
+    /// (CRTC R3 under 6) moves the picture right by half a character a step.
+    ///
+    /// The monitor's line oscillator does not jump to a pulse: each pulse pulls it by a part of
+    /// the distance, at most `SYNC_PULL_MAX` pixels' worth, so the picture settles over a few lines
+    /// when HSYNC moves, and between the two when a line has two pulses.
+    pub fn c_hsync_end(&mut self, since_middle: usize) {
+        let x = (C_HSYNC_MIDDLE_X + since_middle) as isize;
+        if self.waiting_for_vsync {
             return;
         }
-        self.gun_position = self.gun_position - self.width_counter + x;
-        self.width_counter = x;
+        let width = VIRTUAL_BUFFER_WIDTH as isize;
+        let at = self.width_counter as isize;
+        let error = (x - at + width / 2).rem_euclid(width) - width / 2;
+        let pull = error.clamp(-SYNC_PULL_MAX, SYNC_PULL_MAX);
+        let step = if pull.abs() <= SYNC_PULL_SNAP { pull } else { pull / SYNC_PULL_DIVISOR };
+        if step == 0 {
+            return;
+        }
+        let new = (at + step).clamp(0, width - 1);
+        self.gun_position = (self.gun_position as isize - at + new) as usize;
+        self.width_counter = new as usize;
     }
 
     /// HSYNC starts: the line continues from where the monitor puts the start of HSYNC (the usual
@@ -174,7 +194,7 @@ mod tests {
         for _line in 0..60 {
             for char in 0..64 {
                 if char == 46 + hsync.min(6) {
-                    screen.c_hsync_end((hsync.min(6) - 2) * 2);
+                    screen.c_hsync_end((hsync.min(6) - 2) * 8);
                 }
                 screen.write(&[if char == 0 { 11 } else { 20 }; 16]);
             }

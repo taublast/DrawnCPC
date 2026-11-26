@@ -133,7 +133,10 @@ impl Amstrad40007 {
             self.c_hsync_sent = true;
             let length = if crtc.read_horizontal_sync() { 6 } else { self.hsync_us.min(6) as usize };
             if length > 2 {
-                screen.c_hsync_end((length - 2) * 2);
+                // An HSYNC cut by R3.JIT makes a C-HSYNC a quarter µs longer: its middle, where
+                // the monitor locks, comes 2 pixels later.
+                let cut = length < 6 && crtc.read_hsync_cut();
+                screen.c_hsync_end((length - 2) * 8 - if cut { 2 } else { 0 });
             }
         }
     }

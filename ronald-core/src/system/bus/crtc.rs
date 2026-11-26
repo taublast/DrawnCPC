@@ -21,6 +21,12 @@ pub trait CrtController: Default {
     fn read_half_border(&self) -> bool {
         false
     }
+
+    /// The HSYNC just ended was cut by an R3 write (R3.JIT): it ends a quarter µs later than one
+    /// that ends on its count.
+    fn read_hsync_cut(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
@@ -212,6 +218,9 @@ pub struct HitachiHd6845s {
     /// The adjust that step opened runs until C9 meets R5 (through 31 when R5 = 0).
     #[serde(default)]
     adjust_to_r5: bool,
+    /// The last HSYNC was cut by an R3 write.
+    #[serde(default)]
+    hsync_cut: bool,
 }
 
 impl HitachiHd6845s {
@@ -261,9 +270,13 @@ impl HitachiHd6845s {
             2 if !self.hsync && self.horizontal_counter == value => {
                 self.horizontal_sync_width_counter = 0;
                 self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0;
+                self.hsync_cut = false;
             }
             // R3.JIT: R3l written with the HSYNC's count ends it here.
-            3 if self.hsync && self.horizontal_sync_width_counter == value & 0x0f => self.hsync = false,
+            3 if self.hsync && self.horizontal_sync_width_counter == value & 0x0f => {
+                self.hsync = false;
+                self.hsync_cut = true;
+            }
             7 => self.r7_written(),
             _ => {}
         }
@@ -565,6 +578,7 @@ impl HitachiHd6845s {
         {
             self.horizontal_sync_width_counter = 0;
             self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0;
+            self.hsync_cut = false;
         }
 
         let first_line_r6 = self.character_row_counter == 0
@@ -735,6 +749,10 @@ impl CrtController for HitachiHd6845s {
     fn read_half_border(&self) -> bool {
         self.half_border
     }
+
+    fn read_hsync_cut(&self) -> bool {
+        self.hsync_cut
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -804,6 +822,12 @@ impl CrtController for AnyCrtController {
     fn read_half_border(&self) -> bool {
         match self {
             AnyCrtController::HitachiHd6845s(crtc) => crtc.read_half_border(),
+        }
+    }
+
+    fn read_hsync_cut(&self) -> bool {
+        match self {
+            AnyCrtController::HitachiHd6845s(crtc) => crtc.read_hsync_cut(),
         }
     }
 }
