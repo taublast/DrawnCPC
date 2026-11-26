@@ -42,6 +42,12 @@ pub struct Amstrad40007 {
     selected_pen: usize,
     pen_colors: [u8; 17], // 16 colors + border
     master_clock: MasterClockTick,
+    /// The Gate Array's own VSYNC: from the CRTC's VSYNC start for 26 HSYNC ends (V26), black,
+    /// whatever the CRTC's VSYNC length (R3h on CRTC 0).
+    #[serde(default)]
+    ga_vsync: bool,
+    #[serde(default)]
+    ga_vsync_hsyncs: u8,
 }
 
 impl Amstrad40007 {
@@ -98,6 +104,19 @@ impl Amstrad40007 {
         }
     }
 
+    fn update_ga_vsync(&mut self, crtc: &impl crtc::CrtController) {
+        if !self.vsync_active && crtc.read_vertical_sync() {
+            self.ga_vsync = true;
+            self.ga_vsync_hsyncs = 0;
+        }
+        if self.ga_vsync && self.hsync_active && !crtc.read_horizontal_sync() {
+            self.ga_vsync_hsyncs += 1;
+            if self.ga_vsync_hsyncs == 26 {
+                self.ga_vsync = false;
+            }
+        }
+    }
+
     fn write_to_screen(
         &self,
         crtc: &impl crtc::CrtController,
@@ -113,7 +132,7 @@ impl Amstrad40007 {
             screen.horizontal_sync();
         }
 
-        if crtc.read_horizontal_sync() || crtc.read_vertical_sync() {
+        if crtc.read_horizontal_sync() || self.ga_vsync {
             // TODO: use modified hsync/vsync durations (see http://www.cpcwiki.eu/index.php?title=CRTC#HSYNC_and_VSYNC)
             screen.write(&[20; 16]); // black
             return;
@@ -269,6 +288,7 @@ impl GateArray for Amstrad40007 {
             self.interrupt_pending = true;
         }
         self.update_screen_mode(crtc);
+        self.update_ga_vsync(crtc);
         self.write_to_screen(crtc, memory, screen, video);
 
         self.hsync_active = crtc.read_horizontal_sync();
