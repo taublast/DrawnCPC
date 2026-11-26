@@ -40,6 +40,8 @@ struct Run {
     test: Option<String>,
     screen: u8,
     log: Vec<String>,
+    /// The name the next `screenshot` saves under (`screenshot_name`).
+    shot_name: String,
 }
 
 impl Run {
@@ -149,6 +151,7 @@ impl Run {
     }
 
     fn script(&mut self, name: &str) {
+        let name = name.strip_suffix(".CSL").or_else(|| name.strip_suffix(".csl")).unwrap_or(name);
         let path = self.folder.join(format!("{name}.CSL"));
         let Ok(text) = std::fs::read_to_string(&path) else {
             self.log.push(format!("missing script {}", path.display()));
@@ -207,6 +210,12 @@ impl Run {
                     }
                 }
                 "csl_load" => self.script(&quoted()),
+                "screenshot_name" => self.shot_name = quoted(),
+                "screenshot" => {
+                    let name = if self.shot_name.is_empty() { format!("{name}-{}", n + 1) } else { self.shot_name.clone() };
+                    save_png(&self.out.join(format!("{name}.png")), &self.video.frame);
+                    self.log.push(format!("screenshot {name}"));
+                }
                 other => self.log.push(format!("{name}:{}: not run: {other}", n + 1)),
             }
         }
@@ -276,10 +285,39 @@ fn shaker() {
             test: None,
             screen: 0,
             log: Vec::new(),
+            shot_name: String::new(),
         };
         let start = std::time::Instant::now();
         run.script(&format!("SHAKER-{script}"));
         println!("{script}: {} lines in the log, {:.0} s", run.log.len(), start.elapsed().as_secs_f64());
         let _ = std::fs::write(out.join(format!("log-{script}.csv")), run.log.join("\n"));
     }
+}
+
+/// Any CSL script: `CSL_FILE=<script.CSL>` (disks next to it), `CSL_OUT=<folder>` for its screenshots.
+#[test]
+#[ignore = "plays a CSL script (CSL_FILE, CSL_OUT)"]
+fn csl() {
+    let (Ok(file), Ok(out)) = (std::env::var("CSL_FILE"), std::env::var("CSL_OUT")) else { return };
+    let file = PathBuf::from(file);
+    let out = PathBuf::from(out);
+    let _ = std::fs::create_dir_all(&out);
+    let mut run = Run {
+        driver: Driver::with_config(config()),
+        video: Video::default(),
+        folder: file.parent().unwrap().to_path_buf(),
+        out: out.clone(),
+        keys: (19968.0, 19968.0, 19968.0),
+        module: '-',
+        test: None,
+        screen: 0,
+        log: Vec::new(),
+        shot_name: String::new(),
+    };
+    let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+    let start = std::time::Instant::now();
+    run.script(&name);
+    println!("{name}: {:.0} s", start.elapsed().as_secs_f64());
+    let _ = std::fs::write(out.join(format!("log-{name}.csv")), run.log.join("
+"));
 }

@@ -1,0 +1,81 @@
+csl_version 1.0
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'plustest-15242.dsk'
+key_output 'RUN"PLUSTEST.BIN"\(RET)'
+wait 8000000
+key_output '5'
+wait 30000000
+screenshot_name 'plustest-5-page1'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page2'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page3'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page4'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page5'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page6'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page7'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-5-page8'
+screenshot
+key_output ' '
+wait 30000000
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'plustest-15242.dsk'
+key_output 'RUN"PLUSTEST.BIN"\(RET)'
+wait 8000000
+key_output '9'
+wait 30000000
+screenshot_name 'plustest-9-page1'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page2'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page3'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page4'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page5'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page6'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page7'
+screenshot
+key_output ' '
+wait 30000000
+screenshot_name 'plustest-9-page8'
+screenshot
+key_output ' '
+wait 30000000

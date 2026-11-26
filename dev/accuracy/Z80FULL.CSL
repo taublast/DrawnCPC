@@ -1,0 +1,126 @@
+csl_version 1.0
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'z80full-12883.dsk'
+key_output 'RUN"Z80FULL.BIN"\(RET)'
+wait 20000000
+screenshot_name 'z80full-01'
+screenshot
+wait 20000000
+screenshot_name 'z80full-02'
+screenshot
+wait 20000000
+screenshot_name 'z80full-03'
+screenshot
+wait 20000000
+screenshot_name 'z80full-04'
+screenshot
+wait 20000000
+screenshot_name 'z80full-05'
+screenshot
+wait 20000000
+screenshot_name 'z80full-06'
+screenshot
+wait 20000000
+screenshot_name 'z80full-07'
+screenshot
+wait 20000000
+screenshot_name 'z80full-08'
+screenshot
+wait 20000000
+screenshot_name 'z80full-09'
+screenshot
+wait 20000000
+screenshot_name 'z80full-10'
+screenshot
+wait 20000000
+screenshot_name 'z80full-11'
+screenshot
+wait 20000000
+screenshot_name 'z80full-12'
+screenshot
+wait 20000000
+screenshot_name 'z80full-13'
+screenshot
+wait 20000000
+screenshot_name 'z80full-14'
+screenshot
+wait 20000000
+screenshot_name 'z80full-15'
+screenshot
+wait 20000000
+screenshot_name 'z80full-16'
+screenshot
+wait 20000000
+screenshot_name 'z80full-17'
+screenshot
+wait 20000000
+screenshot_name 'z80full-18'
+screenshot
+wait 20000000
+screenshot_name 'z80full-19'
+screenshot
+wait 20000000
+screenshot_name 'z80full-20'
+screenshot
+wait 20000000
+screenshot_name 'z80full-21'
+screenshot
+wait 20000000
+screenshot_name 'z80full-22'
+screenshot
+wait 20000000
+screenshot_name 'z80full-23'
+screenshot
+wait 20000000
+screenshot_name 'z80full-24'
+screenshot
+wait 20000000
+screenshot_name 'z80full-25'
+screenshot
+wait 20000000
+screenshot_name 'z80full-26'
+screenshot
+wait 20000000
+screenshot_name 'z80full-27'
+screenshot
+wait 20000000
+screenshot_name 'z80full-28'
+screenshot
+wait 20000000
+screenshot_name 'z80full-29'
+screenshot
+wait 20000000
+screenshot_name 'z80full-30'
+screenshot
+wait 20000000
+screenshot_name 'z80full-31'
+screenshot
+wait 20000000
+screenshot_name 'z80full-32'
+screenshot
+wait 20000000
+screenshot_name 'z80full-33'
+screenshot
+wait 20000000
+screenshot_name 'z80full-34'
+screenshot
+wait 20000000
+screenshot_name 'z80full-35'
+screenshot
+wait 20000000
+screenshot_name 'z80full-36'
+screenshot
+wait 20000000
+screenshot_name 'z80full-37'
+screenshot
+wait 20000000
+screenshot_name 'z80full-38'
+screenshot
+wait 20000000
+screenshot_name 'z80full-39'
+screenshot
+wait 20000000
+screenshot_name 'z80full-40'
+screenshot
