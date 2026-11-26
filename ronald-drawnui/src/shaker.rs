@@ -42,11 +42,20 @@ struct Run {
     log: Vec<String>,
     /// The name the next `screenshot` saves under (`screenshot_name`).
     shot_name: String,
+    /// Sync codes (0000, FFxx) the program sent since the last `wait_ssm`: one sent while a key was
+    /// held still ends the wait that follows.
+    sync_codes: Vec<u16>,
 }
 
 impl Run {
     /// Runs the CPC for `us` µs of its time; with `until`, stops early at that SSM code.
     fn emulate(&mut self, us: f64, until: Option<u16>) -> bool {
+        if let Some(code) = until
+            && let Some(at) = self.sync_codes.iter().position(|c| *c == code)
+        {
+            self.sync_codes.drain(..=at);
+            return true;
+        }
         let mut left = us;
         while left > 0.0 {
             self.driver.step(SLICE_US, &mut self.video, &mut NoAudio);
@@ -57,6 +66,8 @@ impl Run {
                 }
                 if code != 0 && code >> 8 != 0xff {
                     self.screenshot(code);
+                } else {
+                    self.sync_codes.push(code);
                 }
             }
         }
@@ -286,6 +297,7 @@ fn shaker() {
             screen: 0,
             log: Vec::new(),
             shot_name: String::new(),
+            sync_codes: Vec::new(),
         };
         let start = std::time::Instant::now();
         run.script(&format!("SHAKER-{script}"));
@@ -313,6 +325,7 @@ fn csl() {
         screen: 0,
         log: Vec::new(),
         shot_name: String::new(),
+        sync_codes: Vec::new(),
     };
     let name = file.file_stem().unwrap().to_string_lossy().into_owned();
     let start = std::time::Instant::now();
