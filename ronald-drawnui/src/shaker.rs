@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use ronald_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
+use ronald_core::system::CrtcType;
 use ronald_core::{AudioSink, Driver};
 
 use crate::{Video, config};
@@ -47,6 +48,8 @@ struct Run {
     sync_codes: Vec<u16>,
     /// Module B's R9 base was set for its scripts.
     base_set: bool,
+    /// The CRTC type `crtc_select` chose.
+    crtc: CrtcType,
 }
 
 impl Run {
@@ -181,9 +184,26 @@ impl Run {
             let rest = rest.trim();
             let quoted = || rest.trim_matches(|c| c == '\'' || c == '"' || c == '‘' || c == '’').to_string();
             match command {
-                "csl_version" | "crtc_select" | "cpc_model" | "gate_array" | "memory_exp" => {}
+                "csl_version" | "cpc_model" | "gate_array" | "memory_exp" => {}
+                // The CRTC type for the next reset (3 runs as 4, the ASIC). A module's script
+                // goes on to the next type's with csl_load: each type's screens go to its own
+                // folder.
+                "crtc_select" => {
+                    if let Some(parent) = self.out.parent() {
+                        self.out = parent.join(format!("crtc{}", rest.trim()));
+                        let _ = std::fs::create_dir_all(&self.out);
+                    }
+                    self.crtc = match rest.trim() {
+                        "1" => CrtcType::Type1,
+                        "2" => CrtcType::Type2,
+                        "3" | "4" => CrtcType::Type4,
+                        _ => CrtcType::Type0,
+                    };
+                }
                 "reset" => {
-                    self.driver = Driver::with_config(config());
+                    let mut config = config();
+                    config.crtc = self.crtc;
+                    self.driver = Driver::with_config(config);
                     self.base_set = false;
                 }
                 "wait" => {
@@ -311,6 +331,7 @@ fn shaker() {
             shot_name: String::new(),
             sync_codes: Vec::new(),
             base_set: false,
+            crtc: CrtcType::Type0,
         };
         let start = std::time::Instant::now();
         run.script(&format!("SHAKER-{script}"));
@@ -340,6 +361,7 @@ fn csl() {
         shot_name: String::new(),
         sync_codes: Vec::new(),
         base_set: false,
+        crtc: CrtcType::Type0,
     };
     let name = file.file_stem().unwrap().to_string_lossy().into_owned();
     let start = std::time::Instant::now();

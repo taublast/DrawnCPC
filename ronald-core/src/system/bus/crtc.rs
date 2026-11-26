@@ -27,6 +27,9 @@ pub trait CrtController: Default {
     fn read_hsync_cut(&self) -> bool {
         false
     }
+
+    /// The CRTC type the chip behaves as (0, 1, 2 or 4; 3 behaves as 4).
+    fn set_type(&mut self, _kind: u8) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
@@ -221,6 +224,13 @@ pub struct HitachiHd6845s {
     /// The last HSYNC was cut by an R3 write.
     #[serde(default)]
     hsync_cut: bool,
+    /// The CRTC type: 0 (HD6845S / UM6845, all the counting above), 1 (UM6845R), 2 (MC6845)
+    /// or 4 (the AMS40226 and the Plus ASIC). Types 1, 2 and 4 count in `line_start_other`.
+    #[serde(default)]
+    kind: u8,
+    /// R6's border condition as CRTC 1's status register reports it (set when C0 = R0).
+    #[serde(default)]
+    status_border: bool,
 }
 
 impl HitachiHd6845s {
@@ -228,12 +238,11 @@ impl HitachiHd6845s {
         self.registers[register as usize]
     }
 
+    /// Only the number's 5 low bits count; R18 to R31 select nothing that can be written.
     fn select_register(&mut self, register: usize) {
-        let Ok(register) = Register::try_from(register) else {
-            return;
-        };
-
-        self.selected_register = register.into();
+        let number = register & 0x1f;
+        self.selected_register = number;
+        let register = Register::try_from(number).unwrap_or(Register::Unused);
         self.emit_debug_event(
             CrtcDebugEvent::RegisterSelected { register },
             self.master_clock,
@@ -258,7 +267,7 @@ impl HitachiHd6845s {
 
         self.emit_debug_event(
             CrtcDebugEvent::RegisterWritten {
-                register: Register::try_from(self.selected_register).unwrap(),
+                register: Register::try_from(self.selected_register).unwrap_or(Register::Unused),
                 is: value,
                 was,
             },
@@ -286,6 +295,17 @@ impl HitachiHd6845s {
     /// equality (C0 < 2); a VSYNC under way goes on.
     fn r7_written(&mut self) {
         let equal = self.character_row_counter == self.register(Register::VerticalSyncPosition);
+        if self.kind != 0 {
+            // CRTC 1 and 2 start a VSYNC at once, counting the line as its first; 3 and 4 only
+            // on C4 = R7 with C9 = C0 = 0.
+            if equal && !self.vsync && !self.vsync_blocked && self.kind != 4 {
+                self.vsync = true;
+                self.vsync_lines = 0;
+                self.vsync_blocked = true;
+                self.vsync_equal = true;
+            }
+            return;
+        }
         if equal != self.vsync_equal {
             self.vsync_blocked = false;
             self.vsync_equal = equal;
@@ -300,10 +320,26 @@ impl HitachiHd6845s {
         }
     }
 
+    /// The registers a read returns: R12 to R17 on CRTC 0, R14 to R17 on 1 and 2 (1 answers R31
+    /// with 255), the register number's 3 low bits on 3 and 4; 0 for the rest.
     fn read_register(&self) -> u8 {
-        // TODO: restrict to readable registers
-        // TODO: handle type 4 reads (see https://www.cpcwiki.eu/index.php/Extra_CPC_Plus_Hardware_Information#CRTC)
-        self.registers[self.selected_register]
+        let register = self.selected_register;
+        match self.kind {
+            0 if (12..=17).contains(&register) => self.registers[register],
+            1 | 2 if (14..=17).contains(&register) => self.registers[register],
+            1 if register == 31 => 0xff,
+            4 => match register & 7 {
+                // 0, 1: R16 / R17; 2, 3: the status registers R10 / R11 (not modelled yet: 0).
+                0 => self.registers[16],
+                1 => self.registers[17],
+                4 => self.registers[12],
+                5 => self.registers[13],
+                6 => self.registers[14],
+                7 => self.registers[15],
+                _ => 0,
+            },
+            _ => 0,
+        }
     }
 
     fn last_line(&self) -> bool {
@@ -485,6 +521,98 @@ impl HitachiHd6845s {
         }
     }
 
+    /// A line starts on CRTC 1, 2 or 4: the line that ended is counted with the registers as they
+    /// are now (the last line is C4 = R4 and C9 = R9 at that moment; on CRTC 2 it was decided at
+    /// the ended line's start), the adjust lines have their own counter (C5), and the pointer
+    /// reloads.
+    fn line_start_other(&mut self) {
+        let r4 = self.register(Register::VerticalTotal);
+        let r5 = self.register(Register::VerticalTotalAdjust);
+        let r9 = self.register(Register::MaximumRasterAddress);
+        let row = self.character_row_counter;
+        let row_end = self.scan_line_counter == r9;
+        let last = if self.kind == 2 { self.last_line_at_0 } else { row == r4 && row_end };
+        let mut frame_start = false;
+        if self.vertical_adjust {
+            self.adjust_lines = self.adjust_lines.saturating_add(1);
+            if self.adjust_lines >= r5 {
+                frame_start = true;
+            } else if self.kind != 4 && row_end {
+                // 1 and 2: C4 steps when C9 meets R9, whatever R4.
+                self.scan_line_counter = 0;
+                self.character_row_counter = (row + 1) & 0x7f;
+            } else {
+                self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
+            }
+        } else if last {
+            if r5 > 0 {
+                self.vertical_adjust = true;
+                self.adjust_lines = 0;
+                self.scan_line_counter = 0;
+                // 3 and 4 keep C4 at R4 through the adjust.
+                if self.kind != 4 {
+                    self.character_row_counter = (row + 1) & 0x7f;
+                }
+            } else {
+                frame_start = true;
+            }
+        } else if row_end {
+            self.scan_line_counter = 0;
+            self.character_row_counter = (row + 1) & 0x7f;
+        } else {
+            self.scan_line_counter = (self.scan_line_counter + 1) & 0x1f;
+        }
+
+        let start_address = ((self.register(Register::DisplayStartAddressHigh) as u16 & 0x3f) << 8)
+            | self.register(Register::DisplayStartAddressLow) as u16;
+        if frame_start {
+            self.character_row_counter = 0;
+            self.scan_line_counter = 0;
+            self.vertical_adjust = false;
+            self.adjust_lines = 0;
+            self.vertical_border = false;
+            self.display_start_address = start_address;
+        }
+        // CRTC 1 reloads the pointer from R12 / R13 on every line of C4 = 0.
+        if self.kind == 1 && self.character_row_counter == 0 {
+            self.display_start_address = start_address;
+        }
+        self.address = self.display_start_address;
+        self.horizontal_display = true;
+        self.r1_reached = false;
+        self.last_line_at_0 = !self.vertical_adjust && self.last_line();
+
+        // VSYNC: 16 lines on CRTC 1 and 2 (R3h unused), R3h lines (0: 16) on 3 and 4; 1 and 2
+        // start it once per C4 = R7 equality, 3 and 4 whenever C4 = R7 with C9 = 0.
+        let r7 = self.register(Register::VerticalSyncPosition);
+        let equal = self.character_row_counter == r7;
+        if equal != self.vsync_equal {
+            self.vsync_equal = equal;
+            self.vsync_blocked = false;
+        }
+        if self.vsync {
+            self.vsync_lines = (self.vsync_lines + 1) & 0x0f;
+            let length = if self.kind == 4 {
+                self.register(Register::HorizontalAndVerticalSyncWidths) >> 4
+            } else {
+                0
+            };
+            if self.vsync_lines == length {
+                self.vsync = false;
+            }
+        }
+        let start = if self.kind == 4 {
+            equal && self.scan_line_counter == 0
+        } else {
+            equal && !self.vsync_blocked
+        };
+        if !self.vsync && start {
+            self.vsync = true;
+            self.vsync_lines = 0;
+            self.vsync_blocked = true;
+        }
+    }
+
     fn end_vsync(&mut self) {
         self.vsync = false;
         self.vsync_end_due = false;
@@ -502,7 +630,8 @@ impl HitachiHd6845s {
                 self.end_vsync();
             }
         }
-        match self.horizontal_counter {
+        // CRTC 0's C0 = 1 and C0 = 2 states (the other types decide at the line's end).
+        match if self.kind == 0 { self.horizontal_counter } else { u8::MAX } {
             1 => {
                 self.scan_line_managed = true;
                 if !self.vertical_adjust {
@@ -546,7 +675,8 @@ impl HitachiHd6845s {
             _ => {}
         }
         // R0 < 2: the adjust armed at C0 = 0 or 1 is never cancelled.
-        if self.horizontal_counter == self.register(Register::HorizontalTotal)
+        if self.kind == 0
+            && self.horizontal_counter == self.register(Register::HorizontalTotal)
             && self.horizontal_counter < 2
             && self.adjust_armed
         {
@@ -565,13 +695,27 @@ impl HitachiHd6845s {
                 self.display_start_address = self.address;
             }
         }
-        if self.character_row_counter == self.register(Register::VerticalDisplayed) {
-            self.parity_r6 = !self.parity_frame;
-            let first_line = self.character_row_counter == 0 && self.scan_line_counter == 0;
-            if !first_line || !self.horizontal_display {
-                self.vertical_border = true;
+        let r6 = self.register(Register::VerticalDisplayed);
+        match self.kind {
+            0 => {
+                if self.character_row_counter == r6 {
+                    self.parity_r6 = !self.parity_frame;
+                    let first_line = self.character_row_counter == 0 && self.scan_line_counter == 0;
+                    if !first_line || !self.horizontal_display {
+                        self.vertical_border = true;
+                    }
+                }
             }
+            // R6 met on any character: the border holds to the frame's end.
+            1 | 2 if self.character_row_counter == r6 => self.vertical_border = true,
+            // 3 and 4 test R6 at the line's start only.
+            4 if self.horizontal_counter == 0 && self.character_row_counter == r6 => {
+                self.vertical_border = true
+            }
+            _ => {}
         }
+        // CRTC 1: R6 = 0 shows border while it stays 0.
+        let r6_zero = self.kind == 1 && r6 == 0;
 
         // HSYNC from C0 = R2, for R3l characters (none for 0).
         if !self.hsync && self.horizontal_counter == self.register(Register::HorizontalSyncPosition)
@@ -584,13 +728,18 @@ impl HitachiHd6845s {
         let first_line_r6 = self.character_row_counter == 0
             && self.scan_line_counter == 0
             && self.register(Register::VerticalDisplayed) == 0;
-        let shown = self.horizontal_display && !self.vertical_border;
+        let shown = self.horizontal_display && !self.vertical_border && !r6_zero;
         self.display_history = [shown, self.display_history[0], self.display_history[1]];
         // Half a character of border: R6 = 0 on the first line, and the line's last character
         // when C0 never met R1 (C0 = R0 takes its place).
         let last_without_r1 =
             self.horizontal_counter == self.register(Register::HorizontalTotal) && !self.r1_reached;
-        self.half_border = shown && (first_line_r6 || last_without_r1);
+        // CRTC 0 and 2 send that half border; 1, 3 and 4 do not (CRTC 2 has no R6 = 0 case).
+        self.half_border = match self.kind {
+            0 => shown && (first_line_r6 || last_without_r1),
+            2 => shown && last_without_r1,
+            _ => false,
+        };
     }
 }
 
@@ -600,7 +749,7 @@ impl Snapshottable for HitachiHd6845s {
     fn debug_view(&self) -> Self::View {
         CrtcDebugView {
             registers: self.registers,
-            selected_register: Register::try_from(self.selected_register).unwrap(),
+            selected_register: Register::try_from(self.selected_register).unwrap_or(Register::Unused),
             horizontal_counter: self.horizontal_counter,
             character_row_counter: self.character_row_counter,
             scan_line_counter: self.scan_line_counter,
@@ -623,7 +772,13 @@ impl CrtController for HitachiHd6845s {
         let function = (port >> 8) & 0x03;
 
         match function {
-            2 => 0xff, // TODO: handle read depending on CRTC type
+            // CRTC 1's status register: bit 5, R6's border condition; 3 and 4 read the registers
+            // on both ports; 0 and 2 have no status register.
+            2 => match self.kind {
+                1 => (self.status_border as u8) << 5,
+                4 => self.read_register(),
+                _ => 0xff,
+            },
             3 => self.read_register(),
             _ => 0xff, // TODO: properly emulate floating bus
         }
@@ -650,16 +805,23 @@ impl CrtController for HitachiHd6845s {
 
         if self.hsync {
             self.horizontal_sync_width_counter = (self.horizontal_sync_width_counter + 1) & 0x0f;
-            if self.horizontal_sync_width_counter
-                == self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f
-            {
+            let r3l = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f;
+            // CRTC 1 stops an HSYNC when R3l is 0; the others count 16 characters to reach 0.
+            if self.horizontal_sync_width_counter == r3l || (self.kind == 1 && r3l == 0) {
                 self.hsync = false;
             }
+        }
+        if self.kind == 1 && self.horizontal_counter == self.register(Register::HorizontalTotal) {
+            self.status_border = self.vertical_border;
         }
         self.address = (self.address + 1) & 0x3fff;
         if self.horizontal_counter == self.register(Register::HorizontalTotal) {
             self.horizontal_counter = 0;
-            self.line_start();
+            if self.kind == 0 {
+                self.line_start();
+            } else {
+                self.line_start_other();
+            }
         } else {
             self.horizontal_counter = self.horizontal_counter.wrapping_add(1);
         }
@@ -732,10 +894,18 @@ impl CrtController for HitachiHd6845s {
 
     /// DISPEN, delayed by R8's skew (1 or 2 characters; 3 keeps the border on).
     fn read_display_enabled(&self) -> bool {
+        // CRTC 1 and 2 have no skew.
+        if self.kind == 1 || self.kind == 2 {
+            return self.display_history[0];
+        }
         match (self.register(Register::InterlaceAndSkew) >> 4) & 0x03 {
             3 => false,
             skew => self.display_history[skew as usize],
         }
+    }
+
+    fn set_type(&mut self, kind: u8) {
+        self.kind = if kind == 3 { 4 } else { kind };
     }
 
     fn read_horizontal_sync(&self) -> bool {
@@ -828,6 +998,12 @@ impl CrtController for AnyCrtController {
     fn read_hsync_cut(&self) -> bool {
         match self {
             AnyCrtController::HitachiHd6845s(crtc) => crtc.read_hsync_cut(),
+        }
+    }
+
+    fn set_type(&mut self, kind: u8) {
+        match self {
+            AnyCrtController::HitachiHd6845s(crtc) => crtc.set_type(kind),
         }
     }
 }
@@ -950,6 +1126,83 @@ mod tests {
         let rows: Vec<(u8, u8)> = seen.iter().map(|l| (l.0, l.1)).collect();
         assert_eq!(&rows[14..17], &[(1, 7), (2, 8), (2, 9)]);
         assert_eq!(c.character_row_counter, 2);
+    }
+
+    fn typed(kind: u8, r4: u8, r5: u8) -> HitachiHd6845s {
+        let mut c = crtc(r4, r5);
+        c.set_type(kind);
+        c
+    }
+
+    /// The lines VSYNC lasts in a frame.
+    fn vsync_lines(c: &mut HitachiHd6845s) -> u32 {
+        let mut steps = 0;
+        frame(c, |c| {
+            if c.vsync {
+                steps += 1;
+            }
+        });
+        steps / 64
+    }
+
+    #[test]
+    fn every_type_counts_a_frame_of_r4_plus_one_rows_and_r5_lines() {
+        for kind in [1, 2, 4] {
+            let mut c = typed(kind, 4, 3);
+            frame(&mut c, |_| {});
+            assert_eq!(frame(&mut c, |_| {}), 5 * 8 + 3, "type {kind}");
+        }
+    }
+
+    #[test]
+    fn crtc_1_and_2_vsync_lasts_16_lines_3_and_4_r3h() {
+        for (kind, lines) in [(0, 8), (1, 16), (2, 16), (4, 8)] {
+            let mut c = typed(kind, 38, 0);
+            set(&mut c, 7, 30);
+            frame(&mut c, |_| {});
+            assert_eq!(vsync_lines(&mut c), lines, "type {kind}");
+        }
+    }
+
+    #[test]
+    fn crtc_1_reloads_r12_r13_on_every_line_of_row_0() {
+        let mut c = typed(1, 4, 0);
+        frame(&mut c, |_| {});
+        let mut written = false;
+        frame(&mut c, |c| {
+            if !written && c.scan_line_counter == 3 && c.horizontal_counter == 10 {
+                set(c, 13, 0x20);
+                written = true;
+            }
+        });
+        // Mid-row: the next line of row 0 starts from the new R13.
+        let mut c2 = typed(1, 4, 0);
+        frame(&mut c2, |_| {});
+        let mut seen = None;
+        let mut written = false;
+        frame(&mut c2, |c| {
+            if !written && c.scan_line_counter == 3 && c.horizontal_counter == 10 {
+                set(c, 13, 0x20);
+                written = true;
+            }
+            if written && seen.is_none() && c.scan_line_counter == 4 && c.horizontal_counter == 0 {
+                seen = Some(c.address);
+            }
+        });
+        assert_eq!(seen, Some(0x20));
+    }
+
+    #[test]
+    fn crtc_4_keeps_c4_at_r4_through_the_adjust() {
+        let mut c = typed(4, 4, 3);
+        frame(&mut c, |_| {});
+        let mut rows = Vec::new();
+        frame(&mut c, |c| {
+            if c.vertical_adjust {
+                rows.push(c.character_row_counter);
+            }
+        });
+        assert!(!rows.is_empty() && rows.iter().all(|r| *r == 4), "{rows:?}");
     }
 
     #[test]

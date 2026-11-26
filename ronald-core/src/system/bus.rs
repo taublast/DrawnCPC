@@ -100,17 +100,24 @@ where
     C: CrtController,
     G: GateArray,
 {
-    pub fn new(_crtc_type: CrtcType, disk_drives: DiskDrives) -> Self {
+    pub fn new(crtc_type: CrtcType, disk_drives: DiskDrives) -> Self {
         let fdc = match disk_drives {
             DiskDrives::None => FloppyDiskController::new(0),
             DiskDrives::One => FloppyDiskController::new(1),
             DiskDrives::Two => FloppyDiskController::new(2),
         };
 
-        Self {
+        let mut bus = Self {
             fdc,
             ..Default::default()
-        }
+        };
+        bus.crtc.set_type(match crtc_type {
+            CrtcType::Type0 => 0,
+            CrtcType::Type1 => 1,
+            CrtcType::Type2 => 2,
+            CrtcType::Type4 => 4,
+        });
+        bus
     }
 }
 
