@@ -1,21 +1,20 @@
-/target
+# DrawnCPC
+
+# Rust builds
+target/
 **/*.rs.bk
-/data
 
-keyconfig*.yml
-keymap.json
-keymap.backup.json
+# Browser build (ronald-drawnui/web.ps1, web.sh)
+ronald-drawnui/dist/
 
-profile.json.gz
+# Cloudflare tooling (wrangler state, CORS helper deploys)
+.wrangler/
+cors-worker/node_modules/
 
-# Local Netlify folder
-.netlify
-justfile
+# Private notes for coding agents
+CLAUDE.md
 
-/ronald-core/rom/*.rom
-!/ronald-core/rom/zexdoc.rom
-!/ronald-core/rom/zexall.rom
-
+# ronald-egui, Ronald's own frontend, kept in the repository
 /ronald-egui/assets/keys/examples
 /ronald-egui/roms/*.rom
 /ronald-egui/roms/*.zip
@@ -23,5 +22,3 @@ justfile
 /ronald-egui/tests/snapshots/*.old.png
 /ronald-egui/tests/snapshots/*.new.png
 /ronald-egui/tests/snapshots/*.diff.png
-
-CLAUDE.md
