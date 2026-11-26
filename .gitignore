@@ -1,6 +1,5 @@
 /target
 **/*.rs.bk
-/docs
 /data
 
 keyconfig*.yml
