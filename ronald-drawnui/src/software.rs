@@ -189,6 +189,9 @@ pub struct Software {
     /// picture each card image waits for now: a recycled card takes only its current title's.
     wanted: std::cell::RefCell<Vec<(String, Handle<SkiaImage>)>>,
     bound: std::cell::RefCell<std::collections::HashMap<ControlId, String>>,
+    /// Each card image's title cover (the cover and its label) and the title it shows now: a
+    /// picture that cannot be had shows the cover instead.
+    covers: std::cell::RefCell<std::collections::HashMap<ControlId, (Handle<SkiaShape>, Handle<SkiaLabel>, String)>>,
     /// What the grid shows now: search, source filter, sources' state and page size.
     grid_shown: Option<(String, Option<usize>, u64)>,
     /// The cards' groups for what the grid shows (the grid has `limit` of them at most).
@@ -794,6 +797,9 @@ fn picture_file(folder: &std::path::Path, url: &str) -> PathBuf {
 /// download asked for on the frame (`tick`).
 fn bound_picture(app: &App, source: &str, image: Handle<SkiaImage>) -> String {
     app.software.bound.borrow_mut().insert(image.into(), source.to_owned());
+    if app.software.missing.contains(source) {
+        return String::new();
+    }
     let Some(folder) = app.software.pictures_folder.as_ref().filter(|_| source.starts_with("http")) else {
         return remote::via(source);
     };
@@ -879,9 +885,36 @@ fn picture_arrived(app: &mut App, cx: &mut Cx, url: &str, bytes: Vec<u8>) {
         }
         _ => {
             app.software.missing.insert(url.to_owned());
+            for image in images {
+                show_cover_for(app, cx, image, url);
+            }
         }
     }
     fetch_pictures(app, cx);
+}
+
+/// A card image whose picture cannot be had (none at the address, or not a picture): the address
+/// is not asked again this run, and the card shows its title cover while it still shows `url`.
+fn picture_failed(app: &mut App, cx: &mut Cx, image: Handle<SkiaImage>) {
+    let Some(url) = app.software.bound.borrow().get(&ControlId::from(image)).cloned() else { return };
+    app.software.missing.insert(url.clone());
+    show_cover_for(app, cx, image, &url);
+}
+
+fn show_cover_for(app: &App, cx: &mut Cx, image: Handle<SkiaImage>, url: &str) {
+    if app.software.bound.borrow().get(&ControlId::from(image)).is_some_and(|c| c != url) {
+        return;
+    }
+    let Some((cover, label, title)) = app.software.covers.borrow().get(&ControlId::from(image)).cloned() else { return };
+    if let Some(mut c) = cx.get_mut(cover) {
+        c.set_is_visible(true);
+    }
+    if let Some(mut l) = cx.get_mut(label) {
+        l.set_text(title.to_uppercase());
+    }
+    if let Some(mut i) = cx.get_mut(image) {
+        i.set_source(String::new());
+    }
 }
 
 fn meta(entry: &Entry) -> String {
@@ -968,7 +1001,13 @@ fn card_template() -> (Build<SkiaShape>, CardHandles) {
             // The kind and the number of versions as badges on the screenshot.
             SkiaLayer::new().fill_x().height_request(175.0).children((
                 cover(16.0, String::new(), &mut h.cover_title).is_visible(false).assign(&mut h.cover),
-                SkiaImage::new(String::new()).fill().aspect(TransformAspect::AspectFit).accessibility_role(Aria::PRESENTATION).assign(&mut h.image),
+                SkiaImage::new(String::new())
+                    .fill()
+                    .aspect(TransformAspect::AspectFit)
+                    .accessibility_role(Aria::PRESENTATION)
+                    // In the browser the image loads the address itself: a failure says so here.
+                    .on_error(|me, app: &mut App, cx, _source| picture_failed(app, cx, me))
+                    .assign(&mut h.image),
                 badge(&mut h.kind, &mut h.kind_chip).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
                 badge(&mut h.count, &mut h.count_chip).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Start).margin(8),
             )),
@@ -994,7 +1033,9 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
         }
     }
     let versions = if count > 1 { format!(". {count} versions, from {}", places.join(", ")) } else { String::new() };
-    let picture = bound_picture(app, &source.resolve(&entry.screenshot), h.image);
+    let address = source.resolve(&entry.screenshot);
+    let picture = bound_picture(app, &address, h.image);
+    app.software.covers.borrow_mut().insert(h.image.into(), (h.cover, h.cover_title, entry.title.clone()));
     if let Some(mut image) = cx.get_mut(h.image) {
         image.set_source(picture);
     }
@@ -1008,7 +1049,7 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
     };
     text(cx, h.title, entry.title.clone());
     text(cx, h.meta, meta(entry));
-    let no_picture = entry.screenshot.is_empty();
+    let no_picture = entry.screenshot.is_empty() || app.software.missing.contains(&address);
     if let Some(mut c) = cx.get_mut(h.cover) {
         c.set_is_visible(no_picture);
     }
