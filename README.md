@@ -1,12 +1,9 @@
 DrawnCPC
 ========
 
-DrawnCPC is an Amstrad CPC 6128 emulator for the desktop and the browser. Its emulation core is
-based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge and reworked for DrawnCPC
-(see "The emulation core"); its whole interface is drawn with
-[DrawnUI for Rust](https://crates.io/crates/drawnui).
-
-![Ikari Warriors running in DrawnCPC](docs/game.png)
+DrawnCPC is an Amstrad CPC 6128 emulator for desktop and browser. 
+Core: based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge.
+UI drawn with [DrawnUI for Rust](https://crates.io/crates/drawnui).
 
 ## What it does
 
