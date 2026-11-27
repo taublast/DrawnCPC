@@ -1286,6 +1286,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "drawncpc-core"
+version = "0.4.0"
+dependencies = [
+ "criterion",
+ "log",
+ "num_enum",
+ "psg",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "drawncpc-egui"
+version = "0.4.0"
+dependencies = [
+ "console_error_panic_hook",
+ "cpal",
+ "directories",
+ "drawncpc-core",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "egui_kittest",
+ "env_logger",
+ "hex",
+ "idb",
+ "js-sys",
+ "kittest",
+ "log",
+ "open",
+ "reqwest",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha3",
+ "url",
+ "walkdir",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "wgpu",
+ "zip",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4095,53 +4142,6 @@ dependencies = [
  "serde_derive",
  "typeid",
  "unicode-ident",
-]
-
-[[package]]
-name = "ronald-core"
-version = "0.4.0"
-dependencies = [
- "criterion",
- "log",
- "num_enum",
- "psg",
- "rand 0.10.4",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "ronald-egui"
-version = "0.4.0"
-dependencies = [
- "console_error_panic_hook",
- "cpal",
- "directories",
- "eframe",
- "egui",
- "egui_extras",
- "egui_kittest",
- "env_logger",
- "hex",
- "idb",
- "js-sys",
- "kittest",
- "log",
- "open",
- "reqwest",
- "rfd",
- "ronald-core",
- "serde",
- "serde_json",
- "sha3",
- "url",
- "walkdir",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "web-time",
- "wgpu",
- "zip",
 ]
 
 [[package]]

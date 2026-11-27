@@ -1,0 +1,1211 @@
+//! DrawnCPC: an Amstrad CPC 6128 emulator on DrawnUI for Rust: drawncpc-core runs the machine, this
+//! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
+
+mod basic;
+mod cpc_keyboard;
+mod debugger;
+mod disk_start;
+mod drive_sound;
+mod helpers;
+mod hexedit;
+mod joystick;
+mod keys;
+mod menu;
+mod music;
+mod screen;
+mod remote;
+mod settings;
+mod software;
+mod sound;
+mod tools;
+mod tune;
+mod typing;
+#[cfg(target_os = "emscripten")]
+mod web_pick;
+mod ym;
+mod zip;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod shaker;
+
+use std::path::PathBuf;
+
+use drawnui::prelude::*;
+use drawnui::skia::{AlphaType, ColorType, Data, ImageInfo, images};
+use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
+use drawncpc_core::system::{CrtcType, SystemConfig};
+use drawncpc_core::system::memory::RomSlot;
+use drawnui_audio::Audio;
+use drawncpc_core::{Driver, VideoSink};
+use joystick::Joystick;
+use menu::{Action, MenuState};
+use screen::{KeyInput, Screen};
+use sound::Sound;
+use tune::TuneState;
+use typing::{LineRecorder, Recent, Typer};
+
+// The CPC 6128 system ROMs. © Amstrad, who allow them to be shipped with emulators.
+const OS_ROM: &[u8] = include_bytes!("../roms/cpc6128_os.bin");
+const BASIC_ROM: &[u8] = include_bytes!("../roms/cpc6128_basic.bin");
+const AMSDOS_ROM: &[u8] = include_bytes!("../roms/cpc6128_amsdos.bin");
+// The French 6128's: its own OS (AZERTY keyboard, accented characters) and BASIC; the same AMSDOS.
+const FR_OS_ROM: &[u8] = include_bytes!("../roms/cpc6128_fr_os.bin");
+const FR_BASIC_ROM: &[u8] = include_bytes!("../roms/cpc6128_fr_basic.bin");
+
+/// The emulator runs in steps of one PAL frame (20 ms).
+const STEP_US: f64 = 20_000.0;
+/// At most this much emulated time per drawn frame: after a stall the machine slows, never races.
+const MAX_CATCH_UP_US: f64 = 100_000.0;
+/// A key stays down for at least this much emulated time: the CPC firmware scans the keyboard once
+/// per frame (and wants it twice for a new key), so a quicker tap would never be seen.
+const MIN_HOLD_US: f64 = 40_000.0;
+/// Emulator steps from a reset to BASIC's Ready, with room (the 6128 needs about 1.5 s).
+/// The browser has no Insert disk yet, so no autostart there.
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
+const BOOT_STEPS: u32 = 110;
+
+const BAR: u32 = 0xFF1A1D27;
+/// The drive LED, as on the 6128: a dim red glow while idle, bright red while the disk is read.
+const LED_IDLE: u32 = 0xFF3A0B0B;
+const LED_LIT: u32 = 0xFFFF3B2E;
+const TEXT_DIM: u32 = 0xFF9AA1B5;
+const BAR_HEIGHT: f32 = 48.0;
+
+thread_local! {
+    /// The CRTC type the settings chose.
+    static CRTC: std::cell::Cell<CrtcType> = const { std::cell::Cell::new(CrtcType::Type0) };
+}
+
+/// The 6128 of the model in use (`typing::model`): its OS and BASIC ROMs, AMSDOS; the chosen CRTC.
+fn config() -> SystemConfig {
+    let mut config = SystemConfig::default();
+    config.crtc = CRTC.get();
+    let (os, basic) = typing::model().roms();
+    config.roms.insert(RomSlot::Lower, os.to_vec());
+    config.roms.insert(RomSlot::Upper(0), basic.to_vec());
+    config.roms.insert(RomSlot::Upper(7), AMSDOS_ROM.to_vec());
+    config
+}
+
+/// Keeps the last finished frame for the screen.
+#[derive(Default)]
+struct Video {
+    frame: Vec<u8>,
+    fresh: bool,
+}
+
+impl VideoSink for Video {
+    fn draw_frame(&mut self, buffer: &[u8]) {
+        let len = SCREEN_BUFFER_WIDTH * SCREEN_BUFFER_HEIGHT * 4;
+        self.frame.clear();
+        self.frame.extend_from_slice(&buffer[..len]);
+        self.fresh = true;
+    }
+}
+
+#[derive(Clone)]
+pub struct Disk {
+    pub image: Vec<u8>,
+    pub path: PathBuf,
+}
+
+struct Held {
+    key: &'static str,
+    /// Emulated time since the press.
+    age_us: f64,
+    /// Let go, waiting for `MIN_HOLD_US`.
+    released: bool,
+}
+
+/// A key that typed a character: the CPC key that types the same character, and whether the CPC's
+/// Shift goes with it (`"` is Shift+2 on the CPC whatever the PC needs for it).
+struct Typed {
+    code: InputKey,
+    key: &'static str,
+    shift: bool,
+    /// Pressed on the CPC: it waits until the CPC's Shift is as the character needs.
+    pressed: bool,
+    /// Let go on the PC; kept while the CPC key is still down (its shortest hold).
+    up: bool,
+}
+
+pub struct App {
+    driver: Driver,
+    video: Video,
+    pending_us: f64,
+    /// CPC keys held now, to release them all when the screen loses the keyboard.
+    held: Vec<Held>,
+    /// A Shift key is down on the PC.
+    host_shift: bool,
+    /// Keys held that type characters, newest last: the newest decides the CPC's Shift.
+    typed: Vec<Typed>,
+    disk: Option<Disk>,
+    /// The tape in the cassette deck; it plays whenever the CPC runs the motor.
+    tape: Option<Disk>,
+    /// The tape was put in after the disk: the top bar, Start and the LED are the tape's.
+    tape_active: bool,
+    /// The top bar's text as last shown (the tape's progress changes it while it plays).
+    status_shown: String,
+    /// The disk in drive A is music by its source's list (From Internet sets it for the next disk).
+    disk_music: bool,
+    next_disk_music: bool,
+    /// The disks that came from titles listed as music, kept in the data folder (`music-disks.txt`).
+    music_disks: helpers::MusicDisks,
+    /// A music disk waiting for the program that plays it to load (`helpers`).
+    helper_swap: Option<helpers::Swap>,
+    /// The tune player's screen (`music`).
+    music: music::Music,
+    focused_once: bool,
+    screen: Handle<Screen>,
+    menu: MenuState,
+    /// Command lines typed into the CPC from the menus.
+    typer: Typer,
+    /// The line the user is typing, and the lines typed before.
+    recorder: LineRecorder,
+    recent: Recent,
+    /// File > Recent: the disks and tapes put in last.
+    recent_media: RecentMedia,
+    /// The name File > Recent shows for the next disk or tape put in (From Internet sets it).
+    next_name: Option<String>,
+    led: Handle<SkiaShape>,
+    led_lit: bool,
+    sound: Sound,
+    tune: TuneState,
+    joystick: Joystick,
+    /// The PC keys of the CPC's special keys and of the menu bar (Settings > Keyboard).
+    keymap: keys::KeyMap,
+    settings: settings::Settings,
+    /// The CPC's keyboard drawn under its screen, and what the pointer does on it.
+    keyboard_view: Handle<SkiaLayout>,
+    keyboard_button: Handle<SkiaShape>,
+    keyboard_height: f32,
+    drawn_keys: cpc_keyboard::DrawnKeys,
+    /// The Insert disk dialog, open on a thread of its own: the app keeps running while it is
+    /// open (the menu that asked closes, the CPC goes on), and its answer comes here.
+    #[cfg(not(target_os = "emscripten"))]
+    disk_dialog: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
+    /// Where the disk last put in drive A is noted, to put it back at the next start.
+    last_disk_file: Option<PathBuf>,
+    /// The tuning panel's Play test: milliseconds since it started.
+    drive_test: Option<f32>,
+    /// Emulated time since the disk in drive A was last checked for writes (`keep_written_disk`).
+    disk_check_us: f64,
+    /// Disk files backed up before their first write by the CPC (`<name>.dsk.bak`), this run.
+    backed_up: Vec<PathBuf>,
+    /// Freeze and the monitor screens.
+    tools: tools::Tools,
+    /// The CPC, with the tool screens over it.
+    shell: Handle<SkiaShell>,
+    /// The debugger screens' state.
+    debugger: debugger::Debugger,
+    /// The Software screens: the sources and their titles.
+    software: software::Software,
+    /// The window is in the background (phones): no sound.
+    hidden: bool,
+}
+
+impl App {
+    /// `data`: the folder the recent lines and the sound settings are kept in (`None`: nothing is
+    /// kept); `audio`: the sound output (`None`: silent).
+    fn new(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Self {
+        // The browser keeps the settings and the typed lines only: its disks have no paths to
+        // come back to, and its pictures load from addresses, not files.
+        let files = if cfg!(target_os = "emscripten") { None } else { data.clone() };
+        // The CPC model comes first: it picks the ROMs and the keyboard.
+        let keymap = keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt")));
+        typing::set_model(keymap.model);
+        CRTC.set(keymap.crtc);
+        let mut app = App {
+            driver: Driver::with_config(config()),
+            video: Video::default(),
+            pending_us: 0.0,
+            held: Vec::new(),
+            host_shift: false,
+            typed: Vec::new(),
+            disk,
+            tape: None,
+            tape_active: false,
+            status_shown: String::new(),
+            disk_music: false,
+            next_disk_music: false,
+            music_disks: helpers::MusicDisks::load(files.as_ref().map(|d| d.join("music-disks.txt"))),
+            helper_swap: None,
+            music: music::Music::default(),
+            focused_once: false,
+            screen: Handle::default(),
+            menu: MenuState::default(),
+            typer: Typer::default(),
+            recorder: LineRecorder::default(),
+            recent: Recent::load(data.as_ref().map(|d| d.join("recent.txt"))),
+            recent_media: RecentMedia::load(files.as_ref().map(|d| d.join("recent-media.txt"))),
+            next_name: None,
+            led: Handle::default(),
+            led_lit: false,
+            sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
+            tune: TuneState::default(),
+            joystick: Joystick::load(data.as_ref().map(|d| d.join("joystick.txt"))),
+            keymap,
+            settings: settings::Settings::default(),
+            keyboard_view: Handle::default(),
+            keyboard_button: Handle::default(),
+            keyboard_height: 0.0,
+            drawn_keys: cpc_keyboard::DrawnKeys::default(),
+            last_disk_file: files.as_ref().map(|d| d.join("last-disk.txt")),
+            #[cfg(not(target_os = "emscripten"))]
+            disk_dialog: None,
+            drive_test: None,
+            disk_check_us: 0.0,
+            backed_up: Vec::new(),
+            tools: tools::Tools::default(),
+            shell: Handle::default(),
+            debugger: debugger::Debugger::default(),
+            software: software::Software::load(files),
+            hidden: false,
+        };
+        // No disk asked for on the command line: the one in drive A last time, if it is still there.
+        if app.disk.is_none() {
+            app.disk = app.last_disk_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|path| {
+                let path = PathBuf::from(path.trim());
+                std::fs::read(&path).ok().map(|image| Disk { image, path })
+            });
+        }
+        app.insert_disk();
+        // File > Recent's first entry: the disk in drive A, from before Recent was kept.
+        if app.recent_media.items.is_empty()
+            && let Some(disk) = &app.disk
+        {
+            let name = disk.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            app.recent_media.add(&disk.path.clone(), &name);
+        }
+        app
+    }
+
+    fn insert_disk(&mut self) {
+        if let Some(disk) = &self.disk {
+            self.driver.load_disk(0, disk.image.clone(), disk.path.clone());
+            if let Some(file) = &self.last_disk_file {
+                if let Some(folder) = file.parent() {
+                    let _ = std::fs::create_dir_all(folder);
+                }
+                let _ = std::fs::write(file, disk.path.to_string_lossy().as_bytes());
+            }
+        }
+    }
+
+    /// The top bar's line: what was put in last, the disk in drive A or the tape and how far it
+    /// has played.
+    fn disk_text(&self) -> String {
+        if let Some(tape) = self.tape.as_ref().filter(|_| self.tape_active) {
+            let name = tape.path.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
+            let at = (self.driver.tape_progress().unwrap_or(0.0) * 100.0) as u32;
+            return format!("Tape: {name} · {at}%");
+        }
+        match &self.disk {
+            Some(disk) => format!("Drive A: {}", disk.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
+            None => "Drive A: empty".into(),
+        }
+    }
+
+    pub(crate) fn has_tape(&self) -> bool {
+        self.tape.is_some()
+    }
+
+    pub(crate) fn tape_active(&self) -> bool {
+        self.tape_active && self.tape.is_some()
+    }
+
+    fn insert_tape(&mut self) {
+        match &self.tape {
+            Some(tape) => {
+                let _ = self.driver.insert_tape(&tape.image);
+            }
+            None => self.driver.eject_tape(),
+        }
+    }
+
+    fn release_all(&mut self) {
+        for held in self.held.drain(..) {
+            self.driver.release_key(held.key);
+        }
+        self.typed.clear();
+        self.host_shift = false;
+    }
+
+    /// A CPC key goes down (or stays down if it was being let go).
+    fn press(&mut self, key: &'static str) {
+        match self.held.iter_mut().find(|h| h.key == key) {
+            Some(held) => held.released = false,
+            None => {
+                self.held.push(Held { key, age_us: 0.0, released: false });
+                self.driver.press_key(key);
+            }
+        }
+    }
+
+    /// A CPC key is let go: at once when it was down long enough to be seen, else after its
+    /// shortest hold.
+    fn release(&mut self, key: &'static str) {
+        let Some(i) = self.held.iter().position(|h| h.key == key) else { return };
+        if self.held[i].age_us >= MIN_HOLD_US {
+            self.held.remove(i);
+            self.driver.release_key(key);
+        } else {
+            self.held[i].released = true;
+        }
+    }
+
+    /// The CPC's Shift: what the newest key typing a character needs, else the PC's Shift. A
+    /// character's key goes down only once the CPC's Shift is as it needs and has been for a step
+    /// (Shift may still be in its shortest hold): `:` typed with the PC's Shift must not reach the
+    /// CPC as Shift+: (`*`).
+    fn sync_shift(&mut self) {
+        let held = &self.held;
+        self.typed.retain(|t| !(t.up && t.pressed) || held.iter().any(|h| h.key == t.key));
+        let want = self.typed.last().map_or(self.host_shift, |t| t.shift);
+        let down = self.held.iter().any(|h| h.key == "Shift" && !h.released);
+        if want && !down {
+            self.press("Shift");
+        } else if !want && down {
+            self.release("Shift");
+        }
+        // The firmware reads the keyboard once a frame: a Shift change must be seen in a scan of
+        // its own before the key, or Shift+: still reads `*`. Keys wait for the next step then.
+        if want != down {
+            return;
+        }
+        let shift_now = self.held.iter().any(|h| h.key == "Shift");
+        for i in 0..self.typed.len() {
+            let t = &self.typed[i];
+            if !t.pressed && t.shift == shift_now {
+                let (key, up) = (t.key, t.up);
+                self.typed[i].pressed = true;
+                self.press(key);
+                if up {
+                    self.release(key);
+                }
+            }
+        }
+    }
+
+    /// A key typed on the CPC: a line ended with Enter goes to Recent.
+    fn record(&mut self, key: &'static str, shift: bool) {
+        if let Some(line) = self.recorder.key(key, shift) {
+            self.recent.add(&line);
+        }
+    }
+
+    /// No sound while the CPC is frozen or the app is in the background.
+    fn apply_paused(&self) {
+        self.sound.set_paused(self.tools.frozen || self.hidden);
+    }
+
+    pub(crate) fn has_disk(&self) -> bool {
+        self.disk.is_some()
+    }
+
+    /// Types what starts the disk in drive A (`disk_start`).
+    /// Switches the joystick off; true when it was on.
+    fn joystick_off(&mut self) -> bool {
+        if !self.joystick.on {
+            return false;
+        }
+        self.release_all();
+        self.joystick.set_on(false);
+        true
+    }
+
+    fn motor_on(&self) -> bool {
+        self.driver.disk_motor_on()
+    }
+
+    fn shell(&self) -> ControlId {
+        self.shell.into()
+    }
+
+    fn software_cache(&self) -> Option<PathBuf> {
+        self.software.disks_folder_root()
+    }
+
+    /// `disk` into drive A with the CPC running on (a disk swap); `music`: its source lists it so.
+    fn insert_only(&mut self, cx: &mut Cx, disk: Disk, music: bool) {
+        self.disk = Some(disk);
+        self.disk_music = music;
+        self.insert_disk();
+        show_disk(self, cx);
+    }
+
+    /// Power cycle: a fresh machine, the disk stays in the drive.
+    /// Another CPC model: its ROMs and keyboard, from a reset.
+    fn set_model(&mut self, model: typing::Model) {
+        if self.keymap.model == model {
+            return;
+        }
+        self.keymap.set_model(model);
+        typing::set_model(model);
+        self.release_all();
+        self.reset();
+    }
+
+    /// Another CRTC chip, from a reset.
+    fn set_crtc(&mut self, crtc: CrtcType) {
+        if self.keymap.crtc == crtc {
+            return;
+        }
+        self.keymap.set_crtc(crtc);
+        CRTC.set(crtc);
+        self.release_all();
+        self.reset();
+    }
+
+    /// What the CPC wrote to the disk in drive A (SAVE, a high score, a format) becomes the disk's
+    /// image, so a reset or a Recent keeps it; on the desktop it goes to the disk's file too, after a
+    /// copy of the file as it was (`<name>.dsk.bak`, made once).
+    fn keep_written_disk(&mut self) {
+        let Some(image) = self.driver.take_written_disk(0) else { return };
+        let Some(disk) = self.disk.as_mut() else { return };
+        disk.image = image;
+        #[cfg(not(target_os = "emscripten"))]
+        if disk.path.is_file() {
+            if !self.backed_up.contains(&disk.path) {
+                let mut backup = disk.path.clone().into_os_string();
+                backup.push(".bak");
+                let backup = PathBuf::from(backup);
+                if !backup.exists() {
+                    let _ = std::fs::copy(&disk.path, &backup);
+                }
+                self.backed_up.push(disk.path.clone());
+            }
+            if let Err(error) = std::fs::write(&disk.path, &disk.image) {
+                eprintln!("drawncpc: cannot write {}: {error}", disk.path.display());
+            }
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.keep_written_disk();
+        self.held.clear();
+        self.pending_us = 0.0;
+        self.driver = Driver::with_config(config());
+        self.insert_disk();
+        self.insert_tape();
+    }
+}
+
+/// One drawn frame: the keys that came in, then the emulated time that passed, then the newest
+/// CPC frame onto the screen.
+fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
+    if !app.focused_once {
+        app.focused_once = true;
+        cx.focus(Some(app.screen));
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    disk_dialog_answer(app, cx);
+    #[cfg(target_os = "emscripten")]
+    if let Some((name, bytes)) = web_pick::take() {
+        put_picked(app, cx, name, bytes);
+    }
+    let width = cx.canvas_size().width;
+    let narrow = width < menu::NARROW;
+    menu::set_narrow(app, cx, narrow);
+    // The drawn keyboard keeps its proportions as the window's width changes.
+    app.drawn_keys.compact = cpc_keyboard::compact_for(width);
+    let height = cpc_keyboard::height_for(width);
+    if height != app.keyboard_height {
+        app.keyboard_height = height;
+        if let Some(mut view) = cx.get_mut(app.keyboard_view) {
+            view.set_height_request(height);
+        }
+    }
+    let (keys, lost) = match cx.get_mut(app.screen) {
+        Some(mut screen) => {
+            let screen = screen.control_mut();
+            (std::mem::take(&mut screen.keys), std::mem::take(&mut screen.focus_lost))
+        }
+        None => return,
+    };
+    if lost {
+        app.release_all();
+    }
+    // Frozen: the CPC takes no keys and does not run.
+    let keys = if app.tools.frozen { Vec::new() } else { keys };
+    for (i, input) in keys.iter().enumerate() {
+        match *input {
+            // The menu key takes the keyboard to the menu bar.
+            KeyInput::Down(code) if Some(code) == app.keymap.menu => menu::keys_to_bar(app, cx),
+            KeyInput::Down(code) => key_down(app, code, keys.get(i + 1)),
+            KeyInput::Up(code) => key_up(app, code),
+            // Read with the key that typed it.
+            KeyInput::Text(_) => {}
+        }
+    }
+    app.sync_shift();
+
+    let run_us = if app.tools.frozen { 0.0 } else { delta as f64 * 1_000_000.0 };
+    app.pending_us = (app.pending_us + run_us).min(MAX_CATCH_UP_US);
+    let mut steps = (app.pending_us / STEP_US) as u32;
+    app.pending_us -= steps as f64 * STEP_US;
+    if !app.tools.frozen {
+        steps = app.sound.pace(steps);
+    }
+    let mut disk_busy = None;
+    let mut breakpoint = false;
+    for _ in 0..steps {
+        if breakpoint {
+            break;
+        }
+        let active;
+        (breakpoint, active) = emulate_step(app);
+        disk_busy = Some(disk_busy.unwrap_or(false) || active);
+    }
+    if !app.tools.frozen {
+        app.sound.stepped();
+    }
+    // Once a second: what the CPC wrote to the disk is kept.
+    app.disk_check_us += steps as f64 * STEP_US;
+    if app.disk_check_us >= 1_000_000.0 {
+        app.disk_check_us = 0.0;
+        app.keep_written_disk();
+    }
+    if breakpoint {
+        debugger::stopped(app, cx);
+    }
+    tools::tick(app, cx);
+    software::tick(app, cx);
+    helpers::tick(app, cx);
+    music::tick(app, cx);
+    // The tape's progress in the top bar while one is in the deck.
+    if app.tape.is_some() {
+        show_disk(app, cx);
+    }
+
+    // The LED: lit with the disk's commands, and while the tape put in last plays.
+    let tape_on = app.tape_active() && app.driver.tape_motor_on();
+    if let Some(busy) = disk_busy.map(|busy| busy || tape_on)
+        && busy != app.led_lit
+    {
+        app.led_lit = busy;
+        if let Some(mut led) = cx.get_mut(app.led) {
+            led.set_background_color(Color::new(if busy { LED_LIT } else { LED_IDLE }));
+            led.set_shadows(if busy { vec![led_glow()] } else { Vec::new() });
+        }
+    }
+
+    if std::mem::take(&mut app.video.fresh) {
+        let info = ImageInfo::new(
+            (SCREEN_BUFFER_WIDTH as i32, SCREEN_BUFFER_HEIGHT as i32),
+            ColorType::RGBA8888,
+            AlphaType::Unpremul,
+            None,
+        );
+        if let Some(image) = images::raster_from_data(&info, Data::new_copy(&app.video.frame), SCREEN_BUFFER_WIDTH * 4)
+            && let Some(mut screen) = cx.get_mut(app.screen)
+        {
+            screen.control_mut().frame = Some(image);
+            screen.mark(Dirty::DRAW);
+        }
+    }
+}
+
+/// One 20 ms emulator step: the typed keys, the CPC, the drive, the keys held. Returns whether a
+/// breakpoint stopped it and whether the drive ran a command.
+fn emulate_step(app: &mut App) -> (bool, bool) {
+    app.typer.step(&mut app.driver);
+    let mut sink = app.sound.sink();
+    let breakpoint = app.driver.step(STEP_US as usize, &mut app.video, &mut sink);
+    // Lit for a frame in which the controller ran a command: it flickers with the commands as
+    // the real LED does. Taken every step, so a command never lights the next frame too.
+    let active = app.driver.take_disk_activity();
+    report_drive(app, active);
+    for held in &mut app.held {
+        held.age_us += STEP_US;
+    }
+    let driver = &mut app.driver;
+    app.held.retain(|h| {
+        let up = h.released && h.age_us >= MIN_HOLD_US;
+        if up {
+            driver.release_key(h.key);
+        }
+        !up
+    });
+    app.sync_shift();
+    (breakpoint, active)
+}
+
+/// Opens the Insert disk dialog on its own thread; one at a time.
+#[cfg(not(target_os = "emscripten"))]
+fn open_disk_dialog(app: &mut App) {
+    if app.disk_dialog.is_some() {
+        return;
+    }
+    let (answer, answers) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("Insert a disk or a tape")
+            .add_filter("CPC disk or tape image", &["dsk", "cdt", "tzx"])
+            .add_filter("CPC disk image", &["dsk"])
+            .add_filter("CPC tape image", &["cdt", "tzx"])
+            .pick_file();
+        let _ = answer.send(picked);
+    });
+    app.disk_dialog = Some(answers);
+}
+
+/// The dialog answered: the picked disk goes into drive A.
+#[cfg(not(target_os = "emscripten"))]
+fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
+    let Some(answers) = &app.disk_dialog else { return };
+    let picked = match answers.try_recv() {
+        Ok(picked) => picked,
+        Err(std::sync::mpsc::TryRecvError::Empty) => return,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+    };
+    app.disk_dialog = None;
+    let Some(path) = picked else { return };
+    let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
+    match std::fs::read(&path) {
+        Ok(image) if tape => put_in_deck(app, cx, Disk { image, path }),
+        Ok(image) => put_in_drive(app, cx, Disk { image, path }),
+        Err(error) => eprintln!("drawncpc: cannot read {}: {error}", path.display()),
+    }
+}
+
+/// A file picked in the browser: a disk or tape image, or a ZIP holding one.
+#[cfg(target_os = "emscripten")]
+fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
+    let path = PathBuf::from(&name);
+    let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
+    if tape {
+        put_in_deck(app, cx, Disk { image: bytes, path });
+        return;
+    }
+    match software::disks_from(&bytes, None) {
+        Ok(mut disks) if !disks.is_empty() => {
+            let image = disks.remove(0).1;
+            put_in_drive(app, cx, Disk { image, path });
+        }
+        _ => match software::tape_from(&bytes) {
+            Ok(image) => put_in_deck(app, cx, Disk { image, path }),
+            Err(_) => cx.show_toast(app.shell(), &format!("{name} is no disk or tape image DrawnCPC can read."), 6000.0),
+        },
+    }
+}
+
+/// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
+/// it typed once BASIC is ready.
+pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+    // The disk taken out keeps what the CPC wrote to it.
+    app.keep_written_disk();
+    remember(app, &disk);
+    let music = std::mem::take(&mut app.next_disk_music);
+    if music {
+        app.music_disks.add(&disk.path);
+    }
+    app.disk_music = app.music_disks.has(&disk.path);
+    app.disk = Some(disk);
+    app.tape_active = false;
+    app.helper_swap = None;
+    app.reset();
+    show_disk(app, cx);
+    start_disk(app, cx, true);
+}
+
+/// A tape just put in the deck starts at once, as on a freshly switched on 6128: reset, then
+/// |TAPE and RUN" typed once BASIC is ready, and a key for its "Press PLAY then any key".
+pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
+    if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
+        cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
+        return;
+    }
+    remember(app, &tape);
+    app.tape = Some(tape);
+    app.tape_active = true;
+    app.reset();
+    show_disk(app, cx);
+    app.typer.pause(BOOT_STEPS);
+    start_tape(app);
+}
+
+/// Types what loads the tape's first program; the deck plays it when the CPC runs the motor.
+pub(crate) fn start_tape(app: &mut App) {
+    app.typer.type_line("|tape");
+    app.typer.type_line("run\"");
+    // "Press PLAY then any key:" is on the screen by then.
+    app.typer.pause(25);
+    app.typer.type_line("");
+}
+
+/// File > Recent keeps a disk or tape put in, under the name From Internet gave it, else its
+/// file's.
+fn remember(app: &mut App, media: &Disk) {
+    let path = &media.path;
+    let name = app.next_name.take().unwrap_or_else(|| path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    app.recent_media.add(path, &name);
+    app.recent_media.keep(path, &media.image);
+}
+
+/// File > Recent: a disk or tape put back in, started as when it was first put in. Its file, else
+/// the copy kept this session (the browser has no disk folder).
+fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
+    let image = std::fs::read(&path).ok().or_else(|| app.recent_media.kept(&path));
+    let Some(image) = image else {
+        app.recent_media.remove(&path);
+        cx.show_toast(app.shell(), "That file is gone: it is off the Recent list.", 5000.0);
+        return;
+    };
+    // It keeps its name on the list.
+    app.next_name = app.recent_media.items.iter().find(|(p, _)| *p == path).map(|(_, n)| n.clone());
+    let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
+    if tape {
+        put_in_deck(app, cx, Disk { image, path });
+    } else {
+        put_in_drive(app, cx, Disk { image, path });
+    }
+}
+
+/// The disks and tapes put in last, newest first, with the names File > Recent shows; kept in a
+/// file on the desktop ("path<TAB>name" lines).
+#[derive(Default)]
+pub struct RecentMedia {
+    pub items: Vec<(PathBuf, String)>,
+    file: Option<PathBuf>,
+    /// The images of the ones put in this session, for where their file cannot be read again.
+    images: Vec<(PathBuf, Vec<u8>)>,
+}
+
+const RECENT_MEDIA_MAX: usize = 5;
+
+impl RecentMedia {
+    fn load(file: Option<PathBuf>) -> Self {
+        let items = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|text| text.lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (PathBuf::from(p), n.to_owned())).take(RECENT_MEDIA_MAX).collect())
+            .unwrap_or_default();
+        RecentMedia { items, file, images: Vec::new() }
+    }
+
+    /// Keeps the image of one on the list, for this session.
+    fn keep(&mut self, path: &std::path::Path, image: &[u8]) {
+        self.images.retain(|(p, _)| p != path);
+        self.images.insert(0, (path.to_owned(), image.to_vec()));
+        let items = &self.items;
+        self.images.retain(|(p, _)| items.iter().any(|(q, _)| q == p));
+    }
+
+    fn kept(&self, path: &std::path::Path) -> Option<Vec<u8>> {
+        self.images.iter().find(|(p, _)| p == path).map(|(_, image)| image.clone())
+    }
+
+    fn add(&mut self, path: &std::path::Path, name: &str) {
+        self.items.retain(|(p, _)| p != path);
+        self.items.insert(0, (path.to_owned(), name.to_owned()));
+        self.items.truncate(RECENT_MEDIA_MAX);
+        self.save();
+    }
+
+    fn remove(&mut self, path: &std::path::Path) {
+        self.items.retain(|(p, _)| p != path);
+        self.save();
+    }
+
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let text: String = self.items.iter().map(|(p, n)| format!("{}\t{n}\n", p.display())).collect();
+        let _ = std::fs::write(file, text);
+    }
+}
+
+fn show_disk(app: &mut App, cx: &mut Cx) {
+    let text = app.disk_text();
+    if text == app.status_shown {
+        return;
+    }
+    if let Some(mut label) = cx.get_mut(app.menu.status) {
+        label.set_text(text.clone());
+    }
+    app.status_shown = text;
+}
+
+/// Start disk (the Commands menu, the toolbar's Play, From Internet's Play): the command that starts the disk in
+/// drive A, typed once the CPC has booted (`after_boot`) or now; a disk of music with no program
+/// starts the program that plays it (`helpers`).
+pub(crate) fn start_disk(app: &mut App, cx: &mut Cx, after_boot: bool) {
+    let Some(disk) = app.disk.clone() else { return };
+    if let Some(helper) = helpers::helper_for(&disk.image, app.disk_music) {
+        helpers::run(app, cx, helper, disk);
+        return;
+    }
+    if let Some(line) = disk_start::start_line(&disk.image) {
+        if after_boot {
+            app.typer.type_line_after(&line, BOOT_STEPS);
+        } else {
+            app.typer.type_line(&line);
+        }
+    }
+}
+
+/// A PC key went down. The joystick's keys move the joystick. A key that types a character
+/// (`next` is its text) presses the CPC key typing the same character, with the CPC's Shift as
+/// that character needs: what the PC keyboard shows is what the CPC gets. Keys that type nothing
+/// (Enter, the arrows, Ctrl, Escape, the numeric pad: the CPC's f0-f9) go by position.
+fn key_down(app: &mut App, code: InputKey, next: Option<&KeyInput>) {
+    if let Some(key) = app.joystick.map(code) {
+        app.press(key);
+        return;
+    }
+    // A PC key chosen for a CPC key (Settings > Keyboard) presses that key, whatever it types.
+    if let Some(key) = app.keymap.chosen(code) {
+        app.press(key);
+        let shift = app.host_shift;
+        app.record(key, shift);
+        return;
+    }
+    // The CPC's Shift follows once every key of this frame is known (`sync_shift`).
+    if matches!(code, "ShiftLeft" | "ShiftRight") {
+        app.host_shift = true;
+        return;
+    }
+    let typed = match next {
+        // Keys by place (Settings > Keyboard): the CPC key in the same place, not the character.
+        _ if app.keymap.by_place => None,
+        Some(KeyInput::Text(text)) if !code.starts_with("Numpad") => {
+            let mut chars = text.chars();
+            chars.next().filter(|_| chars.next().is_none()).and_then(typing::key_of)
+        }
+        _ => None,
+    };
+    if let Some((key, shift)) = typed {
+        app.typed.retain(|t| t.code != code);
+        app.typed.push(Typed { code, key, shift, pressed: false, up: false });
+        app.record(key, shift);
+    } else if let Some(key) = keys::cpc_key(code) {
+        app.press(key);
+        let shift = app.host_shift;
+        app.record(key, shift);
+    }
+}
+
+fn key_up(app: &mut App, code: InputKey) {
+    if let Some(key) = app.joystick.map(code) {
+        app.release(key);
+        return;
+    }
+    if let Some(key) = app.keymap.chosen(code) {
+        app.release(key);
+        return;
+    }
+    if matches!(code, "ShiftLeft" | "ShiftRight") {
+        app.host_shift = false;
+        return;
+    }
+    if let Some(t) = app.typed.iter_mut().find(|t| t.code == code && !t.up) {
+        t.up = true;
+        let (key, pressed) = (t.key, t.pressed);
+        if pressed {
+            app.release(key);
+        }
+    } else if let Some(key) = keys::cpc_key(code) {
+        app.release(key);
+    }
+}
+
+/// What the drive does goes to its sound; the tuning panel's Play test stands in for three seconds.
+fn report_drive(app: &mut App, active: bool) {
+    let motor = app.driver.disk_motor_on();
+    let steps = app.driver.take_head_steps();
+    match app.drive_test {
+        Some(ms) => {
+            let ms = ms + STEP_US as f32 / 1000.0;
+            // A seek out over 40 tracks, reading, a seek back.
+            let steps = if ms == 300.0 || ms == 1600.0 { 40 } else { 0 };
+            app.sound.drive.report(true, (700.0..1500.0).contains(&ms), steps);
+            app.drive_test = (ms < 3000.0).then_some(ms);
+        }
+        None => app.sound.drive.report(motor, active, steps),
+    }
+}
+
+/// Runs what a menu line or its shortcut asks for; the keyboard is back on the CPC screen.
+pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
+    match action {
+        #[cfg(not(target_os = "emscripten"))]
+        Action::InsertDisk => open_disk_dialog(app),
+        #[cfg(target_os = "emscripten")]
+        Action::InsertDisk => web_pick::open(),
+        Action::Reset => app.reset(),
+        #[cfg(not(target_os = "emscripten"))]
+        Action::Exit => {
+            app.keep_written_disk();
+            cx.close_app();
+        }
+        Action::Type(line) => {
+            // A recent line used again moves to the top; the fixed commands stay out of the list.
+            if app.recent.items.iter().any(|item| *item == line) {
+                app.recent.add(&line);
+            }
+            app.typer.type_line(&line);
+        }
+        Action::OpenRecent(path) => open_recent(app, cx, path),
+        Action::StartDisk if app.tape_active() => start_tape(app),
+        Action::StartDisk => start_disk(app, cx, false),
+        Action::RewindTape => app.driver.rewind_tape(),
+        Action::EjectTape => {
+            app.tape = None;
+            app.tape_active = false;
+            app.driver.eject_tape();
+            show_disk(app, cx);
+        }
+        Action::ClearRecent => app.recent.clear(),
+        Action::Settings => settings::open(app, cx),
+        Action::Help => settings::open_page(app, cx, "help"),
+        Action::About => settings::open_page(app, cx, "about"),
+        Action::ToggleKeyboard => {
+            let shown = !app.keymap.shown;
+            app.keymap.set_shown(shown);
+        }
+        Action::ToggleFreeze => {
+            let frozen = !app.tools.frozen;
+            tools::set_frozen(app, cx, frozen);
+        }
+        Action::HexEditor => tools::open(app, cx, tools::View::Memory),
+        Action::Software => software::open(app, cx),
+        Action::Debugger => tools::open(app, cx, tools::View::Cpu),
+        Action::Crtc => tools::open(app, cx, tools::View::Crtc),
+        Action::GateArray => tools::open(app, cx, tools::View::GateArray),
+        Action::Fdc => tools::open(app, cx, tools::View::Fdc),
+        Action::StepInto => debugger::step(app, cx, debugger::Step::Into),
+        Action::StepOver => debugger::step(app, cx, debugger::Step::Over),
+        Action::StepOut => debugger::step(app, cx, debugger::Step::Out),
+        Action::Disassemble => tools::open(app, cx, tools::View::Code),
+        Action::Listing => tools::open(app, cx, tools::View::Listing),
+    }
+}
+
+/// What screen readers call the CPC screen: where the keys go, and how the menus are reached.
+fn screen_label(app: &App) -> String {
+    match app.keymap.menu {
+        Some(key) => format!("Amstrad CPC screen. Keys go to the CPC; {} opens the menu", joystick::key_label(key)),
+        None => "Amstrad CPC screen. Keys go to the CPC".to_owned(),
+    }
+}
+
+const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm1 2v8h16V8H4zm1 1h2v2H5V9zm3 0h2v2H8V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zM5 12h2v2H5v-2zm3 0h8v2H8v-2zm9 0h2v2h-2v-2z'/></svg>";
+
+/// In the bar, left of Play: shows or hides the CPC's keyboard under its screen.
+fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("CPC keyboard")
+        .tooltip("CPC keyboard")
+        .observe(|me, app: &App| {
+            me.set_accessibility_is_pressed(Some(app.keymap.shown));
+            me.set_opacity(if app.keymap.shown { 1.0 } else { 0.6 });
+        })
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::ToggleKeyboard);
+            cx.focus(Some(app.screen));
+        })
+        .assign(&mut app.keyboard_button)
+        .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+}
+
+/// The top bar: the menus at the left (titles on a wide window, a hamburger on a narrow one), the
+/// disk in drive A at the right.
+fn toolbar(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill_x()
+        .height_request(BAR_HEIGHT)
+        .padding((10, 0, 6, 0))
+        .background_color(Color::new(BAR))
+        .children((
+            SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
+                menu::hamburger(app),
+                menu::titles(app),
+            )),
+            SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+            keyboard_button(app),
+            play_button(),
+            drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
+                SkiaLabel::new(app.disk_text())
+                    .font_size(13)
+                    .text_color(Color::new(TEXT_DIM))
+                    .vertical_options(LayoutOptions::Center)
+                    .assign(&mut app.menu.status),
+                SkiaShape::new()
+                    .shape_type(ShapeType::Circle)
+                    .width_request(9)
+                    .height_request(9)
+                    .background_color(Color::new(LED_IDLE))
+                    .stroke_color(Color::new(0xFF000000))
+                    .stroke_width(1)
+                    .vertical_options(LayoutOptions::Center)
+                    .tooltip("Disk drive activity")
+                    .assign(&mut app.led),
+            ))),
+            )),
+        ))
+}
+
+const PLAY_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z'/></svg>";
+const PLAY_GREEN: u32 = 0xFF3D_C46A;
+
+/// Start in the bar, left of the drive: a green Play for the disk or the tape put in last,
+/// dimmed while there is neither.
+fn play_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("Autostart")
+        .tooltip("Autostart")
+        .observe(|me, app: &App| {
+            let can_start = app.disk.is_some() || app.tape_active();
+            me.set_opacity(if can_start { 1.0 } else { 0.35 });
+            me.set_accessibility_can_interact(Some(can_start));
+        })
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::StartDisk);
+            cx.focus(Some(app.screen));
+        })
+        .children(SkiaSvg::from_string(PLAY_ICON).width_request(16).height_request(16).tint_color(Color::new(PLAY_GREEN)))
+}
+
+/// The drive's status and LED at the top right: a click puts a disk or tape in, as File > Insert
+/// disk or tape does; lighter under the mouse.
+fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
+    let shape = SkiaShape::new()
+        .corner_radius(6)
+        .padding((8, 5))
+        .horizontal_options(LayoutOptions::End)
+        .vertical_options(LayoutOptions::Center)
+        .children(content);
+    let shape = shape
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("Insert a disk or a tape")
+        .tooltip("Insert disk or tape…")
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::InsertDisk);
+        });
+    shape
+}
+
+/// The lit LED's red glow.
+fn led_glow() -> SkiaShadow {
+    SkiaShadow::new(Color::new(LED_LIT)).x(0).y(0).blur(6).opacity(0.9)
+}
+
+fn build(app: &mut App) -> Build<SkiaLayout> {
+    // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
+    let shell = settings::routes(software::routes(tools::routes(SkiaShell::new())))
+        .titles([("music", "Music")])
+        .route("music", |app: &mut App, _| music::page(app))
+        .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
+        .nav_bar_color(Color::new(tools::NAV))
+        .page_background_color(Color::new(tools::PAGE))
+        .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
+        .assign(&mut app.shell);
+    // Drawn anew every CPC frame: no cache.
+    // The CPC's keyboard, when shown, sits under its screen and pushes it up.
+    let cpc = SkiaGrid::new().fill().row_definitions("*, Auto").row_spacing(0).background_color(Color::BLACK).children((
+        SkiaLayer::new().fill().row(0).children((
+            Screen::new()
+                .fill()
+                .observe(|me, app: &App| me.set_accessibility_label(screen_label(app)))
+                .assign(&mut app.screen),
+            tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
+        )),
+        cpc_keyboard::view(app).row(1),
+    ));
+    // The CPC's clock: around everything, so it keeps running while a tool screen hides the CPC
+    // (a hidden control's frame loop pauses).
+    SkiaLayer::new().fill().children(
+        DrawnGame::new()
+            .fill()
+            .start_loop(0.0)
+            .on_game_loop(|_me, app: &mut App, cx, delta| tick(app, cx, delta))
+            .children((shell.root(cpc), toolbar(app))),
+    )
+    // Real mouse moves: the mouse takes the menus back from the keyboard.
+    .consume_gestures(|_me, app: &mut App, _cx, g| menu::note_pointer(app, g))
+}
+
+/// The app, with `disk` in drive A; the recent lines and sound settings kept in `data`; sound
+/// through `audio` (`None`: silent).
+pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui<App> {
+    Ui::new(App::new(disk, data, audio), build)
+        .font("Default", "assets/OpenSans-Regular.ttf")
+        .font(tools::MONO, "assets/JetBrainsMono-Regular.ttf")
+        .background(Color::BLACK)
+        .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
+        .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
+        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || tools::escape(app, event, cx))
+        .on_popup_window_closed(|app: &mut App, id, cx| {
+            menu::popup_closed(app, id, cx);
+            tune::popup_closed(app, id, cx);
+        })
+        // Phones: no sound while the app is in the background.
+        .on_visibility_changed(|app: &mut App, visible, _cx| {
+            app.hidden = !visible;
+            app.apply_paused();
+        })
+        .on_window_focus(|app: &mut App, focused, _cx| {
+            if !focused {
+                app.release_all();
+            }
+        })
+}
+
+/// A disk image given on the command line, for drive A.
+fn disk_from_args() -> Option<Disk> {
+    #[cfg(target_os = "emscripten")]
+    return None;
+    #[cfg(not(target_os = "emscripten"))]
+    std::env::args().nth(1).map(PathBuf::from).and_then(|path| match std::fs::read(&path) {
+        Ok(image) => Some(Disk { image, path }),
+        Err(error) => {
+            eprintln!("drawncpc: cannot read {}: {error}", path.display());
+            None
+        }
+    })
+}
+
+pub fn run() {
+    // The release app has no console: a crash leaves its message and stack in crash.log.
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(folder) = typing::data_folder() {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = std::fs::create_dir_all(&folder);
+            let _ = std::fs::write(folder.join("crash.log"), format!("{info}
+
+{}", std::backtrace::Backtrace::force_capture()));
+            default(info);
+        }));
+    }
+    drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args(), typing::data_folder(), Audio::open().ok())));
+}
+
+/// Android: the activity starts the app here (build the library as a cdylib).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: drawnui::AndroidApp) {
+    drawnui::set_android_app(app);
+    run();
+}

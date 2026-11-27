@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["ronald-core", "ronald-egui"]
-default-members = ["ronald-egui"]
+members = ["drawncpc-core", "drawncpc-egui"]
+default-members = ["drawncpc-egui"]
 
 [profile.dev]
 opt-level = 3

@@ -4,8 +4,8 @@
 target/
 **/*.rs.bk
 
-# Browser build (ronald-drawnui/web.ps1, web.sh)
-ronald-drawnui/dist/
+# Browser build (drawncpc/web.ps1, web.sh)
+drawncpc/dist/
 
 # Cloudflare tooling (wrangler state, CORS helper deploys)
 .wrangler/
@@ -14,11 +14,11 @@ cors-worker/node_modules/
 # Private notes for coding agents
 CLAUDE.md
 
-# ronald-egui, the original egui frontend, kept in the repository
-/ronald-egui/assets/keys/examples
-/ronald-egui/roms/*.rom
-/ronald-egui/roms/*.zip
-/ronald-egui/dist
-/ronald-egui/tests/snapshots/*.old.png
-/ronald-egui/tests/snapshots/*.new.png
-/ronald-egui/tests/snapshots/*.diff.png
+# drawncpc-egui, the original egui frontend, kept in the repository
+/drawncpc-egui/assets/keys/examples
+/drawncpc-egui/roms/*.rom
+/drawncpc-egui/roms/*.zip
+/drawncpc-egui/dist
+/drawncpc-egui/tests/snapshots/*.old.png
+/drawncpc-egui/tests/snapshots/*.new.png
+/drawncpc-egui/tests/snapshots/*.diff.png

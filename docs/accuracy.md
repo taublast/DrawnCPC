@@ -19,7 +19,7 @@ matched 97 of 472 Shaker screens.
 
 ## Z80
 
-Run on CPU alone over 64 KB of RAM (`ronald-core/src/system/cpu/z80_suites.rs`): ZEXDOC and ZEXALL
+Run on CPU alone over 64 KB of RAM (`drawncpc-core/src/system/cpu/z80_suites.rs`): ZEXDOC and ZEXALL
 as CP/M programs (BDOS print calls caught), z80test as ZX Spectrum programs (RST 10h and CHAN-OPEN
 caught, even ports answering as a Spectrum's ULA). Harness checked against an independent emulator
 (the iz80 crate).
@@ -40,7 +40,7 @@ Richard Wilson's CPC and CPC+ test suite, run headless from `dev/accuracy/PLUSPA
 
 ## Video chips (Shaker 2.7)
 
-Shaker run headless from its own CSL scripts (`ronald-drawnui/src/shaker.rs`): each SSM code a test
+Shaker run headless from its own CSL scripts (`drawncpc/src/shaker.rs`): each SSM code a test
 sends saves CPC frame at that moment; each CRTC type's screens go to their own folder. Each screen is
 compared with AMSpiriT-lite 1.15's capture of the same code (portal's emulator closest to real
 machine). AMSpiriT-lite's captures are lossy WebP, so DrawnCPC's screen goes through the same
@@ -132,18 +132,18 @@ The test programs and photos are not in the repository (their terms are below); 
 folder of their own.
 
 * Z80: `Z80_SUITES=<folder with zexdoc.com, zexall.com and z80test's .tap files> cargo test
-  --release z80_suites -- --ignored --nocapture` in `ronald-core`; results in `<folder>/results`.
+  --release z80_suites -- --ignored --nocapture` in `drawncpc-core`; results in `<folder>/results`.
 * Shaker: `SHAKER_CSL=<Shaker_CSL folder> SHAKER_OUT=<folder>/out SHAKER_SCRIPTS=A-0,B-0,C-0,D-0,E-0
-  cargo test --release --lib shaker -- --ignored --nocapture` in `ronald-drawnui` (each module's
+  cargo test --release --lib shaker -- --ignored --nocapture` in `drawncpc` (each module's
   script goes on through every CRTC type: screens land in `out/crtc0` to `out/crtc4`); then
   `dev/accuracy/fetch_photos.py <folder> <type>`, `compare.py <folder> <folder>/out <type>` and
   `grade.py <folder> sheet.py <folder>/out <type>`.
 * Any CSL script (Plustest, Z80 Full Test): `CSL_FILE=<script> CSL_OUT=<out> cargo test --release
-  --lib -- --ignored --exact shaker::csl` in `ronald-drawnui`.
+  --lib -- --ignored --exact shaker::csl` in `drawncpc`.
 
 ## Sources and terms
 
-* ZEXDOC / ZEXALL: Frank D. Cringle, GNU GPL; the binaries in `ronald-core/tests/roms`.
+* ZEXDOC / ZEXALL: Frank D. Cringle, GNU GPL; the binaries in `drawncpc-core/tests/roms`.
 * z80test 1.2a: Patrik Rak (Raxoft), MIT license, github.com/raxoft/z80test releases.
 * Z80 Full Test, CPC build, and ZEX for CP/M: CPC-Power #12883 and #6346.
 * Plustest: Richard Wilson, public domain (CPC-Power #15242).

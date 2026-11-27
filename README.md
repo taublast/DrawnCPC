@@ -119,13 +119,13 @@ Measured with the standard test suites; full results and method in
 
 ## Running it
 
-Desktop (tested on Windows), from `ronald-drawnui`:
+Desktop (tested on Windows), from `drawncpc`:
 
 ```
 cargo run --release
 ```
 
-Browser: `web.ps1` (or `web.sh`) builds the page into `ronald-drawnui/dist`; serve that folder over
+Browser: `web.ps1` (or `web.sh`) builds the page into `drawncpc/dist`; serve that folder over
 http. It needs emsdk's tools on PATH and `rustup target add wasm32-unknown-emscripten`. For the
 CPC-Power, Genesis8bit and Pouët sources in the browser, see the next section.
 
@@ -204,9 +204,9 @@ Each of these is a branch of its own (`core/<what it does>`).
 
 | Folder | What it is |
 |---|---|
-| `ronald-drawnui` | DrawnCPC app |
-| `ronald-core` | DrawnCPC's emulation core; each change on a branch of its own, `core/<what it does>`, merged into `drawnui` |
-| `ronald-egui` | original egui frontend, kept as it is |
+| `drawncpc` | DrawnCPC app |
+| `drawncpc-core` | DrawnCPC's emulation core; each change on a branch of its own, `core/<what it does>`, merged into `drawnui` |
+| `drawncpc-egui` | original egui frontend, kept as it is |
 | `cors-worker` | optional helper the browser build reads CPC-Power, Genesis8bit and pouet.net through |
 | `dev/accuracy` | scripts that run and score the test suites |
 
@@ -215,7 +215,7 @@ Each of these is a branch of its own (`core/<what it does>`).
 * Emulation core: MIT license, see `LICENSE`.
 * **[psg](https://github.com/thedjinn/psg-rs)** crate: sound chip.
 * **[ST-Sound](https://github.com/arnaud-carre/StSound)** by Arnaud Carré, MIT license
-  (`ronald-drawnui/third_party/StSound`): .YM tune player.
+  (`drawncpc/third_party/StSound`): .YM tune player.
 * **Amstrad CPC CRTC Compendium** by Longshot (Logon System), CC BY-NC-ND: technical information the
   CRTC and Gate Array follow.
 * **Amstrad** allows the CPC ROMs to be shipped with emulators.

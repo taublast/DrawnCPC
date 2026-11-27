@@ -26,10 +26,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-ronald
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-drawncpc
       - name: Build
         run: cargo build --verbose
       - name: Run tests
         run: |
-          cargo test --verbose --package ronald-core
-          cargo test --verbose --package ronald-egui
+          cargo test --verbose --package drawncpc-core
+          cargo test --verbose --package drawncpc-egui

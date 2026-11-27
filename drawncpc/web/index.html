@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>DrawnCPC: Amstrad CPC 6128 emulator in your browser</title>
+    <meta name="description" content="Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger." />
+    <link rel="canonical" href="https://cpc.drawnui.net/" />
+    <meta name="theme-color" content="#121218" />
+    <link rel="icon" href="favicon.ico" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DrawnCPC" />
+    <meta property="og:url" content="https://cpc.drawnui.net/" />
+    <meta property="og:title" content="DrawnCPC: Amstrad CPC 6128 emulator in your browser" />
+    <meta property="og:description" content="Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger." />
+    <meta property="og:image" content="https://cpc.drawnui.net/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="DrawnCPC running a BASIC sunset in mode 0, drawn CPC 6128 keyboard below" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="DrawnCPC: Amstrad CPC 6128 emulator in your browser" />
+    <meta name="twitter:description" content="Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger." />
+    <meta name="twitter:image" content="https://cpc.drawnui.net/og.jpg" />
+    <meta name="twitter:image:alt" content="DrawnCPC running a BASIC sunset in mode 0, drawn CPC 6128 keyboard below" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "DrawnCPC",
+        "description": "Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger.",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Web browser",
+        "url": "https://cpc.drawnui.net/",
+        "image": "https://cpc.drawnui.net/og.jpg",
+        "author": { "@type": "Person", "name": "Nick Kovalsky" }
+      }
+    </script>
+    <style>
+      html, body { margin: 0; height: 100%; background: #121218; overflow: hidden; }
+      /* The page's text for search engines and link previews: in the page, not on screen. */
+      .about { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      noscript { position: fixed; inset: 0; display: grid; place-items: center; color: #e7eaf3; font: 18px sans-serif; padding: 16px; text-align: center; }
+      canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+    </style>
+  </head>
+  <body>
+    <noscript>DrawnCPC (Amstrad CPC 6128 in your browser) needs JavaScript and WebAssembly.</noscript>
+    <canvas id="canvas"></canvas>
+    <div class="about">
+      <h1>DrawnCPC: Amstrad CPC 6128 in your browser</h1>
+      <p>DrawnCPC is an Amstrad CPC 6128 emulator for browser and desktop.</p>
+      <ul>
+        <li>Thousands of CPC games, demos and music disks one click away: Internet Archive's CPC library, CPC-Power, Genesis8bit and pouet.net, with covers and search.</li>
+        <li>Your own disks and tapes: DSK, CDT, TZX or ZIP.</li>
+        <li>Disks that save: SAVE, high scores and formatted disks are kept.</li>
+        <li>Tapes load in real time, like on real hardware.</li>
+        <li>English 6128 (QWERTY) or French (AZERTY), keys set your way, 6128 keyboard on screen, phones included.</li>
+        <li>CPC sound chip, disk drive sounds and YM chip music player.</li>
+        <li>Freeze, debugger, hex editor, disassembler and BASIC listing.</li>
+      </ul>
+      <p>Interface drawn with DrawnUI for Rust. Amstrad allows CPC ROMs to be shipped with emulators.</p>
+    </div>
+    <!-- drawncpc.js and drawncpc.wasm: the build; drawnui_host.js: the drawnui release the app depends on. -->
+    <script src="drawncpc.js"></script>
+    <script src="drawnui_host.js"></script>
+    <script>
+      // The app's settings and typed lines are files in /drawncpc, kept in the browser's IndexedDB:
+      // read before the app starts, written back a moment after they change and when the page goes.
+      const keep = (module) => {
+        module.FS.mkdir("/drawncpc");
+        module.FS.mount(module.FS.filesystems.IDBFS, {}, "/drawncpc");
+        // One sync at a time: the saves start once the files are read.
+        let busy = false;
+        const save = () => {
+          if (busy) return;
+          busy = true;
+          module.FS.syncfs(false, () => (busy = false));
+        };
+        module.addRunDependency("drawncpc-files");
+        module.FS.syncfs(true, () => {
+          module.removeRunDependency("drawncpc-files");
+          setInterval(save, 2000);
+          addEventListener("pagehide", save);
+        });
+      };
+      DrawnUi.start({
+        canvas: document.getElementById("canvas"),
+        create: () => createDrawnUi({ preRun: [keep] }),
+      });
+    </script>
+  </body>
+</html>
