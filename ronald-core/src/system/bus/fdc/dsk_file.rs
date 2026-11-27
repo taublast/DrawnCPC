@@ -409,7 +409,7 @@ mod tests {
             Disk {
                 path: "test".into(),
                 extended: false,
-                creator: "Ronald".into(),
+                creator: "DrawnCPC".into(),
                 num_tracks: self.tracks.len() as u8,
                 num_sides: 1,
                 track_size: 0,

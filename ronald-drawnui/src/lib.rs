@@ -1,5 +1,4 @@
-//! DrawnCPC: an Amstrad CPC 6128 emulator on DrawnUI for Rust: ronald-core (based on Ronald's core,
-//! reworked) runs the machine, this
+//! DrawnCPC: an Amstrad CPC 6128 emulator on DrawnUI for Rust: ronald-core runs the machine, this
 //! crate shows its screen, feeds it the keyboard and plays its sound with the drive's.
 
 mod basic;
@@ -478,7 +477,7 @@ impl App {
                 self.backed_up.push(disk.path.clone());
             }
             if let Err(error) = std::fs::write(&disk.path, &disk.image) {
-                eprintln!("ronald: cannot write {}: {error}", disk.path.display());
+                eprintln!("drawncpc: cannot write {}: {error}", disk.path.display());
             }
         }
     }
@@ -667,7 +666,7 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     match std::fs::read(&path) {
         Ok(image) if tape => put_in_deck(app, cx, Disk { image, path }),
         Ok(image) => put_in_drive(app, cx, Disk { image, path }),
-        Err(error) => eprintln!("ronald: cannot read {}: {error}", path.display()),
+        Err(error) => eprintln!("drawncpc: cannot read {}: {error}", path.display()),
     }
 }
 
@@ -1181,7 +1180,7 @@ fn disk_from_args() -> Option<Disk> {
     std::env::args().nth(1).map(PathBuf::from).and_then(|path| match std::fs::read(&path) {
         Ok(image) => Some(Disk { image, path }),
         Err(error) => {
-            eprintln!("ronald: cannot read {}: {error}", path.display());
+            eprintln!("drawncpc: cannot read {}: {error}", path.display());
             None
         }
     })

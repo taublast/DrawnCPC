@@ -1,4 +1,4 @@
-name: Ronald CI
+name: DrawnCPC CI
 
 on:
   push:

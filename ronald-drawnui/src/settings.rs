@@ -667,7 +667,6 @@ fn about_section() -> Build<SkiaLayout> {
         ))),
         card(SkiaStack::new().spacing(14).fill_x().children((
             sub_heading("Credits").margin(0),
-            credit("Ronald", "Base of DrawnCPC's emulation core, reworked for it. Marc Dominik Migge, MIT license.", Some(("Ronald", "https://github.com/mdm/ronald"))),
             credit("DrawnUI for Rust", "The interface.", Some(("DrawnUI", "https://drawnui.net"))),
             credit("Amstrad CPC CRTC Compendium", "How the CRTC and Gate Array behave. Longshot, CC BY-NC-ND.", None),
             credit("ST-Sound", ".YM tune player. Arnaud Carré, MIT license.", None),

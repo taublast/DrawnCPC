@@ -1,12 +1,9 @@
 <p align="center">
-  <img src="ronald-drawnui/assets/app-icon.png" width="112" alt="DrawnCPC icon">
+  <img src="docs/banner.jpg" alt="DrawnCPC: Amstrad CPC 6128 for desktop and browser">
 </p>
-
-<h1 align="center">DrawnCPC</h1>
 
 <p align="center">
 DrawnCPC is an Amstrad CPC 6128 emulator for desktop and browser.<br>
-Core: based on <a href="https://github.com/mdm/ronald">Ronald</a> by Marc Dominik Migge.<br>
 UI drawn with <a href="https://crates.io/crates/drawnui">DrawnUI for Rust</a>.
 </p>
 
@@ -179,12 +176,12 @@ how). When the page and the helper share a domain, `/fetch` alone is enough. For
 
 ## Emulation core
 
-DrawnCPC's core started from Ronald and has been reworked to run CPC software as the machine does:
+DrawnCPC's core runs CPC software as the machine does:
 
 * **Z80:** every instruction's flags as on Zilog's NMOS Z80, undocumented bits 5 and 3 included,
   with MEMPTR and the Q latch; interrupts in modes 1 and 2 with the CPC's timing (the bus waits, the
   shorter response after some instructions), port reads and writes at the right moment, the refresh
-  register, and instructions Ronald did not decode (JP (IX), JP (IY), LD SP,IX, LD SP,IY).
+  register, and every instruction decoded, JP (IX), JP (IY), LD SP,IX and LD SP,IY included.
 * **CRTC (6845):** counted as the chip counts, after the CRTC Compendium: split-mode ("rupture"),
   overscan, R0 = 0 and 1 lines, VSYNC protection, interlace sync and video mode. Types 0, 1, 2 and 4
   each count as their own chip.
@@ -201,23 +198,21 @@ DrawnCPC's core started from Ronald and has been reworked to run CPC software as
 * **For the tools:** reading and writing memory and registers while the CPC runs (the debugger and
   the hex editor).
 
-Each of these is a branch of its own (`core/<what it does>`), made from Ronald's `master`, so each
-can also go back to Ronald.
+Each of these is a branch of its own (`core/<what it does>`).
 
 ## Repository
 
 | Folder | What it is |
 |---|---|
 | `ronald-drawnui` | DrawnCPC app |
-| `ronald-core` | DrawnCPC's emulation core, based on Ronald's; each change on a branch of its own, `core/<what it does>`, merged into `drawnui` |
-| `ronald-egui` | Ronald's own egui frontend, kept as it is |
+| `ronald-core` | DrawnCPC's emulation core; each change on a branch of its own, `core/<what it does>`, merged into `drawnui` |
+| `ronald-egui` | original egui frontend, kept as it is |
 | `cors-worker` | optional helper the browser build reads CPC-Power, Genesis8bit and pouet.net through |
 | `dev/accuracy` | scripts that run and score the test suites |
 
 ## Credits
 
-* **Ronald** by Marc Dominik Migge, MIT license (see `LICENSE`): base of the emulation core,
-  reworked for DrawnCPC.
+* Emulation core: MIT license, see `LICENSE`.
 * **[psg](https://github.com/thedjinn/psg-rs)** crate: sound chip.
 * **[ST-Sound](https://github.com/arnaud-carre/StSound)** by Arnaud Carré, MIT license
   (`ronald-drawnui/third_party/StSound`): .YM tune player.

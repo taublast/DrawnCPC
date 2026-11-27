@@ -1,8 +1,8 @@
 # DrawnCPC accuracy
 
 Every Z80 test suite passes, and games, demos, overscan, split screens and rasters run as on a real
-CPC. Measured on 2026-11-26 on DrawnCPC `drawnui` at commit dfad988; Ronald's original core, measured
-the same way, matched 97 of 472 Shaker screens.
+CPC. Measured on 2026-11-26 on DrawnCPC `drawnui` at commit dfad988; before the rework, the core
+matched 97 of 472 Shaker screens.
 
 ## Summary
 
