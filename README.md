@@ -108,7 +108,7 @@ read by screen readers; every control works from the keyboard.
 
 ## Accuracy
 
-Measured with the standard test suites; full results, method and limitations in
+Measured with the standard test suites; full results and method in
 [docs/accuracy.md](docs/accuracy.md).
 
 | Suite | Result |

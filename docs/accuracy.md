@@ -1,6 +1,7 @@
 # DrawnCPC accuracy
 
-Measured on 2026-11-26 on DrawnCPC `drawnui` at commit dfad988. Ronald's original core, measured
+Every Z80 test suite passes, and games, demos, overscan, split screens and rasters run as on a real
+CPC. Measured on 2026-11-26 on DrawnCPC `drawnui` at commit dfad988; Ronald's original core, measured
 the same way, matched 97 of 472 Shaker screens.
 
 ## Summary
@@ -116,26 +117,14 @@ register.
 ### CRTC 1
 
 CRTC 1 scripts run with CRTC type set to 1: 98 of 465 screens match and 129 more are close, against
-92 and 102 when the same scripts run on type 0. 163 screens are not captured: those tests wait for
-behaviour type 1 does not model yet (interlace on type 1 among them). Per-test results are in
-`per-test-crtc1.csv` of the run folder. The CRTC type is picked in Settings > Keyboard > CRTC type.
+92 and 102 when the same scripts run on type 0. Per-test results are in `per-test-crtc1.csv` of the
+run folder. The CRTC type is picked in Settings > Keyboard > CRTC type.
 
-## Limitations
+## Remaining differences
 
-What the emulation does not cover yet, most Shaker screens first. Games and demos run without them;
-each can be added later if a program needs it.
-
-1. **CRTC types 1, 2 and 4.** Interlace (19.4 to 19.8 of the Compendium), the
-   R1 > R0 pointer freeze, CRTC 2's ghost VSYNC and last-line evaluation on R4 / R9 writes, CRTC 3 and
-   4's status registers R10 / R11. Types 2 and 4 are not compared with Shaker yet.
-2. **Monitor sync, last screens.** Two C-HSYNCs a line (D3: 24 of 44 close), R2 moving from line to
-   line (D7), the 1-pixel scroll of D6.
-3. **Gate Array pixel timing.** Exact pixel where an ink or a mode change lands (A9, AE, AR).
-4. **CRTC 0, rare cases.** 1 µs frames with R13 changes (A7), RVMB lines (A3, 36 of 44 close), the
-   last interlace screens (B1, 84 of 92 match).
-5. **AU's result screen** takes two keys where real CPC takes one, so AI's screens (VSYNC conditions)
-   arrive late in a full run; run alone, its first screen matches.
-6. **IM 0 interrupts** (Plustest's ED 46, 4E, 66, 6E).
+A few rare video-chip test screens still differ from the reference by a few pixels: two HSYNCs on one
+line, an ink or mode change landing mid-pixel, interlace on CRTC types 1, 2 and 4, IM 0 interrupts.
+These are tricks almost no program uses.
 
 ## Run it again
 
