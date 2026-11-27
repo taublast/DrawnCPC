@@ -117,44 +117,125 @@ pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
         .route("about", |_app: &mut App, _| text_page(about_section()))
 }
 
-/// A page of text: scrolls, at most `CONTENT_WIDTH` wide.
+/// A page of text: scrolls, a centred column at most `TEXT_PAGE_WIDTH` wide.
 fn text_page(content: Build<SkiaLayout>) -> Build<SkiaScroll> {
-    SkiaScroll::new()
-        .fill()
-        .background_color(Color::new(tools::PAGE))
-        .content(SkiaLayer::new().fill_x().padding((24, 28, 24, 40)).maximum_width_request(CONTENT_WIDTH + 48.0).children(content))
+    SkiaScroll::new().fill().background_color(Color::new(tools::PAGE)).content(
+        SkiaLayer::new()
+            .fill_x()
+            .padding((20, 32, 20, 48))
+            .children(content.horizontal_options(LayoutOptions::Center).maximum_width_request(TEXT_PAGE_WIDTH)),
+    )
 }
 
+const TEXT_PAGE_WIDTH: f32 = 720.0;
+/// Cards on the page: a step lighter than it, with a fine edge.
+const CARD: u32 = 0xFF272C3A;
+const CARD_EDGE: u32 = 0xFF343B4F;
+
 fn paragraph(text: &str) -> Build<SkiaLabel> {
-    tools::page_text(text).font_size(14).line_height(1.35).text_color(Color::new(TEXT)).fill_x()
+    tools::page_text(text).font_size(14).line_height(1.4).text_color(Color::new(TEXT)).fill_x()
 }
+
+/// A page's title and the line under it.
+fn hero(title: &str, subtitle: &str) -> Build<SkiaLayout> {
+    SkiaStack::new().spacing(6).fill_x().margin((0, 0, 0, 8)).children((
+        tools::page_text(title).font_size(28).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
+        tools::page_text(subtitle).font_size(15).line_height(1.35).text_color(Color::new(MUTED)).fill_x(),
+    ))
+}
+
+/// A square tile with an icon in the accent colour.
+fn icon_tile(svg: &'static str, size: f32) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(size * 0.25)
+        .width_request(size)
+        .height_request(size)
+        .background_color(Color::new(SELECTED))
+        .accessibility_role(Aria::PRESENTATION)
+        .children(
+            SkiaSvg::from_string(svg)
+                .width_request(size * 0.55)
+                .height_request(size * 0.55)
+                .tint_color(Color::new(ACCENT))
+                .horizontal_options(LayoutOptions::Center)
+                .vertical_options(LayoutOptions::Center),
+        )
+}
+
+/// A rounded card holding a section.
+fn card(content: impl IntoChildren) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(12)
+        .fill_x()
+        .padding((20, 18))
+        .background_color(Color::new(CARD))
+        .stroke_color(Color::new(CARD_EDGE))
+        .stroke_width(1)
+        .children(content)
+}
+
+/// A Help topic: its icon, its title and what to know, in a card.
+fn topic(icon: &'static str, title: &str, lines: &[&str]) -> Build<SkiaShape> {
+    let mut text: Vec<Detached> = vec![tools::page_text(title).font_size(17).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into()];
+    text.extend(lines.iter().map(|l| paragraph(l).into()));
+    card(
+        SkiaRow::new().spacing(16).fill_x().children((
+            icon_tile(icon, 40.0).vertical_options(LayoutOptions::Start),
+            SkiaStack::new().spacing(8).fill_x().children(text),
+        )),
+    )
+}
+
+// Material Design icons (Apache 2.0).
+const ICON_CLOUD: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z'/></svg>";
+const ICON_KEYBOARD: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z'/></svg>";
+const ICON_COPY: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z'/></svg>";
+const ICON_MENU: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z'/></svg>";
+const ICON_SCREEN_KEYS: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M21 4H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h18c1.1 0 1.99-.9 1.99-2L23 6c0-1.1-.9-2-2-2zm-2 14H5V6h14v12z'/></svg>";
+const ICON_GAMEPAD: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z'/></svg>";
+const ICON_CODE: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z'/></svg>";
+const ICON_SAVE: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z'/></svg>";
+const ICON_PLAY: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z'/></svg>";
+const ICON_BUG: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M20 8h-2.81a5.985 5.985 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17C12.96 5.06 12.49 5 12 5s-.96.06-1.41.17L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z'/></svg>";
+const ICON_CHECK: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/></svg>";
 
 /// Help > How to use: in the order of a first session (find something, start it, type, play).
 fn help_page() -> Build<SkiaLayout> {
-    let lines: Vec<Detached> = vec![
-        heading("How to use DrawnCPC").into(),
-        sub_heading("Find software").into(),
-        paragraph("File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts.").into(),
-        paragraph("Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one). The green Play in the top bar starts what you put in last; File > Recent puts the last ones back.").into(),
-        sub_heading("Type").into(),
-        paragraph("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.").into(),
-        paragraph("Settings > Keyboard picks the CPC: the English 6128 (QWERTY) or the French one (AZERTY, with é, è, à, ù and ç). There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).").into(),
-        paragraph("COPY copies text from the screen: hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter.").into(),
-        paragraph("F10 takes the keyboard to the menus: the arrows and Enter move through them, a title's first letter opens it, Escape gives the keyboard back to the CPC.").into(),
-        sub_heading("The CPC's keyboard on screen").into(),
-        paragraph("The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up.").into(),
-        sub_heading("Joystick").into(),
-        paragraph("The arrows move the CPC's joystick and Left Ctrl and Right Ctrl fire, as long as it is on. Settings > Joystick switches it off (the arrows are then the cursor keys) and puts it on other keys.").into(),
-        sub_heading("Commands").into(),
-        paragraph("Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately.").into(),
-        sub_heading("Saving").into(),
-        paragraph("SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit.").into(),
-        sub_heading("Tapes").into(),
-        paragraph("A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is.").into(),
-        sub_heading("Debug").into(),
-        paragraph("Debug > Freeze stops the CPC where it is. The debugger, the hex editor, the disassembler, the BASIC listing and the chips' screens show and change what is inside.").into(),
-    ];
-    SkiaStack::new().spacing(8).fill_x().children(lines)
+    SkiaStack::new().spacing(14).fill_x().children((
+        hero("How to use DrawnCPC", "From finding a game to looking inside the CPC, in the order you meet it."),
+        topic(ICON_CLOUD, "Find software", &[
+            "File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts.",
+            "Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one). Green Play in the top bar starts what you put in last; File > Recent puts the last ones back.",
+        ]),
+        topic(ICON_KEYBOARD, "Type", &[
+            "Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.",
+            "Settings > Keyboard picks the CPC: English 6128 (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).",
+        ]),
+        topic(ICON_COPY, "Copy text from the screen", &[
+            "Hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter.",
+        ]),
+        topic(ICON_MENU, "Menus from the keyboard", &[
+            "F10 takes the keyboard to the menus: arrows and Enter move through them, a title's first letter opens it, Escape gives the keyboard back to the CPC.",
+        ]),
+        topic(ICON_SCREEN_KEYS, "CPC keyboard on screen", &[
+            "The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up.",
+        ]),
+        topic(ICON_GAMEPAD, "Joystick", &[
+            "Arrows move the CPC's joystick and Left Ctrl and Right Ctrl fire, as long as it is on. Settings > Joystick switches it off (arrows are then cursor keys) and puts it on other keys.",
+        ]),
+        topic(ICON_CODE, "Commands", &[
+            "Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately.",
+        ]),
+        topic(ICON_SAVE, "Saving", &[
+            "SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit.",
+        ]),
+        topic(ICON_PLAY, "Tapes", &[
+            "A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is.",
+        ]),
+        topic(ICON_BUG, "Debug", &[
+            "Debug > Freeze stops the CPC where it is. The debugger, hex editor, disassembler, BASIC listing and chips' screens show and change what is inside.",
+        ]),
+    ))
 }
 
 fn page(app: &mut App) -> Build<SkiaLayout> {
@@ -536,25 +617,68 @@ fn sound_section(app: &mut App) -> Build<SkiaLayout> {
     ))
 }
 
+/// One line of What's inside: a check and the line.
+fn feature(text: &str) -> Build<SkiaLayout> {
+    SkiaRow::new().spacing(10).fill_x().children((
+        SkiaSvg::from_string(ICON_CHECK).width_request(16).height_request(16).tint_color(Color::new(ACCENT)).vertical_options(LayoutOptions::Start).margin((0, 2, 0, 0)).accessibility_role(Aria::PRESENTATION),
+        paragraph(text),
+    ))
+}
+
+/// A credit: who, what for, and a link when there is one.
+fn credit(name: &str, what: &str, link: Option<(&'static str, &'static str)>) -> Build<SkiaLayout> {
+    let mut row: Vec<Detached> = vec![SkiaStack::new()
+        .spacing(2)
+        .fill_x()
+        .vertical_options(LayoutOptions::Center)
+        .children((tools::page_text(name).font_size(14).text_color(Color::new(TEXT)), note(what)))
+        .into()];
+    if let Some((label, url)) = link {
+        row.push(small_button(label, &format!("Opens {url} in the browser"), move |_app: &mut App, cx| cx.open_url(url)).into());
+    }
+    SkiaRow::new().spacing(12).fill_x().children(row)
+}
+
 fn about_section() -> Build<SkiaLayout> {
-    SkiaStack::new().spacing(8).fill_x().children((
-        SkiaRow::new().spacing(14).children((
-            SkiaImage::new("assets/app-icon.png").width_request(48).height_request(48).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
-            SkiaStack::new().spacing(2).vertical_options(LayoutOptions::Center).children((heading("DrawnCPC"), note(&format!("Version {}", env!("CARGO_PKG_VERSION"))))),
-        )),
-        tools::page_text("An Amstrad CPC 6128 emulator for the desktop and the browser, drawn with DrawnUI for Rust. Disks and tapes from the Internet Archive, CPC-Power, Genesis8bit and pouet.net, or your own.")
-            .font_size(14)
-            .line_height(1.3)
-            .text_color(Color::new(TEXT))
-            .fill_x(),
-        sub_heading("Credits"),
-        note("The emulation core is based on Ronald by Marc Dominik Migge (MIT license) and reworked for DrawnCPC: the Z80's interrupts and timing, the CRTC's frames, the AY sound chip, the disk controller, tapes. Sound comes from the psg crate. The .YM tune player is ST-Sound by Arnaud Carré (MIT license). The CRTC follows the technical information of the Amstrad CPC CRTC Compendium by Longshot (CC BY-NC-ND). Amstrad allows the CPC ROMs to be shipped with emulators."),
-        SkiaRow::new().spacing(8).margin((0, 8, 0, 0)).children((
-            small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC"))
-                // The repository is private for now: the public site shows no link that answers 404.
-                .is_visible(!cfg!(target_os = "emscripten")),
-            small_button("DrawnUI", "Opens drawnui.net in the browser", |_app: &mut App, cx| cx.open_url("https://drawnui.net")),
-            small_button("Ronald", "Opens Ronald's page in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/mdm/ronald")),
-        )),
+    SkiaStack::new().spacing(14).fill_x().children((
+        card(
+            SkiaStack::new().spacing(10).fill_x().padding((0, 14)).children((
+                SkiaImage::new("assets/app-icon.png").width_request(88).height_request(88).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
+                tools::page_text("DrawnCPC").font_size(30).text_color(Color::new(TEXT)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::HEADING),
+                SkiaShape::new()
+                    .corner_radius(10)
+                    .padding((10, 3))
+                    .background_color(Color::new(SELECTED))
+                    .horizontal_options(LayoutOptions::Center)
+                    .children(tools::page_text(&format!("Version {}", env!("CARGO_PKG_VERSION"))).font_size(12).text_color(Color::new(ACCENT))),
+                tools::page_text("Amstrad CPC 6128 for desktop and browser")
+                    .font_size(16)
+                    .text_color(Color::new(MUTED))
+                    .horizontal_options(LayoutOptions::Center),
+            )),
+        ),
+        card(SkiaStack::new().spacing(10).fill_x().children((
+            sub_heading("What's inside").margin(0),
+            feature("Games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net, or your own disks and tapes."),
+            feature("A Z80 that passes ZEXALL, z80test and Z80 Full Test, flags and timing included."),
+            feature("CRTC and Gate Array counted as the chips count: overscan, split screens, rasters and interlace, with CRTC types 0, 1, 2 and 4."),
+            feature("Debugger, hex editor, disassembler and BASIC listing, live on the running CPC."),
+            feature("Whole interface drawn with DrawnUI for Rust."),
+        ))),
+        card(SkiaStack::new().spacing(14).fill_x().children((
+            sub_heading("Credits").margin(0),
+            credit("Ronald", "Base of DrawnCPC's emulation core, reworked for it. Marc Dominik Migge, MIT license.", Some(("Ronald", "https://github.com/mdm/ronald"))),
+            credit("DrawnUI for Rust", "The interface.", Some(("DrawnUI", "https://drawnui.net"))),
+            credit("Amstrad CPC CRTC Compendium", "How the CRTC and Gate Array behave. Longshot, CC BY-NC-ND.", None),
+            credit("ST-Sound", ".YM tune player. Arnaud Carré, MIT license.", None),
+            credit("psg crate", "AY sound chip.", None),
+            credit("Amstrad", "Allows the CPC ROMs to be shipped with emulators.", None),
+        ))),
+        SkiaRow::new()
+            .spacing(8)
+            .horizontal_options(LayoutOptions::Center)
+            .children(small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC")))
+            // The repository is private for now: the public site shows no link that answers 404.
+            .is_visible(!cfg!(target_os = "emscripten")),
     ))
 }
