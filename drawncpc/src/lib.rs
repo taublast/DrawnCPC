@@ -995,7 +995,7 @@ fn screen_label(app: &App) -> String {
 
 const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><g fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='5.5' width='19' height='13' rx='2.5'/><path d='M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M8 14.5h8'/></g></svg>";
 
-/// In the bar, left of Play: shows or hides the CPC's keyboard under its screen.
+/// First in the bar's right group: shows or hides the CPC's keyboard under its screen.
 fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
@@ -1016,10 +1016,10 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
         .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
 }
 
-// A cloud with a down arrow, drawn as an outline in the keyboard icon's line weight.
-const CATALOG_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M7.5 18.5h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.5 9.2a4.7 4.7 0 0 0 1 9.3zM12 10v6m-2.5-2.5L12 16l2.5-2.5'/></svg>";
+// Material Design "cloud download" (Apache 2.0), the icon Help shows for Find software.
+const CATALOG_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z'/></svg>";
 
-/// First in the bar's right group: opens the software catalog, as File > From Internet… does.
+/// In the bar, between the keyboard and Play: opens the software catalog, as File > From Internet… does.
 fn catalog_button() -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
@@ -1052,8 +1052,8 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
-            catalog_button(),
             keyboard_button(app),
+            catalog_button(),
             play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 SkiaLabel::new(app.disk_text())
