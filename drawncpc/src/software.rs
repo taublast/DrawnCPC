@@ -222,6 +222,8 @@ pub struct Software {
     status: Handle<SkiaLabel>,
     play_button: Handle<SkiaButton>,
     pub busy: bool,
+    /// The next disk or tape the catalog gets goes in without starting (Insert, not Play).
+    insert: bool,
     list: Handle<SkiaLayout>,
     list_shown: Option<String>,
     new_source: String,
@@ -1225,7 +1227,18 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     ];
     let mut buttons: Vec<Detached> = Vec::new();
     if !is_cpc_power {
-        buttons.push(button("Play", "Downloads the disk, puts it in drive A and starts it", play).width_request(110).assign(&mut app.software.play_button).into());
+        buttons.push(button("Play", "Downloads the disk, puts it in drive A and starts it", |app: &mut App, cx| {
+            app.software.insert = false;
+            play(app, cx);
+        }).width_request(110).assign(&mut app.software.play_button).into());
+        buttons.push(button("Insert", "Downloads the disk and puts it in drive A, without starting it", |app: &mut App, cx| {
+            app.software.insert = true;
+            play(app, cx);
+            // No disk on its way (an error, or a tune player): the next Play starts as usual.
+            if !app.software.busy {
+                app.software.insert = false;
+            }
+        }).into());
     }
     if !page_url.is_empty() {
         let text = if source.url.is_none() && source.kind == Kind::Index { "Author's page" } else { "Its page" };
@@ -1346,7 +1359,19 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
             cx.add_child(
                 extra,
                 SkiaRow::new().spacing(8).fill_x().children((
-                    button("Play", "Puts this disk in drive A and starts it", move |app: &mut App, cx| play_choice(app, cx, path.clone())).accessibility_label(format!("Play {name}")),
+                    button("Play", "Puts this disk in drive A and starts it", {
+                        let path = path.clone();
+                        move |app: &mut App, cx| play_choice(app, cx, path.clone())
+                    })
+                    .accessibility_label(format!("Play {name}")),
+                    button("Insert", "Puts this disk in drive A, without starting it", {
+                        let path = path.clone();
+                        move |app: &mut App, cx| {
+                            app.software.insert = true;
+                            play_choice(app, cx, path.clone());
+                        }
+                    })
+                    .accessibility_label(format!("Insert {name}")),
                     tools::page_text(dump_label(&name.to_lowercase())).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                 )),
             );
@@ -1372,7 +1397,22 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                 cx.add_child(
                     extra,
                     SkiaRow::new().spacing(8).fill_x().children((
-                        button("Play", hint, move |app: &mut App, cx| start_check(app, cx, num, dump.clone())).accessibility_label(format!("Play {name}")),
+                        button("Play", hint, {
+                            let dump = dump.clone();
+                            move |app: &mut App, cx| {
+                                app.software.insert = false;
+                                start_check(app, cx, num, dump.clone());
+                            }
+                        })
+                        .accessibility_label(format!("Play {name}")),
+                        button("Insert", if tapes { "Downloads this tape through CPC-Power's check and puts it in the deck, without starting it" } else { "Downloads this disk through CPC-Power's check and puts it in drive A, without starting it" }, {
+                            let dump = dump.clone();
+                            move |app: &mut App, cx| {
+                                app.software.insert = true;
+                                start_check(app, cx, num, dump.clone());
+                            }
+                        })
+                        .accessibility_label(format!("Insert {name}")),
                         tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                     )),
                 );
@@ -1540,7 +1580,8 @@ fn status(app: &App, cx: &mut Cx, text: &str) {
     }
 }
 
-/// Play: the disk from the cache, or downloaded from its author; then into drive A and started.
+/// Play: the disk from the cache, or downloaded from its author; then into drive A and started,
+/// or only put in when `insert` is set (Insert).
 fn play(app: &mut App, cx: &mut Cx) {
     let Some((s, e)) = app.software.item else { return };
     let Some(entry) = app.software.sources.get(s).and_then(|x| x.entries.get(e)).cloned() else { return };
@@ -1782,6 +1823,12 @@ fn recent_name(app: &App) -> Option<String> {
 #[cfg_attr(target_os = "emscripten", allow(dead_code))]
 fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     app.next_name = recent_name(app);
+    if std::mem::take(&mut app.software.insert) {
+        crate::insert_in_deck(app, cx, Disk { image, path });
+        cx.pop_to_root(app.shell);
+        cx.show_toast(app.shell, "The tape is in the deck: type |TAPE then RUN\", or press Play.", 6000.0);
+        return;
+    }
     crate::put_in_deck(app, cx, Disk { image, path });
     cx.pop_to_root(app.shell);
 }
@@ -1790,6 +1837,12 @@ fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     // A music title with no program of its own starts the program that plays it (Start disk).
     app.next_disk_music = shown_entry(app).is_some_and(|(_, _, e)| e.kind.to_lowercase().contains("music"));
     app.next_name = recent_name(app);
+    if std::mem::take(&mut app.software.insert) {
+        crate::insert_in_drive(app, cx, Disk { image, path });
+        cx.pop_to_root(app.shell);
+        cx.show_toast(app.shell, "The disk is in drive A: type CAT to see it, or press Play.", 6000.0);
+        return;
+    }
     crate::put_in_drive(app, cx, Disk { image, path });
     cx.pop_to_root(app.shell);
 }

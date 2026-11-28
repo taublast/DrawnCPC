@@ -670,6 +670,27 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     }
 }
 
+/// File > Save disk as…: the disk in drive A, with what the CPC wrote to it, saved as a .dsk file
+/// (the desktop asks where; the browser downloads it).
+fn save_disk(app: &mut App) {
+    app.keep_written_disk();
+    let Some(disk) = &app.disk else { return };
+    let stem = disk.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "disk".into());
+    let name = format!("{stem}.dsk");
+    let image = disk.image.clone();
+    #[cfg(target_os = "emscripten")]
+    web_pick::save(&name, &image);
+    #[cfg(not(target_os = "emscripten"))]
+    std::thread::spawn(move || {
+        let picked = rfd::FileDialog::new().set_title("Save the disk").set_file_name(&name).add_filter("CPC disk image", &["dsk"]).save_file();
+        if let Some(path) = picked
+            && let Err(error) = std::fs::write(&path, &image)
+        {
+            eprintln!("drawncpc: cannot write {}: {error}", path.display());
+        }
+    });
+}
+
 /// A file picked in the browser: a disk or tape image, or a ZIP holding one.
 #[cfg(target_os = "emscripten")]
 fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
@@ -693,10 +714,13 @@ fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
 
 /// A disk put in by hand (Insert, Recent): into drive A of the running CPC, as on the real
 /// machine; the user types CAT or RUN, or presses the green Play.
-fn insert_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+pub(crate) fn insert_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
     // The disk taken out keeps what the CPC wrote to it.
     app.keep_written_disk();
     remember(app, &disk);
+    if std::mem::take(&mut app.next_disk_music) {
+        app.music_disks.add(&disk.path);
+    }
     app.disk_music = app.music_disks.has(&disk.path);
     app.disk = Some(disk);
     app.tape_active = false;
@@ -707,7 +731,7 @@ fn insert_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
 
 /// A tape put in by hand (Insert, Recent): into the deck of the running CPC; the user types
 /// RUN" (after |TAPE), or presses the green Play.
-fn insert_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
+pub(crate) fn insert_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
     if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
         cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
         return;
@@ -961,6 +985,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
     match action {
         #[cfg(not(target_os = "emscripten"))]
         Action::InsertDisk => open_disk_dialog(app),
+        Action::SaveDisk => save_disk(app),
         #[cfg(target_os = "emscripten")]
         Action::InsertDisk => web_pick::open(),
         Action::Reset => app.reset(),

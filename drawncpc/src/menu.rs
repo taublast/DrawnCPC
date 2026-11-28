@@ -30,6 +30,7 @@ pub enum Action {
     Type(String),
     /// Types what starts the disk in drive A, or (a tape put in last) |TAPE and RUN".
     StartDisk,
+    SaveDisk,
     /// Puts a disk or tape of File > Recent back in and starts it.
     OpenRecent(std::path::PathBuf),
     RewindTape,
@@ -102,6 +103,8 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         FILE_MENU => {
             let mut file = vec![line("From Internet…", "", Action::Software)];
             file.push(line("Insert disk or tape…", "", Action::InsertDisk));
+            let save = app.has_disk().then_some(Action::SaveDisk);
+            file.push(Entry::Line { text: "Save disk as…".into(), shortcut: "", action: save, checked: None });
             // Autostart: what was put in last, the disk in drive A or the tape in the deck.
             let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
             file.push(Entry::Line { text: "Autostart".into(), shortcut: "", action: start, checked: None });

@@ -35,6 +35,23 @@ pub fn open() {
     unsafe { emscripten_run_script(script.as_ptr()) };
 }
 
+/// Hands `bytes` to the visitor as a download named `name`. Called from a menu line: the click is
+/// the user gesture the browser asks for.
+pub fn save(name: &str, bytes: &[u8]) {
+    let name: String = name.chars().filter(|c| !matches!(c, '\'' | '\\' | '\n' | '\r')).collect();
+    let script = format!(
+        "(() => {{ const data = HEAPU8.slice({at}, {end});
+          const url = URL.createObjectURL(new Blob([data], {{ type: 'application/octet-stream' }}));
+          const a = document.createElement('a'); a.href = url; a.download = '{name}';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000); }})()",
+        at = bytes.as_ptr() as usize,
+        end = bytes.as_ptr() as usize + bytes.len(),
+    );
+    let script = CString::new(script).expect("no NUL in the script");
+    unsafe { emscripten_run_script(script.as_ptr()) };
+}
+
 /// The file picked since the last call.
 pub fn take() -> Option<(String, Vec<u8>)> {
     PICKED.lock().ok()?.take()
