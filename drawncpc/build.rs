@@ -2,7 +2,8 @@ use std::{env, fs, path::Path};
 
 // Windows: the exe's icon (resource 1), shown by Explorer, the window and the taskbar.
 // Desktop: the assets go next to the exe, where drawnui reads them first, so the app also runs
-// when it is started from another folder. Linux reads the window icon from icon.ico next to the exe.
+// when it is started from another folder. Linux and macOS read the app's icon from icon.ico next
+// to the exe (the window on Linux, the Dock and Cmd+Tab on macOS).
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=icon.ico");
@@ -21,7 +22,7 @@ fn main() {
     let out = env::var("OUT_DIR").unwrap();
     let exe_folder = Path::new(&out).ancestors().nth(3).unwrap();
     copy_folder(Path::new("assets"), &exe_folder.join("assets"));
-    if target == "linux" {
+    if target == "linux" || target == "macos" {
         fs::copy("icon.ico", exe_folder.join("icon.ico")).unwrap();
     }
 }
