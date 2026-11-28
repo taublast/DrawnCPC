@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="DrawnCPC: Amstrad CPC 6128 for desktop and browser">
+  <img src="docs/banner.jpg" alt="DrawnCPC: Amstrad CPC 6128 for desktop and browser with apps catalog">
 </p>
 
 <p align="center">
-DrawnCPC is an Amstrad CPC 6128 emulator for desktop and browser.<br>
-UI drawn with <a href="https://crates.io/crates/drawnui">DrawnUI for Rust</a>.
+<b>Amstrad CPC 6128 for desktop and browser with apps catalog</b><br>
+UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.
 </p>
 
 <p align="center">
@@ -212,7 +212,7 @@ Each of these is a branch of its own (`core/<what it does>`).
 
 ## Credits
 
-* Emulation core based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge (MIT license), reworked and improved.
+* Emulation core based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge (MIT license), reworked and enhanced.
 * **[psg](https://github.com/thedjinn/psg-rs)** crate: sound chip.
 * **[ST-Sound](https://github.com/arnaud-carre/StSound)** by Arnaud Carré, MIT license
   (`drawncpc/third_party/StSound`): .YM tune player.

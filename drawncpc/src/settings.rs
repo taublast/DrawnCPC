@@ -651,7 +651,7 @@ fn about_section() -> Build<SkiaLayout> {
                     .background_color(Color::new(SELECTED))
                     .horizontal_options(LayoutOptions::Center)
                     .children(tools::page_text(&format!("Version {}", env!("CARGO_PKG_VERSION"))).font_size(12).text_color(Color::new(ACCENT))),
-                tools::page_text("Amstrad CPC 6128 for desktop and browser")
+                tools::page_text("Amstrad CPC 6128 for desktop and browser with apps catalog")
                     .font_size(16)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::Center),
@@ -667,8 +667,8 @@ fn about_section() -> Build<SkiaLayout> {
         ))),
         card(SkiaStack::new().spacing(14).fill_x().children((
             sub_heading("Credits").margin(0),
-            credit("Emulation core", "Emulation core based on Ronald by Marc Dominik Migge (MIT license), reworked and improved.", Some(("Ronald", "https://github.com/mdm/ronald"))),
-            credit("DrawnUI for Rust", "The interface.", Some(("DrawnUI", "https://drawnui.net"))),
+            credit("Emulation core", "Emulation core based on Ronald by Marc Dominik Migge (MIT license), reworked and enhanced.", Some(("Ronald", "https://github.com/mdm/ronald"))),
+            credit("DrawnUI for Rust", "The interface.", Some(("DrawnUI for Rust", "https://github.com/DrawnUi/DrawnUi.Rust"))),
             credit("Amstrad CPC CRTC Compendium", "How the CRTC and Gate Array behave. Longshot, CC BY-NC-ND.", None),
             credit("ST-Sound", ".YM tune player. Arnaud Carré, MIT license.", None),
             credit("psg crate", "AY sound chip.", None),
