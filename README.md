@@ -212,7 +212,7 @@ Each of these is a branch of its own (`core/<what it does>`).
 
 ## Credits
 
-* Emulation core: MIT license, see `LICENSE`.
+* Emulation core based on [Ronald](https://github.com/mdm/ronald) by Marc Dominik Migge (MIT license), reworked and improved.
 * **[psg](https://github.com/thedjinn/psg-rs)** crate: sound chip.
 * **[ST-Sound](https://github.com/arnaud-carre/StSound)** by Arnaud Carré, MIT license
   (`drawncpc/third_party/StSound`): .YM tune player.
