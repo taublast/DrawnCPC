@@ -993,7 +993,10 @@ fn screen_label(app: &App) -> String {
     }
 }
 
-// Material Design "keyboard" (Apache 2.0), filled like the catalog's cloud.
+// While the keyboard shows: the same keyboard as an outline.
+const KEYBOARD_OPEN_ICON: &str = "<svg viewBox='0 0 24 24'><g fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='5.5' width='19' height='13' rx='2.5'/><path d='M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M8 14.5h8'/></g></svg>";
+
+// Material Design "keyboard" (Apache 2.0), filled like the catalog's cloud: the keyboard is hidden.
 const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z'/></svg>";
 
 /// First in the bar's right group: shows or hides the CPC's keyboard under its screen.
@@ -1014,7 +1017,15 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
             cx.focus(Some(app.screen));
         })
         .assign(&mut app.keyboard_button)
-        .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+        .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)).observe({
+            // The icon changes only when the keyboard shows or hides.
+            let last = std::cell::Cell::new(false);
+            move |me, app: &App| {
+                if last.replace(app.keymap.shown) != app.keymap.shown {
+                    me.set_svg_string(if app.keymap.shown { KEYBOARD_OPEN_ICON } else { KEYBOARD_ICON });
+                }
+            }
+        }))
 }
 
 // Material Design "cloud download" (Apache 2.0), the icon Help shows for Find software.
