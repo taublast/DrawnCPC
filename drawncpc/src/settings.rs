@@ -233,7 +233,7 @@ fn help_page() -> Build<SkiaLayout> {
             "A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is.",
         ]),
         topic(ICON_BUG, "Debug", &[
-            "Debug > Freeze stops the CPC where it is. The debugger, hex editor, disassembler, BASIC listing and chips' screens show and change what is inside.",
+            "Debug > Hard Pause stops the CPC where it is. The debugger, hex editor, disassembler, BASIC listing and chips' screens show and change what is inside.",
         ]),
     ))
 }

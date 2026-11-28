@@ -35,7 +35,7 @@ UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
 | **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
-| **Tools** | Debugger, hex editor, disassembler, BASIC listing, chip views. |
+| **Debug tools** | Hard Pause, debugger with breakpoints, hex editor, disassembler, BASIC listing, chip views. |
 
 ## What it does
 
@@ -96,11 +96,11 @@ disk, so the catalogue opens at once and updates in the background.
 Settings keep the keys, the joystick, the CPC and the sound, on the desktop and in the browser.
 Help → How to use explains it all; Help → About gives the version and credits.
 
-## Tools
+## Debug tools
 
 The Debug menu gives what a Multiface or a monitor gave on the real machine, each on a screen of its own:
 
-* **Freeze** stops the CPC where it stands; Resume lets it go on.
+* **Hard Pause** stops the CPC where it stands; Resume lets it go on.
 * **Debugger**: the Z80's registers (each can be set, each flag switched), step into, over
   and out, and breakpoints on an address, on a memory read or write, or on a register value.
 * **Hex editor**: memory, RAM banks and ROMs, edited in hex or as text.

@@ -349,8 +349,8 @@ fn source_row(app: &mut App) -> Build<SkiaLayout> {
 /// The badge over the CPC screen: frozen, or where a breakpoint stopped it.
 pub fn badge_text(app: &mut App, cx: &mut Cx) {
     let text = match &app.debugger.stopped {
-        Some(_) => format!("Stopped at &{:04X} · Debug > Freeze resumes", program_counter(app)),
-        None => "Frozen · Debug > Freeze resumes".to_owned(),
+        Some(_) => format!("Stopped at &{:04X} · Debug > Hard Pause resumes", program_counter(app)),
+        None => "Paused · Debug > Hard Pause resumes".to_owned(),
     };
     if let Some(mut label) = cx.get_mut(app.tools.badge_label) {
         label.set_text(text);
@@ -378,7 +378,7 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
 }
 
 fn freeze_text(frozen: bool) -> &'static str {
-    if frozen { "Resume" } else { "Freeze" }
+    if frozen { "Resume" } else { "Hard Pause" }
 }
 
 /// The memory or code view moves to `address`, its field with it.
@@ -407,7 +407,7 @@ pub fn badge(app: &mut App) -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Start)
         .is_visible(false)
         .accessibility_live(Aria::LIVE_POLITE)
-        .children(SkiaLabel::new("Frozen · Debug > Freeze resumes").font_size(13).text_color(Color::new(TEXT)).assign(&mut app.tools.badge_label))
+        .children(SkiaLabel::new("Paused · Debug > Hard Pause resumes").font_size(13).text_color(Color::new(TEXT)).assign(&mut app.tools.badge_label))
         .assign(&mut app.tools.badge)
 }
 

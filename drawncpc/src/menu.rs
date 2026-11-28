@@ -136,7 +136,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         // Stop and step the CPC first; then the debugger, the memory, the code in it and the
         // program; the chips last (emulator and demo work).
         DEBUG_MENU => vec![
-            Entry::Line { text: "Freeze".into(), shortcut: "", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
+            Entry::Line { text: "Hard Pause".into(), shortcut: "", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
             Entry::Separator,
             line("Step into", "", Action::StepInto),
             line("Step over", "", Action::StepOver),

@@ -299,10 +299,10 @@ impl App {
         if let Some(tape) = self.tape.as_ref().filter(|_| self.tape_active) {
             let name = tape.path.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
             let at = (self.driver.tape_progress().unwrap_or(0.0) * 100.0) as u32;
-            return format!("Tape: {name} · {at}%");
+            return format!("Tape: {} · {at}%", short_name(&name));
         }
         match &self.disk {
-            Some(disk) => format!("Drive A: {}", disk.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
+            Some(disk) => format!("Drive A: {}", short_name(&disk.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
             None => "Drive A: empty".into(),
         }
     }
@@ -1075,6 +1075,31 @@ fn catalog_button() -> Build<SkiaShape> {
             run_action(app, cx, Action::Software);
         })
         .children(SkiaSvg::from_string(CATALOG_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+}
+
+/// A file name for the top bar, at most `SHORT_NAME` characters: a longer one keeps its start and
+/// its extension around an ellipsis ("Arkanoid (UK) (1987) (Tr….dsk").
+fn short_name(name: &str) -> String {
+    const SHORT_NAME: usize = 28;
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= SHORT_NAME {
+        return name.to_owned();
+    }
+    let ext: Vec<char> = match name.rfind('.') {
+        Some(dot) if name.len() - dot <= 5 => name[dot..].chars().collect(),
+        _ => Vec::new(),
+    };
+    let keep = SHORT_NAME - 1 - ext.len();
+    chars[..keep].iter().chain(['…'].iter()).chain(ext.iter()).collect()
+}
+
+#[test]
+fn a_long_name_keeps_its_start_and_extension() {
+    assert_eq!(short_name("ikari.dsk"), "ikari.dsk");
+    let long = short_name("Arkanoid - Revenge of Doh (UK) (1987) (Trainer).dsk");
+    assert_eq!(long.chars().count(), 28);
+    assert!(long.starts_with("Arkanoid - Revenge") && long.ends_with("….dsk"), "{long}");
+    assert_eq!(short_name(&"x".repeat(40)).chars().count(), 28);
 }
 
 /// The top bar: the menus at the left (titles on a wide window, a hamburger on a narrow one), the
