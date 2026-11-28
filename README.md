@@ -4,7 +4,7 @@
 
 <p align="center">
 <b>Amstrad CPC 6128 for desktop and browser with apps catalog</b><br>
-UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.
+Runs on Mac, Windows and Web. Built with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.
 </p>
 
 <p align="center">
