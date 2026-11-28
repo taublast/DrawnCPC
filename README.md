@@ -51,7 +51,8 @@ UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust
   "rupture"), overscan and the other screen tricks of modern CPC demos.
 * **Saves to its disks.** SAVE, a game's high scores or a formatted disk go into the disk in drive A;
   on the desktop into its file, after a copy of the file as it was (`<name>.dsk.bak`). In the
-  browser the disk keeps them for the visit.
+  browser the disk keeps them for the visit. File → Save disk as… saves the disk in drive A as a
+  .dsk of your own, with everything written to it.
 
 ### Find software
 
@@ -65,7 +66,8 @@ and the same title from several places grouped into one card:
   weekly data dump,
 * index files you add by address.
 
-Play downloads the title, keeps it, puts it in drive A and starts it. A ZIP of several disks offers
+Play downloads the title, keeps it, puts it in drive A and starts it; Insert puts it in drive A
+without starting it. A ZIP of several disks offers
 each one; a ZIP of loose CPC files becomes a disk. On the desktop, lists and pictures are kept on
 disk, so the catalogue opens at once and updates in the background.
 
