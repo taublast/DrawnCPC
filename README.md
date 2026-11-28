@@ -8,9 +8,14 @@ UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust
 </p>
 
 <p align="center">
-  <a href="https://cpc.drawnui.net"><b>Play in your browser</b></a> ·
+  <a href="https://cpc.drawnui.net"><img src="docs/run-in-browser.png" width="314" alt="Run in browser"></a>
+</p>
+
+<p align="center">⭐ <b>Please star if you like it!</b></p>
+
+<p align="center">
   <a href="docs/accuracy.md">Accuracy</a> ·
-  <a href="#running-it">Run it</a> ·
+  <a href="#running-it">Build it</a> ·
   <a href="#credits">Credits</a>
 </p>
 
