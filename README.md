@@ -219,3 +219,7 @@ Each of these is a branch of its own (`core/<what it does>`).
 * **Amstrad CPC CRTC Compendium** by Longshot (Logon System), CC BY-NC-ND: technical information the
   CRTC and Gate Array follow.
 * **Amstrad** allows the CPC ROMs to be shipped with emulators.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
