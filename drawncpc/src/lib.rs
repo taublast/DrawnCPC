@@ -993,7 +993,7 @@ fn screen_label(app: &App) -> String {
     }
 }
 
-const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm1 2v8h16V8H4zm1 1h2v2H5V9zm3 0h2v2H8V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zm3 0h2v2h-2V9zM5 12h2v2H5v-2zm3 0h8v2H8v-2zm9 0h2v2h-2v-2z'/></svg>";
+const KEYBOARD_ICON: &str = "<svg viewBox='0 0 24 24'><g fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='5.5' width='19' height='13' rx='2.5'/><path d='M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M8 14.5h8'/></g></svg>";
 
 /// In the bar, left of Play: shows or hides the CPC's keyboard under its screen.
 fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
