@@ -1019,6 +1019,28 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
         .children(SkiaSvg::from_string(KEYBOARD_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
 }
 
+// Material Design "cloud download" (Apache 2.0), the icon Help shows for Find software.
+const CATALOG_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z'/></svg>";
+
+/// First in the bar's right group: opens the software catalog, as File > From Internet… does.
+fn catalog_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label("Find software")
+        .accessibility_hint("Opens the catalog of games, demos and music")
+        .tooltip("Find software")
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::Software);
+        })
+        .children(SkiaSvg::from_string(CATALOG_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+}
+
 /// The top bar: the menus at the left (titles on a wide window, a hamburger on a narrow one), the
 /// disk in drive A at the right.
 fn toolbar(app: &mut App) -> Build<SkiaLayout> {
@@ -1033,6 +1055,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+            catalog_button(),
             keyboard_button(app),
             play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
