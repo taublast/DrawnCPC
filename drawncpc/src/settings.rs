@@ -660,6 +660,9 @@ fn about_section() -> Build<SkiaLayout> {
         card(SkiaStack::new().spacing(10).fill_x().children((
             sub_heading("What's inside").margin(0),
             feature("Games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net, or your own disks and tapes."),
+            feature("Autostart: Play types the command that starts each disk or tape for you."),
+            feature("Built-in music player for .YM chip tunes."),
+            feature("6128 keyboard on screen, and a joystick on any keys."),
             feature("A Z80 that passes ZEXALL, z80test and Z80 Full Test, flags and timing included."),
             feature("CRTC and Gate Array counted as the chips count: overscan, split screens, rasters and interlace, with CRTC types 0, 1, 2 and 4."),
             feature("Debugger, hex editor, disassembler and BASIC listing, live on the running CPC."),

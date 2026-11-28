@@ -26,10 +26,14 @@ UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust
 | | |
 |---|---|
 | **Thousands of titles, one click** | File → From Internet… searches the Internet Archive, CPC-Power, Genesis8bit and pouet.net; Play downloads, inserts and starts. |
+| **Autostart** | Play types the command that starts each disk or tape for you; a music disk starts the program that plays it. |
+| **Built-in music player** | .YM chip tunes play in their own player: play, pause, previous, next, title, author and length. |
 | **Faithful chips** | Z80 passes ZEXALL, z80test and Z80 Full Test; CRTC and Gate Array follow the CRTC Compendium: overscan, split screens, rasters, interlace. |
+| **6128 keyboard on screen** | The CPC's own keyboard under its screen, for mouse and touch; keys the CPC holds light up. |
+| **Joystick on any keys** | Arrows and Ctrl by default, moved to any keys in Settings. |
+| **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
-| **Keyboard that feels right** | Every key is the CPC's, by character or by place; the 6128's keyboard on screen for mouse and touch. |
-| **Sound** | AY-3-8912, disk drive clicks and hum, a player for .YM chip tunes. |
+| **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
 | **Tools** | Debugger, hex editor, disassembler, BASIC listing, chip views. |
 
@@ -37,10 +41,12 @@ UI drawn with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust
 
 ### Play
 
-* **Disks and tapes.** DSK images, and .cdt / .tzx tapes played in real time. Start disk (Commands
-  menu, or green Play in the bar) types the command that starts a disk, as WinAPE's autorun does. A
-  disk of music with no program of its own starts the program that plays it (Soundtrakker 128 for
-  its songs, The Soundtrakker Player for compiled tunes).
+* **Disks and tapes.** DSK images, and .cdt / .tzx tapes played in real time. A disk or tape you
+  insert yourself (File → Insert disk or tape, File → Recent) goes into the running CPC, as on the
+  real machine. Autostart (Play in the catalog, the green Play in the bar, Commands → Start disk)
+  types the command that starts it, as WinAPE's autorun does. A disk of music with no program of
+  its own starts the program that plays it (Soundtrakker 128 for its songs, The Soundtrakker Player
+  for compiled tunes).
 * **Split-mode and modern overscan tricks.** The reworked core runs split screens (CRTC
   "rupture"), overscan and the other screen tricks of modern CPC demos.
 * **Saves to its disks.** SAVE, a game's high scores or a formatted disk go into the disk in drive A;

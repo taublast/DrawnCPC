@@ -664,8 +664,8 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     let Some(path) = picked else { return };
     let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
     match std::fs::read(&path) {
-        Ok(image) if tape => put_in_deck(app, cx, Disk { image, path }),
-        Ok(image) => put_in_drive(app, cx, Disk { image, path }),
+        Ok(image) if tape => insert_in_deck(app, cx, Disk { image, path }),
+        Ok(image) => insert_in_drive(app, cx, Disk { image, path }),
         Err(error) => eprintln!("drawncpc: cannot read {}: {error}", path.display()),
     }
 }
@@ -676,23 +676,50 @@ fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
     let path = PathBuf::from(&name);
     let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
     if tape {
-        put_in_deck(app, cx, Disk { image: bytes, path });
+        insert_in_deck(app, cx, Disk { image: bytes, path });
         return;
     }
     match software::disks_from(&bytes, None) {
         Ok(mut disks) if !disks.is_empty() => {
             let image = disks.remove(0).1;
-            put_in_drive(app, cx, Disk { image, path });
+            insert_in_drive(app, cx, Disk { image, path });
         }
         _ => match software::tape_from(&bytes) {
-            Ok(image) => put_in_deck(app, cx, Disk { image, path }),
+            Ok(image) => insert_in_deck(app, cx, Disk { image, path }),
             Err(_) => cx.show_toast(app.shell(), &format!("{name} is no disk or tape image DrawnCPC can read."), 6000.0),
         },
     }
 }
 
-/// A disk just put in starts at once, as on a freshly switched on CPC: reset, then what starts
-/// it typed once BASIC is ready.
+/// A disk put in by hand (Insert, Recent): into drive A of the running CPC, as on the real
+/// machine; the user types CAT or RUN, or presses the green Play.
+fn insert_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
+    // The disk taken out keeps what the CPC wrote to it.
+    app.keep_written_disk();
+    remember(app, &disk);
+    app.disk_music = app.music_disks.has(&disk.path);
+    app.disk = Some(disk);
+    app.tape_active = false;
+    app.helper_swap = None;
+    app.insert_disk();
+    show_disk(app, cx);
+}
+
+/// A tape put in by hand (Insert, Recent): into the deck of the running CPC; the user types
+/// RUN" (after |TAPE), or presses the green Play.
+fn insert_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
+    if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
+        cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
+        return;
+    }
+    remember(app, &tape);
+    app.tape = Some(tape);
+    app.tape_active = true;
+    app.insert_tape();
+    show_disk(app, cx);
+}
+
+/// A disk the catalog's Play starts: reset, then what starts it typed once BASIC is ready.
 pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
     // The disk taken out keeps what the CPC wrote to it.
     app.keep_written_disk();
@@ -710,8 +737,8 @@ pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
     start_disk(app, cx, true);
 }
 
-/// A tape just put in the deck starts at once, as on a freshly switched on 6128: reset, then
-/// |TAPE and RUN" typed once BASIC is ready, and a key for its "Press PLAY then any key".
+/// A tape the catalog's Play starts, as on a freshly switched on 6128: reset, then |TAPE and RUN"
+/// typed once BASIC is ready, and a key for its "Press PLAY then any key".
 pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
     if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
         cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
@@ -744,7 +771,7 @@ fn remember(app: &mut App, media: &Disk) {
     app.recent_media.keep(path, &media.image);
 }
 
-/// File > Recent: a disk or tape put back in, started as when it was first put in. Its file, else
+/// File > Recent: a disk or tape put back in, as Insert does (green Play starts it). Its file, else
 /// the copy kept this session (the browser has no disk folder).
 fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
     let image = std::fs::read(&path).ok().or_else(|| app.recent_media.kept(&path));
@@ -757,9 +784,9 @@ fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
     app.next_name = app.recent_media.items.iter().find(|(p, _)| *p == path).map(|(_, n)| n.clone());
     let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
     if tape {
-        put_in_deck(app, cx, Disk { image, path });
+        insert_in_deck(app, cx, Disk { image, path });
     } else {
-        put_in_drive(app, cx, Disk { image, path });
+        insert_in_drive(app, cx, Disk { image, path });
     }
 }
 
