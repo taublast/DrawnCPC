@@ -677,8 +677,6 @@ fn about_section() -> Build<SkiaLayout> {
         SkiaRow::new()
             .spacing(8)
             .horizontal_options(LayoutOptions::Center)
-            .children(small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC")))
-            // The repository is private for now: the public site shows no link that answers 404.
-            .is_visible(!cfg!(target_os = "emscripten")),
+            .children(small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC"))),
     ))
 }
