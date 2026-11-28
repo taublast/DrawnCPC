@@ -8,14 +8,22 @@ use std::path::PathBuf;
 use drawnui::KEY_CODES;
 use drawnui::prelude::*;
 
+/// The fire buttons' default keys: Left and Right Ctrl; on the Mac desktop app Left and Right
+/// Command, as macOS keeps Ctrl + arrow for its own shortcuts (Mission Control, desktops) and fire
+/// is held while moving.
+#[cfg(not(target_os = "macos"))]
+pub const FIRE: [InputKey; 2] = ["ControlLeft", "ControlRight"];
+#[cfg(target_os = "macos")]
+pub const FIRE: [InputKey; 2] = ["MetaLeft", "MetaRight"];
+
 /// The joystick's inputs, as the CPC knows them, with their names and default keys.
 pub const ACTIONS: [(&str, &str, InputKey); 6] = [
     ("Up", "JoystickUp", "ArrowUp"),
     ("Down", "JoystickDown", "ArrowDown"),
     ("Left", "JoystickLeft", "ArrowLeft"),
     ("Right", "JoystickRight", "ArrowRight"),
-    ("Fire 1", "JoystickFire1", "ControlLeft"),
-    ("Fire 2", "JoystickFire2", "ControlRight"),
+    ("Fire 1", "JoystickFire1", FIRE[0]),
+    ("Fire 2", "JoystickFire2", FIRE[1]),
 ];
 
 pub struct Joystick {
@@ -87,6 +95,9 @@ impl Joystick {
     }
 }
 
+/// The Mac names its keys its own way (Option, Command).
+const MAC: bool = cfg!(target_os = "macos");
+
 /// A key as people call it.
 pub fn key_label(code: &str) -> String {
     let named = match code {
@@ -98,8 +109,12 @@ pub fn key_label(code: &str) -> String {
         "ShiftRight" => "Right Shift",
         "ControlLeft" => "Left Ctrl",
         "ControlRight" => "Right Ctrl",
+        "AltLeft" if MAC => "Left Option",
+        "AltRight" if MAC => "Right Option",
         "AltLeft" => "Left Alt",
         "AltRight" => "Right Alt",
+        "MetaLeft" if MAC => "Left Command",
+        "MetaRight" if MAC => "Right Command",
         "MetaLeft" | "MetaRight" => "Windows key",
         "Space" => "Space",
         "Enter" => "Enter",
@@ -131,13 +146,13 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let mut j = Joystick::load(Some(file.clone()));
         assert_eq!(j.map("ArrowUp"), Some("JoystickUp"));
-        assert_eq!(j.map("ControlLeft"), Some("JoystickFire1"));
+        assert_eq!(j.map(FIRE[0]), Some("JoystickFire1"));
         // Fire 1 moves to Space; Up gives the arrow away to Fire 2.
         j.assign(4, "Space");
         j.assign(5, "ArrowUp");
         assert_eq!(j.map("Space"), Some("JoystickFire1"));
         assert_eq!(j.map("ArrowUp"), Some("JoystickFire2"));
-        assert_eq!(j.map("ControlLeft"), None);
+        assert_eq!(j.map(FIRE[0]), None);
         j.set_on(false);
         assert_eq!(j.map("Space"), None);
         let again = Joystick::load(Some(file.clone()));

@@ -209,7 +209,7 @@ fn help_page() -> Build<SkiaLayout> {
             "Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one) puts it in without starting it. Green Play in the top bar starts what you put in last; File > Recent puts the last ones back.",
         ]),
         topic(ICON_KEYBOARD, "Type", &[
-            "Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.",
+            &format!("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on {}, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.", key_label("AltLeft")),
             "Settings > Keyboard picks the CPC: English 6128 (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).",
         ]),
         topic(ICON_COPY, "Copy text from the screen", &[
@@ -222,7 +222,12 @@ fn help_page() -> Build<SkiaLayout> {
             "The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up.",
         ]),
         topic(ICON_GAMEPAD, "Joystick", &[
-            "Arrows move the CPC's joystick and Left Ctrl and Right Ctrl fire, as long as it is on. Settings > Joystick switches it off (arrows are then cursor keys) and puts it on other keys.",
+            &format!(
+                "Arrows move the CPC's joystick and {} and {} fire, as long as it is on. Settings > Joystick switches it off (arrows are then cursor keys) and puts it on other keys.{}",
+                key_label(joystick::FIRE[0]),
+                key_label(joystick::FIRE[1]),
+                if cfg!(target_os = "macos") { " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops." } else { "" }
+            ),
         ]),
         topic(ICON_CODE, "Commands", &[
             "Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately.",
@@ -587,7 +592,7 @@ fn joystick_section(app: &mut App) -> Build<SkiaLayout> {
     rows.push(
         SkiaRow::new()
             .margin((0, 12, 0, 0))
-            .children(small_button("Reset to defaults", "Puts the arrows, Left Ctrl and Right Ctrl back", |app: &mut App, _cx| {
+            .children(small_button("Reset to defaults", &format!("Puts the arrows, {} and {} back", key_label(joystick::FIRE[0]), key_label(joystick::FIRE[1])), |app: &mut App, _cx| {
                 app.release_all();
                 for (_, _, key) in joystick::ACTIONS {
                     app.keymap.free(key);
