@@ -31,8 +31,9 @@ BUNDLE_ID=com.appomobi.drawncpc
 APP_NAME="DrawnCPC"
 BIN=DrawnCPC
 MIN_MACOS=11.0
-# `xcrun notarytool store-credentials` writes a profile under this name; see the message below.
-NOTARY_PROFILE=${DRAWNCPC_NOTARY_PROFILE:-drawncpc-notary}
+# One notarytool profile serves every app on this Mac, so the default is the plain name "notary";
+# `xcrun notarytool store-credentials` writes it. See the message below, and ~/MAC-SIGNING.md.
+NOTARY_PROFILE=${DRAWNCPC_NOTARY_PROFILE:-notary}
 
 app=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$app/.." && pwd)
