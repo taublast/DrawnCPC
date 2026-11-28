@@ -1259,8 +1259,8 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 /// through `audio` (`None`: silent).
 pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui<App> {
     Ui::new(App::new(disk, data, audio), build)
-        .font("Default", "assets/OpenSans-Regular.ttf")
-        .font(tools::MONO, "assets/JetBrainsMono-Regular.ttf")
+        .font("Default", &asset("OpenSans-Regular.ttf"))
+        .font(tools::MONO, &asset("JetBrainsMono-Regular.ttf"))
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
@@ -1308,7 +1308,49 @@ pub fn run() {
             default(info);
         }));
     }
+    #[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+    unpack_assets();
     drawnui::run_sized("DrawnCPC", 1000.0, 760.0, || Box::new(ui(disk_from_args(), typing::data_folder(), Audio::open().ok())));
+}
+
+/// Where the built-in files were unpacked, when the app has no assets folder of its own.
+static ASSETS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The path of one of the app's own files (`assets/<name>`).
+pub(crate) fn asset(name: &str) -> String {
+    match ASSETS.get() {
+        Some(folder) => folder.join(name).to_string_lossy().into_owned(),
+        None => format!("assets/{name}"),
+    }
+}
+
+/// The released desktop app is a single file: its fonts and pictures are built in. With no assets
+/// folder beside the exe or in the working folder, they are written to the app data folder (again
+/// only when they changed) and read from there.
+#[cfg(not(any(target_os = "emscripten", target_os = "android")))]
+fn unpack_assets() {
+    const FILES: [(&str, &[u8]); 4] = [
+        ("OpenSans-Regular.ttf", include_bytes!("../assets/OpenSans-Regular.ttf")),
+        ("JetBrainsMono-Regular.ttf", include_bytes!("../assets/JetBrainsMono-Regular.ttf")),
+        ("JetBrainsMono-LICENSE.txt", include_bytes!("../assets/JetBrainsMono-LICENSE.txt")),
+        ("app-icon.png", include_bytes!("../assets/app-icon.png")),
+    ];
+    let beside_exe = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("assets")));
+    if beside_exe.is_some_and(|folder| folder.is_dir()) || std::path::Path::new("assets").is_dir() {
+        return;
+    }
+    let Some(folder) = typing::data_folder().map(|data| data.join("assets")) else { return };
+    if std::fs::create_dir_all(&folder).is_err() {
+        return;
+    }
+    for (name, bytes) in FILES {
+        let file = folder.join(name);
+        if std::fs::read(&file).ok().as_deref() != Some(bytes) && std::fs::write(&file, bytes).is_err() {
+            eprintln!("drawncpc: cannot write {}", file.display());
+            return;
+        }
+    }
+    let _ = ASSETS.set(folder);
 }
 
 /// Android: the activity starts the app here (build the library as a cdylib).

@@ -650,7 +650,7 @@ fn about_section() -> Build<SkiaLayout> {
     SkiaStack::new().spacing(14).fill_x().children((
         card(
             SkiaStack::new().spacing(10).fill_x().padding((0, 14)).children((
-                SkiaImage::new("assets/app-icon.png").width_request(88).height_request(88).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
+                SkiaImage::new(crate::asset("app-icon.png")).width_request(88).height_request(88).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
                 tools::page_text("DrawnCPC").font_size(30).text_color(Color::new(TEXT)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::HEADING),
                 SkiaShape::new()
                     .corner_radius(10)
