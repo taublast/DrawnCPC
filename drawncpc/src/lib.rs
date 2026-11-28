@@ -1005,10 +1005,7 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
         .accessibility_can_interact(Some(true))
         .accessibility_label("CPC keyboard")
         .tooltip("CPC keyboard")
-        .observe(|me, app: &App| {
-            me.set_accessibility_is_pressed(Some(app.keymap.shown));
-            me.set_opacity(if app.keymap.shown { 1.0 } else { 0.6 });
-        })
+        .observe(|me, app: &App| me.set_accessibility_is_pressed(Some(app.keymap.shown)))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
             menu::leave_bar(app, cx);
