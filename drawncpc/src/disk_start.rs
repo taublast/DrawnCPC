@@ -1,6 +1,7 @@
 //! What starts a disk, as WinAPE's autorun guesses it: the AMSDOS directory read from the image,
 //! then a file named DISC or DISK, else a program named "-NAME" (a group's loader, listed first),
-//! else the only BASIC file, else the only file with no extension, else the only binary, else the
+//! else a program named as a loader (LOADER, BOOT, START, MENU...), else the only BASIC file, else
+//! the only file with no extension, else the only binary, else the
 //! first program in alphabetical order; a notes or read-me program counts last. A disk with no
 //! program gets CAT so the user can pick. A disk with no files boots with |cpm (CP/M, or a game that starts from
 //! its first sector); one with several candidates gets CAT so the user can pick.
@@ -51,6 +52,9 @@ fn reads_me(file: &File) -> bool {
     ["NOTE", "README", "READ", "INFO", "DOC", "MANUAL", "HELP", "NOTICE", "LISEZ", "TEXT"].iter().any(|word| name.starts_with(word))
 }
 
+/// Names people read as "start me" among several programs.
+const LOADERS: [&str; 9] = ["LOADER", "LOAD", "BOOT", "START", "RUN", "RUNME", "MENU", "AUTORUN", "MAIN"];
+
 fn pick(all: &[File]) -> Pick {
     if all.is_empty() {
         return Pick::Cpm;
@@ -79,8 +83,11 @@ fn pick(all: &[File]) -> Pick {
         list
     };
     let dashed = || programs().into_iter().find(|f| f.name.starts_with('-') && !reads_me(f));
+    // A program named as the one that starts the rest (LOADER beside 3DRACING.BAS and .BIN).
+    let loader = || programs().into_iter().find(|f| LOADERS.contains(&f.name.as_str()));
     let file = named
         .or_else(dashed)
+        .or_else(loader)
         .or_else(|| only(&|f| f.ext == "BAS"))
         .or_else(|| only(&|f| f.ext.is_empty()))
         .or_else(|| only(&|f| f.ext == "BIN"))
@@ -238,6 +245,8 @@ mod tests {
         assert_eq!(pick(&files(&[("BOULDER", "BAS"), ("BOULD", "BIN"), ("BOUL", "BIN")])), Pick::File("BOULDER.BAS".into()));
         assert_eq!(pick(&files(&[("GAME", "BIN"), ("DISC", "BAS"), ("INTRO", "BAS")])), Pick::File("DISC.BAS".into()));
         assert_eq!(pick(&files(&[("TWO", "BAS"), ("ONE", "BAS")])), Pick::File("ONE.BAS".into()), "several: the first in CAT's order");
+        let racing = files(&[("3DRACING", "BAS"), ("3DRACING", "SCR"), ("3DRACING", "BIN"), ("LOADER", "BAS")]);
+        assert_eq!(pick(&racing), Pick::File("LOADER.BAS".into()), "several: the one named as the loader");
         assert_eq!(pick(&[]), Pick::Cpm);
     }
 
