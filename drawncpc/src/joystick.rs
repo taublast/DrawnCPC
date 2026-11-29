@@ -8,39 +8,66 @@ use std::path::PathBuf;
 use drawnui::KEY_CODES;
 use drawnui::prelude::*;
 
-/// The fire buttons' default keys: Left and Right Ctrl; on the Mac desktop app Left and Right
-/// Command, as macOS keeps Ctrl + arrow for its own shortcuts (Mission Control, desktops) and fire
-/// is held while moving.
-#[cfg(not(target_os = "macos"))]
-pub const FIRE: [InputKey; 2] = ["ControlLeft", "ControlRight"];
-#[cfg(target_os = "macos")]
-pub const FIRE: [InputKey; 2] = ["MetaLeft", "MetaRight"];
+/// A Mac: the desktop app built for macOS, or the browser version on a Mac.
+pub fn mac() -> bool {
+    cfg!(target_os = "macos") || browser_on_mac()
+}
+
+#[cfg(target_os = "emscripten")]
+fn browser_on_mac() -> bool {
+    unsafe extern "C" {
+        fn emscripten_run_script_int(script: *const std::ffi::c_char) -> i32;
+    }
+    static MAC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MAC.get_or_init(|| {
+        let script = c"(navigator.userAgentData && navigator.userAgentData.platform === 'macOS') || /^Mac/.test(navigator.platform || '') ? 1 : 0";
+        unsafe { emscripten_run_script_int(script.as_ptr()) != 0 }
+    })
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn browser_on_mac() -> bool {
+    false
+}
+
+/// The fire buttons' default keys: Left and Right Ctrl; on a Mac Left and Right Command, as macOS
+/// keeps Ctrl + arrow for its own shortcuts (Mission Control, desktops) and fire is held while
+/// moving.
+pub fn fire() -> [InputKey; 2] {
+    if mac() { ["MetaLeft", "MetaRight"] } else { ["ControlLeft", "ControlRight"] }
+}
+
+/// How many inputs the joystick has.
+pub const INPUTS: usize = 6;
 
 /// The joystick's inputs, as the CPC knows them, with their names and default keys.
-pub const ACTIONS: [(&str, &str, InputKey); 6] = [
-    ("Up", "JoystickUp", "ArrowUp"),
-    ("Down", "JoystickDown", "ArrowDown"),
-    ("Left", "JoystickLeft", "ArrowLeft"),
-    ("Right", "JoystickRight", "ArrowRight"),
-    ("Fire 1", "JoystickFire1", FIRE[0]),
-    ("Fire 2", "JoystickFire2", FIRE[1]),
-];
+pub fn actions() -> [(&'static str, &'static str, InputKey); INPUTS] {
+    let fire = fire();
+    [
+        ("Up", "JoystickUp", "ArrowUp"),
+        ("Down", "JoystickDown", "ArrowDown"),
+        ("Left", "JoystickLeft", "ArrowLeft"),
+        ("Right", "JoystickRight", "ArrowRight"),
+        ("Fire 1", "JoystickFire1", fire[0]),
+        ("Fire 2", "JoystickFire2", fire[1]),
+    ]
+}
 
 pub struct Joystick {
     pub on: bool,
-    pub keys: [Option<InputKey>; ACTIONS.len()],
+    pub keys: [Option<InputKey>; INPUTS],
     file: Option<PathBuf>,
 }
 
 impl Joystick {
     pub fn load(file: Option<PathBuf>) -> Self {
-        let mut joystick = Joystick { on: true, keys: ACTIONS.map(|(_, _, key)| Some(key)), file };
+        let mut joystick = Joystick { on: true, keys: actions().map(|(_, _, key)| Some(key)), file };
         let text = joystick.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         for line in text.lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
             if name == "Use joystick" {
                 joystick.on = value.trim() != "0";
-            } else if let Some(i) = ACTIONS.iter().position(|(n, _, _)| *n == name) {
+            } else if let Some(i) = actions().iter().position(|(n, _, _)| *n == name) {
                 joystick.keys[i] = KEY_CODES.iter().copied().find(|k| *k == value.trim());
             }
         }
@@ -53,7 +80,7 @@ impl Joystick {
             let _ = std::fs::create_dir_all(folder);
         }
         let mut text = format!("Use joystick={}", self.on as u8);
-        for (i, (name, _, _)) in ACTIONS.iter().enumerate() {
+        for (i, (name, _, _)) in actions().iter().enumerate() {
             text.push_str(&format!("\n{name}={}", self.keys[i].unwrap_or("")));
         }
         let _ = std::fs::write(file, text);
@@ -69,7 +96,7 @@ impl Joystick {
         if !self.on {
             return None;
         }
-        self.keys.iter().position(|k| *k == Some(code)).map(|i| ACTIONS[i].1)
+        self.keys.iter().position(|k| *k == Some(code)).map(|i| actions()[i].1)
     }
 
     pub fn assign(&mut self, i: usize, key: InputKey) {
@@ -90,13 +117,11 @@ impl Joystick {
     }
 
     pub fn reset(&mut self) {
-        self.keys = ACTIONS.map(|(_, _, key)| Some(key));
+        self.keys = actions().map(|(_, _, key)| Some(key));
         self.save();
     }
 }
 
-/// The Mac names its keys its own way (Option, Command).
-const MAC: bool = cfg!(target_os = "macos");
 
 /// A key as people call it.
 pub fn key_label(code: &str) -> String {
@@ -109,12 +134,12 @@ pub fn key_label(code: &str) -> String {
         "ShiftRight" => "Right Shift",
         "ControlLeft" => "Left Ctrl",
         "ControlRight" => "Right Ctrl",
-        "AltLeft" if MAC => "Left Option",
-        "AltRight" if MAC => "Right Option",
+        "AltLeft" if mac() => "Left Option",
+        "AltRight" if mac() => "Right Option",
         "AltLeft" => "Left Alt",
         "AltRight" => "Right Alt",
-        "MetaLeft" if MAC => "Left Command",
-        "MetaRight" if MAC => "Right Command",
+        "MetaLeft" if mac() => "Left Command",
+        "MetaRight" if mac() => "Right Command",
         "MetaLeft" | "MetaRight" => "Windows key",
         "Space" => "Space",
         "Enter" => "Enter",
@@ -146,13 +171,13 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let mut j = Joystick::load(Some(file.clone()));
         assert_eq!(j.map("ArrowUp"), Some("JoystickUp"));
-        assert_eq!(j.map(FIRE[0]), Some("JoystickFire1"));
+        assert_eq!(j.map(fire()[0]), Some("JoystickFire1"));
         // Fire 1 moves to Space; Up gives the arrow away to Fire 2.
         j.assign(4, "Space");
         j.assign(5, "ArrowUp");
         assert_eq!(j.map("Space"), Some("JoystickFire1"));
         assert_eq!(j.map("ArrowUp"), Some("JoystickFire2"));
-        assert_eq!(j.map(FIRE[0]), None);
+        assert_eq!(j.map(fire()[0]), None);
         j.set_on(false);
         assert_eq!(j.map("Space"), None);
         let again = Joystick::load(Some(file.clone()));

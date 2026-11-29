@@ -224,9 +224,9 @@ fn help_page() -> Build<SkiaLayout> {
         topic(ICON_GAMEPAD, "Joystick", &[
             &format!(
                 "Arrows move the CPC's joystick and {} and {} fire, as long as it is on. Settings > Joystick switches it off (arrows are then cursor keys) and puts it on other keys.{}",
-                key_label(joystick::FIRE[0]),
-                key_label(joystick::FIRE[1]),
-                if cfg!(target_os = "macos") { " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops." } else { "" }
+                key_label(joystick::fire()[0]),
+                key_label(joystick::fire()[1]),
+                if joystick::mac() { " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops." } else { "" }
             ),
         ]),
         topic(ICON_CODE, "Commands", &[
@@ -586,15 +586,15 @@ fn joystick_section(app: &mut App) -> Build<SkiaLayout> {
         .into(),
         sub_heading("Keys").into(),
     ];
-    for (i, (name, _, _)) in joystick::ACTIONS.iter().enumerate() {
+    for (i, (name, _, _)) in joystick::actions().iter().enumerate() {
         rows.push(key_row(app, KeySetting::Joystick(i), name).into());
     }
     rows.push(
         SkiaRow::new()
             .margin((0, 12, 0, 0))
-            .children(small_button("Reset to defaults", &format!("Puts the arrows, {} and {} back", key_label(joystick::FIRE[0]), key_label(joystick::FIRE[1])), |app: &mut App, _cx| {
+            .children(small_button("Reset to defaults", &format!("Puts the arrows, {} and {} back", key_label(joystick::fire()[0]), key_label(joystick::fire()[1])), |app: &mut App, _cx| {
                 app.release_all();
-                for (_, _, key) in joystick::ACTIONS {
+                for (_, _, key) in joystick::actions() {
                     app.keymap.free(key);
                 }
                 app.joystick.reset();
