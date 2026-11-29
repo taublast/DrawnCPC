@@ -16,5 +16,5 @@ cp "$(dirname "$manifest")/web/drawnui_host.js" dist/
 stamp() { sha256sum "dist/$1" | cut -c1-12; }
 grep -q '"DrawnCPC.wasm"' dist/DrawnCPC.js || { echo "the glue no longer names DrawnCPC.wasm" >&2; exit 1; }
 sed -i "s|\"DrawnCPC.wasm\"|\"DrawnCPC.wasm?v=$(stamp DrawnCPC.wasm)\"|" dist/DrawnCPC.js
-sed -i -e "s|src=\"DrawnCPC.js\"|src=\"DrawnCPC.js?v=$(stamp DrawnCPC.js)\"|"        -e "s|src=\"drawnui_host.js\"|src=\"drawnui_host.js?v=$(stamp drawnui_host.js)\"|" dist/index.html
+sed -i -e "s|src=\"DrawnCPC.js\"|src=\"DrawnCPC.js?v=$(stamp DrawnCPC.js)\"|"        -e "s|src=\"drawnui_host.js\"|src=\"drawnui_host.js?v=$(stamp drawnui_host.js)\"|"     -e "s|src=\"loader.png\"|src=\"loader.png?v=$(stamp loader.png)\"|" dist/index.html
 echo "web build: $(pwd)/dist (serve it over http)"

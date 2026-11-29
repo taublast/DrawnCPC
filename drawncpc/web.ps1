@@ -24,7 +24,8 @@ try {
         Replace('src="drawnui_host.js"', "src=`"drawnui_host.js?v=$(& $stamp drawnui_host.js)`"").
         Replace('favicon.ico"', "favicon.ico?v=$(& $stamp favicon.ico)`"").
         Replace('apple-touch-icon.png"', "apple-touch-icon.png?v=$(& $stamp apple-touch-icon.png)`"").
-        Replace('og.jpg"', "og.jpg?v=$(& $stamp og.jpg)`"")
+        Replace('og.jpg"', "og.jpg?v=$(& $stamp og.jpg)`"").
+        Replace('src="loader.png"', "src=`"loader.png?v=$(& $stamp loader.png)`"")
     [IO.File]::WriteAllText("$PWD\dist\index.html", $page)
     Write-Host "web build: $PSScriptRoot\dist (serve it over http)"
 }

@@ -42,11 +42,23 @@
       .about { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
       noscript { position: fixed; inset: 0; display: grid; place-items: center; color: #e7eaf3; font: 18px sans-serif; padding: 16px; text-align: center; }
       canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+      /* While the app loads: the CPC's sunset with its name, at the CPC's own pixels (mode 0). */
+      #loader { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 24px; background: #121218; transition: opacity 250ms ease; z-index: 1; }
+      #loader.done { opacity: 0; pointer-events: none; }
+      #loader img { width: min(640px, 88vw); height: auto; aspect-ratio: 8 / 5; image-rendering: pixelated; border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55); }
+      #loader .bar { width: min(240px, 60vw); height: 3px; border-radius: 2px; background: #262b3b; overflow: hidden; }
+      #loader .bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #6ea8fe; animation: slide 1.1s ease-in-out infinite; }
+      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { #loader .bar::after { animation: none; width: 100%; opacity: 0.5; } }
     </style>
   </head>
   <body>
     <noscript>DrawnCPC (Amstrad CPC 6128 in your browser) needs JavaScript and WebAssembly.</noscript>
     <canvas id="canvas"></canvas>
+    <div id="loader" role="status" aria-label="Loading DrawnCPC">
+      <img src="loader.png" alt="" width="640" height="400" />
+      <div class="bar"></div>
+    </div>
     <div class="about">
       <h1>DrawnCPC: Amstrad CPC 6128 in your browser</h1>
       <p>DrawnCPC is an Amstrad CPC 6128 emulator for browser and desktop.</p>
@@ -86,9 +98,16 @@
           addEventListener("pagehide", save);
         });
       };
+      const loader = document.getElementById("loader");
       DrawnUi.start({
         canvas: document.getElementById("canvas"),
         create: () => createDrawnUi({ preRun: [keep] }),
+      }).then(() => {
+        // Gone once the app drew its first frame.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          loader.classList.add("done");
+          setTimeout(() => loader.remove(), 300);
+        }));
       });
     </script>
   </body>
