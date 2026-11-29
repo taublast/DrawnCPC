@@ -222,6 +222,7 @@ pub struct Software {
     /// A title's page opened from a link before its source had it (a fresh page): its source and
     /// id, found once the catalogue has loaded.
     linked: Option<(Kind, String)>,
+    item_holder: Handle<SkiaLayout>,
     status: Handle<SkiaLabel>,
     play_button: Handle<SkiaButton>,
     pub busy: bool,
@@ -1117,17 +1118,13 @@ fn chip(text: &str) -> Build<SkiaShape> {
         .children(SkiaLabel::new(text).font_size(11).text_color(Color::new(TEXT)))
 }
 
-fn show_item(app: &mut App, cx: &mut Cx, s: usize, e: usize) {
-    show_item_animated(app, cx, s, e, true);
-}
-
 /// A title's page; its link names the source and the title's id, which stay when the lists change.
-fn show_item_animated(app: &mut App, cx: &mut Cx, s: usize, e: usize, animated: bool) {
+fn show_item(app: &mut App, cx: &mut Cx, s: usize, e: usize) {
     app.software.item = Some((s, e));
     let Some(source) = app.software.sources.get(s) else { return };
     let Some(entry) = source.entries.get(e) else { return };
     let arguments = vec![("from".into(), kind_slug(source.kind).into()), ("id".into(), entry.id.clone())];
-    cx.go_to_with(app.shell, "software-item", animated, arguments);
+    cx.go_to_with(app.shell, "software-item", true, arguments);
 }
 
 fn page(rows: Vec<Detached>) -> Build<SkiaScroll> {
@@ -1253,9 +1250,20 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
 fn item_page(app: &mut App) -> Build<SkiaScroll> {
     app.tools.view = None;
     app.software.page = Some(Page::Item);
+    match item_rows(app) {
+        Some(rows) => page(rows),
+        // From a link, before the catalogue has the title: its rows come into this place once it does.
+        None => {
+            let text = if app.software.linked.is_some() { "Finding this title in the catalogue…" } else { "This title is gone from its source." };
+            page(vec![SkiaStack::new().spacing(14).fill_x().assign(&mut app.software.item_holder).children(caption(text).assign(&mut app.software.description)).into()])
+        }
+    }
+}
+
+/// The rows of the shown title's page; `None` when there is no such title (now).
+fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
     let Some((source, entry)) = app.software.item.and_then(|(s, e)| Some((app.software.sources.get(s)?, app.software.sources.get(s)?.entries.get(e)?.clone()))) else {
-        let text = if app.software.linked.is_some() { "Finding this title in the catalogue…" } else { "This title is gone from its source." };
-        return page(vec![caption(text).assign(&mut app.software.description).into()]);
+        return None;
     };
     // Set from the frame, through the picture cache (`item_tick`).
     let screenshot = if source.resolve(&entry.screenshot).starts_with("http") { String::new() } else { source.resolve(&entry.screenshot) };
@@ -1320,7 +1328,7 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
             );
         }
     }
-    page(vec![
+    Some(vec![
         SkiaWrap::new()
             .spacing(24)
             .fill_x()
@@ -1348,10 +1356,18 @@ fn shown_entry(app: &App) -> Option<(usize, usize, &Entry)> {
 fn waiting_tick(app: &mut App, cx: &mut Cx) {
     let Some((kind, id)) = app.software.linked.clone() else { return };
     load_sources(app, cx);
-    if let Some((s, e)) = find_title(app, kind, &id) {
+    if let Some(found) = find_title(app, kind, &id) {
+        // Filled in where the page stands: no navigation (in the browser a step back is
+        // answered later by its history, after a new page would already be on).
         app.software.linked = None;
-        cx.go_back(app.shell, false);
-        show_item_animated(app, cx, s, e, false);
+        app.software.item = Some(found);
+        let holder = app.software.item_holder;
+        if let Some(rows) = item_rows(app) {
+            cx.clear_children(holder);
+            for row in rows {
+                cx.add_child(holder, row);
+            }
+        }
         return;
     }
     let done = app.software.sources.iter().filter(|s| s.kind == kind).all(|s| s.state != State::Loading);
@@ -2061,6 +2077,8 @@ mod tests {
         assert_eq!(h.ui.state.software.sources[s].entries[e].id, "Gryzor_1987_Ocean");
         assert!(h.ui.state.software.linked.is_none());
         assert_eq!(h.ui.state.software.page, Some(Page::Item));
+        // Its rows came in where the page stood: its Play button is there.
+        assert!(!h.rect(h.ui.state.software.play_button).is_empty(), "the title's page did not fill in");
     }
 
     #[test]

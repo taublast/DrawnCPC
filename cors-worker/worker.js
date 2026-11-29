@@ -75,6 +75,28 @@ async function fromSite(url, cookie, form) {
   return fetch(url, { headers, redirect: "follow" });
 }
 
+// A file host's own steps before the file: redirects, some of them setting a cookie the next
+// one checks (a first visit gets a cookie and comes back). Followed by hand with the cookies kept.
+async function fileFromSite(url) {
+  const jar = new Map();
+  let at = url;
+  for (let hop = 0; hop < 10; hop++) {
+    const headers = { "User-Agent": "Mozilla/5.0 DrawnCPC", "Accept-Language": "en" };
+    if (jar.size) headers["Cookie"] = [...jar].map(([k, v]) => k + "=" + v).join("; ");
+    const answer = await fetch(at, { headers, redirect: "manual" });
+    const set = answer.headers.getSetCookie ? answer.headers.getSetCookie() : [answer.headers.get("set-cookie") || ""];
+    for (const c of set) {
+      const pair = (c || "").split(";")[0];
+      const eq = pair.indexOf("=");
+      if (eq > 0) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+    }
+    const next = answer.status >= 300 && answer.status < 400 ? answer.headers.get("location") : null;
+    if (!next) return answer;
+    at = new URL(next, at);
+  }
+  throw new Error("too many redirects");
+}
+
 function sessionCookie(response) {
   const all = response.headers.getSetCookie ? response.headers.getSetCookie() : [response.headers.get("set-cookie") || ""];
   const found = all.find((c) => c && c.includes("="));
@@ -125,7 +147,7 @@ export default {
       if (hit) return hit;
       // A title's file from any host: only a CPC file comes back.
       if (!allowed(target)) {
-        const answer = await fromSite(target, "", null);
+        const answer = await fileFromSite(target);
         if (!answer.ok) return reply("the site answered " + answer.status, 502);
         if (Number(answer.headers.get("content-length") || 0) > FILE_LIMIT) return reply("the file is larger than 16 MB", 413);
         const body = await answer.arrayBuffer();
