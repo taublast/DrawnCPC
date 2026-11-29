@@ -18,7 +18,7 @@ const HIGHLIGHT: u32 = 0xFF343B52;
 const SELECTED: u32 = 0xFF1E3A66;
 
 /// Below this width (points) the bar shows the hamburger instead of the titles.
-pub const NARROW: f32 = 500.0;
+pub const NARROW: f32 = 640.0;
 
 /// What a menu line does.
 #[derive(Clone)]
