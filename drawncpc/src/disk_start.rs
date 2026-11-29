@@ -29,11 +29,13 @@ pub fn files(image: &[u8]) -> Option<Vec<(String, String)>> {
     Some(directory(&disk)?.into_iter().map(|f| (f.name, f.ext)).collect())
 }
 
-/// A file of the directory: name and extension, spaces trimmed.
+/// A file of the directory: name and extension, spaces trimmed; `hidden` for a system file, one
+/// CAT does not list.
 #[derive(Debug, PartialEq)]
 struct File {
     name: String,
     ext: String,
+    hidden: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -49,10 +51,14 @@ fn reads_me(file: &File) -> bool {
     ["NOTE", "README", "READ", "INFO", "DOC", "MANUAL", "HELP", "NOTICE", "LISEZ", "TEXT"].iter().any(|word| name.starts_with(word))
 }
 
-fn pick(files: &[File]) -> Pick {
-    if files.is_empty() {
+fn pick(all: &[File]) -> Pick {
+    if all.is_empty() {
         return Pick::Cpm;
     }
+    // Only what CAT lists, as people choose from it: a hidden file is never started (the CPC-Power
+    // Ikari Warriors: a hidden .BIN beside ELITE.BAS and IKARI2.BAS). Nothing listed: CAT.
+    let shown: Vec<File> = all.iter().filter(|f| !f.hidden).map(|f| File { name: f.name.clone(), ext: f.ext.clone(), hidden: false }).collect();
+    let files = &shown[..];
     // The one file of a kind; a program that shows notes or a read-me does not count when the
     // disk has another (the 232425 maxidemo: -232425 and -NOTE, both programs).
     let only = |matches: &dyn Fn(&File) -> bool| {
@@ -108,8 +114,11 @@ fn directory(disk: &Disk) -> Option<Vec<File>> {
                 continue;
             }
             let text = |bytes: &[u8]| bytes.iter().map(|b| (b & 0x7F) as char).collect::<String>().trim_end().to_owned();
-            let file = File { name: text(&entry[1..9]), ext: text(&entry[9..12]) };
-            if !file.name.is_empty() && !files.contains(&file) {
+            // The second extension byte's top bit: a system file.
+            let file = File { name: text(&entry[1..9]), ext: text(&entry[9..12]), hidden: entry[10] & 0x80 != 0 };
+            // A name RUN" cannot type (control characters, NULs) is no program of anyone's.
+            let typable = file.name.chars().chain(file.ext.chars()).all(|c| c >= ' ');
+            if typable && !file.name.is_empty() && !files.contains(&file) {
                 files.push(file);
             }
         }
@@ -197,7 +206,18 @@ mod tests {
     use super::*;
 
     fn files(list: &[(&str, &str)]) -> Vec<File> {
-        list.iter().map(|(n, e)| File { name: n.to_string(), ext: e.to_string() }).collect()
+        list.iter().map(|(n, e)| File { name: n.to_string(), ext: e.to_string(), hidden: false }).collect()
+    }
+
+    #[test]
+    fn a_hidden_file_is_not_started_beside_the_ones_cat_lists() {
+        let mut list = files(&[("SCREEN", "BIN"), ("WARRIORS", "BIN"), ("IKARI2", "BAS"), ("ELITE", "BAS"), ("LOADER", "BIN")]);
+        list[4].hidden = true;
+        assert_eq!(pick(&list), Pick::File("ELITE.BAS".into()));
+        // Only hidden files: CAT, as a user sees nothing to start.
+        let mut only = files(&[("GAME", "BIN")]);
+        only[0].hidden = true;
+        assert_eq!(pick(&only), Pick::Unsure);
     }
 
     #[test]
