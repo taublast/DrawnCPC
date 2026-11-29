@@ -219,6 +219,9 @@ pub struct Software {
     dump: Option<Dump>,
     /// The title the details page shows: its source and index.
     pub item: Option<(usize, usize)>,
+    /// A title's page opened from a link before its source had it (a fresh page): its source and
+    /// id, found once the catalogue has loaded.
+    linked: Option<(Kind, String)>,
     status: Handle<SkiaLabel>,
     play_button: Handle<SkiaButton>,
     pub busy: bool,
@@ -517,6 +520,26 @@ fn genesis_page(cx: &mut Cx, n: usize) {
     });
 }
 
+/// A source's name in a link to one of its titles.
+fn kind_slug(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Index => "index",
+        Kind::Archive => "archive",
+        Kind::CpcPower => "cpc-power",
+        Kind::Genesis => "genesis8bit",
+        Kind::Pouet => "pouet",
+    }
+}
+
+fn kind_from_slug(slug: &str) -> Option<Kind> {
+    [Kind::Index, Kind::Archive, Kind::CpcPower, Kind::Genesis, Kind::Pouet].into_iter().find(|k| kind_slug(*k) == slug)
+}
+
+/// Title `id` of the first source of `kind`, where the catalogue has it now.
+fn find_title(app: &App, kind: Kind, id: &str) -> Option<(usize, usize)> {
+    app.software.sources.iter().enumerate().filter(|(_, s)| s.kind == kind).find_map(|(s, source)| Some((s, source.entries.iter().position(|e| e.id == id)?)))
+}
+
 fn source_index(app: &App, kind: Kind) -> Option<usize> {
     app.software.sources.iter().position(|s| s.kind == kind)
 }
@@ -633,9 +656,23 @@ pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
         .titles([("software", "Software"), ("software-item", "Software"), ("software-sources", "Sources")])
         .route("software", |app: &mut App, _| list_page(app))
         .route("software-item", |app: &mut App, arguments| {
-            let get = |key: &str| arguments.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.parse::<usize>().ok());
-            if let (Some(source), Some(entry)) = (get("source"), get("entry")) {
-                app.software.item = Some((source, entry));
+            let text = |key: &str| arguments.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+            let number = |key: &str| text(key).and_then(|v| v.parse::<usize>().ok());
+            app.software.linked = None;
+            match (text("from").and_then(|f| kind_from_slug(&f)), text("id")) {
+                (Some(kind), Some(id)) => match find_title(app, kind, &id) {
+                    Some(found) => app.software.item = Some(found),
+                    None => {
+                        app.software.item = None;
+                        app.software.linked = Some((kind, id));
+                    }
+                },
+                // An older link: the places in the lists.
+                _ => {
+                    if let (Some(source), Some(entry)) = (number("source"), number("entry")) {
+                        app.software.item = Some((source, entry));
+                    }
+                }
             }
             item_page(app)
         })
@@ -709,6 +746,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 }
             }
         }
+        Some(Page::Item) if app.software.linked.is_some() => waiting_tick(app, cx),
         Some(Page::Item) => item_tick(app, cx),
         Some(Page::Sources) => {
             let shown: String = app.software.sources.iter().map(|s| format!("{}{}{};", s.name, s.entries.len(), state_text(s))).collect();
@@ -1080,8 +1118,16 @@ fn chip(text: &str) -> Build<SkiaShape> {
 }
 
 fn show_item(app: &mut App, cx: &mut Cx, s: usize, e: usize) {
+    show_item_animated(app, cx, s, e, true);
+}
+
+/// A title's page; its link names the source and the title's id, which stay when the lists change.
+fn show_item_animated(app: &mut App, cx: &mut Cx, s: usize, e: usize, animated: bool) {
     app.software.item = Some((s, e));
-    cx.go_to_with(app.shell, "software-item", true, vec![("source".into(), s.to_string()), ("entry".into(), e.to_string())]);
+    let Some(source) = app.software.sources.get(s) else { return };
+    let Some(entry) = source.entries.get(e) else { return };
+    let arguments = vec![("from".into(), kind_slug(source.kind).into()), ("id".into(), entry.id.clone())];
+    cx.go_to_with(app.shell, "software-item", animated, arguments);
 }
 
 fn page(rows: Vec<Detached>) -> Build<SkiaScroll> {
@@ -1208,7 +1254,8 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
     app.tools.view = None;
     app.software.page = Some(Page::Item);
     let Some((source, entry)) = app.software.item.and_then(|(s, e)| Some((app.software.sources.get(s)?, app.software.sources.get(s)?.entries.get(e)?.clone()))) else {
-        return page(vec![caption("This title is gone from its source.").into()]);
+        let text = if app.software.linked.is_some() { "Finding this title in the catalogue…" } else { "This title is gone from its source." };
+        return page(vec![caption(text).assign(&mut app.software.description).into()]);
     };
     // Set from the frame, through the picture cache (`item_tick`).
     let screenshot = if source.resolve(&entry.screenshot).starts_with("http") { String::new() } else { source.resolve(&entry.screenshot) };
@@ -1296,6 +1343,26 @@ fn shown_entry(app: &App) -> Option<(usize, usize, &Entry)> {
 }
 
 /// Every frame on the details page: a remote title's details asked for, then shown as they come.
+/// A title's page opened from a link on a fresh page: the catalogue loads, and the title's page
+/// opens once its source has it; when every source has answered without it, it is gone.
+fn waiting_tick(app: &mut App, cx: &mut Cx) {
+    let Some((kind, id)) = app.software.linked.clone() else { return };
+    load_sources(app, cx);
+    if let Some((s, e)) = find_title(app, kind, &id) {
+        app.software.linked = None;
+        cx.go_back(app.shell, false);
+        show_item_animated(app, cx, s, e, false);
+        return;
+    }
+    let done = app.software.sources.iter().filter(|s| s.kind == kind).all(|s| s.state != State::Loading);
+    if done {
+        app.software.linked = None;
+        if let Some(mut label) = cx.get_mut(app.software.description) {
+            label.set_text("This title is gone from its source.");
+        }
+    }
+}
+
 fn item_tick(app: &mut App, cx: &mut Cx) {
     let Some((s, e, entry)) = shown_entry(app) else { return };
     let remote = entry.remote.clone();
@@ -1616,7 +1683,7 @@ fn play(app: &mut App, cx: &mut Cx) {
 /// The download from the first address that answers.
 fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached: Option<PathBuf>) {
     let url = addresses.remove(0);
-    cx.fetch_bytes(&remote::via(&url), move |cx, bytes| {
+    cx.fetch_bytes(&remote::via_file(&url), move |cx, bytes| {
         if bytes.is_empty() && !addresses.is_empty() {
             fetch_download(cx, addresses, entry, cached);
             return;
@@ -1715,7 +1782,7 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
     app.software.busy = false;
     if bytes.is_empty() {
         let why = if cfg!(target_os = "emscripten") {
-            "That site does not let a browser page download it: open its page, download it there, then File > Insert disk or tape."
+            "The file did not come through. Try Play again in a moment, or open its page, download it there, then File > Insert disk or tape."
         } else {
             "No answer from the site that has it. Check the connection, or open its page."
         };
@@ -1974,6 +2041,27 @@ mod tests {
         ("Ramdos_1988_KDS", "Ramdos (1988)(KDS Electronics)"),
         ("Gryzor_1987_Ocean", "Gryzor (1987)(Ocean)"),
     ];
+
+    #[test]
+    fn a_link_to_a_title_opens_it_once_the_catalogue_has_loaded() {
+        // A fresh page opened at a title's link: the catalogue is not there yet.
+        let mut h = drawnui::testing::Headless::new(crate::ui(None, None, None), 1100, 820, 1.0);
+        h.ui.set_history_enabled(true);
+        drawnui::App::location(&mut h.ui, "#/software/software-item%3Ffrom%3Darchive%26id%3DGryzor_1987_Ocean", None);
+        h.frame();
+        h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+        h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+        run_ms(&mut h, 500.0);
+        assert_eq!(h.ui.state.software.page, Some(Page::Item), "the link did not open the title's page");
+        assert!(h.ui.state.software.linked.is_some() && h.ui.state.software.item.is_none(), "it should wait for the catalogue");
+        // The Internet Archive's list arrives: the title's page shows it.
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 800.0);
+        let (s, e) = h.ui.state.software.item.expect("the title did not open once its list came");
+        assert_eq!(h.ui.state.software.sources[s].entries[e].id, "Gryzor_1987_Ocean");
+        assert!(h.ui.state.software.linked.is_none());
+        assert_eq!(h.ui.state.software.page, Some(Page::Item));
+    }
 
     #[test]
     fn there_is_no_built_in_list_only_the_internet_sources() {

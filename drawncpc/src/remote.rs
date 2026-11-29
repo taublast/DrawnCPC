@@ -48,6 +48,17 @@ pub fn via(url: &str) -> String {
     }
 }
 
+/// The address a title's file is downloaded from: in the browser, a host off the allow-list goes
+/// through the helper too (pouet.net links to files on many sites that a page may not read
+/// directly); archive.org lets a page read its files itself. The desktop reads every site itself.
+pub fn via_file(url: &str) -> String {
+    let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("");
+    match PROXY {
+        Some(proxy) if !proxied_host(url) && host != "archive.org" && !host.ends_with(".archive.org") => format!("{proxy}?file=1&url={}", percent(url)),
+        _ => via(url),
+    }
+}
+
 /// Through the helper: `url` read in a session (`cookie`), with a form sent (`form`).
 #[cfg(target_os = "emscripten")]
 fn via_session(url: &str, cookie: &str, form: Option<&str>) -> String {

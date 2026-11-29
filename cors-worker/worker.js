@@ -6,6 +6,9 @@
 // header that lets the page read it. Lists and pictures are kept in the edge cache.
 //
 //   GET /fetch?url=<address>                 the answer, as it came
+//   GET /fetch?url=<address>&file=1          a title's file from any host (pouet.net links to
+//                                            many): returned only when it is a CPC file (ZIP, disk,
+//                                            tape, archive) of at most 16 MB, so this is no open proxy
 //   GET /fetch?url=<address>&want=cookie     {"cookie": "<session cookie the site set>"}
 //   GET /fetch?url=<address>&cookie=<c>      the same with that session cookie
 //   GET /fetch?url=<address>&cookie=<c>&form=<a=b&c=d>
@@ -37,6 +40,25 @@ function allowed(url) {
   return url.protocol === "https:" || url.protocol === "http:"
     ? HOSTS.some((h) => url.hostname === h || url.hostname.endsWith("." + h))
     : false;
+}
+
+// A title's file from a host off the allow-list: at most this size, and one of these kinds.
+const FILE_LIMIT = 16 * 1024 * 1024;
+const FILE_MAGIC = [
+  [0x50, 0x4b, 0x03, 0x04], // ZIP
+  [0x50, 0x4b, 0x05, 0x06], // ZIP, empty
+  [0x1f, 0x8b], // gzip
+  [0x52, 0x61, 0x72, 0x21], // RAR (the app says it cannot unpack it)
+  [0x37, 0x7a, 0xbc, 0xaf], // 7-Zip (same)
+];
+// Disk images, tapes, YM tunes.
+const FILE_TEXT = ["MV - CPC", "EXTENDED CPC DSK", "ZXTape!"];
+
+function cpcFile(bytes) {
+  const head = new Uint8Array(bytes.slice(0, 32));
+  const starts = (sig) => sig.every((b, i) => head[i] === b);
+  const text = new TextDecoder("latin1").decode(head);
+  return FILE_MAGIC.some(starts) || FILE_TEXT.some((t) => text.startsWith(t)) || /^YM\d!/.test(text) || text.slice(2, 7) === "-lh5-";
 }
 
 function reply(body, status, type) {
@@ -71,7 +93,8 @@ export default {
     } catch {
       return reply("url= is missing or not an address", 400);
     }
-    if (!allowed(target)) return reply("this host is not on the allow-list", 403);
+    const file = self.searchParams.get("file") === "1";
+    if (!allowed(target) && !file) return reply("this host is not on the allow-list", 403);
     const cookie = self.searchParams.get("cookie") || "";
     const form = self.searchParams.get("form");
     const want = self.searchParams.get("want");
@@ -100,6 +123,21 @@ export default {
       const key = new Request("https://drawncpc-cors.cache/" + encodeURIComponent(target.href));
       const hit = await cache.match(key);
       if (hit) return hit;
+      // A title's file from any host: only a CPC file comes back.
+      if (!allowed(target)) {
+        const answer = await fromSite(target, "", null);
+        if (!answer.ok) return reply("the site answered " + answer.status, 502);
+        if (Number(answer.headers.get("content-length") || 0) > FILE_LIMIT) return reply("the file is larger than 16 MB", 413);
+        const body = await answer.arrayBuffer();
+        if (body.byteLength > FILE_LIMIT) return reply("the file is larger than 16 MB", 413);
+        if (!cpcFile(body)) return reply("that address does not give a CPC file", 415);
+        const response = new Response(body, {
+          status: 200,
+          headers: { ...CORS, "Content-Type": "application/octet-stream", "Cache-Control": "public, max-age=" + 7 * 86400 },
+        });
+        ctx.waitUntil(cache.put(key, response.clone()));
+        return response;
+      }
       const answer = await fromSite(target, "", null);
       const type = answer.headers.get("content-type") || "application/octet-stream";
       const response = new Response(answer.body, {
