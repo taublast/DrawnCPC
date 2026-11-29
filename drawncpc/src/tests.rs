@@ -1007,3 +1007,23 @@ fn the_bar_lets_go_of_the_keyboard_on_a_press_elsewhere_or_when_the_window_loses
     run_ms(&mut h, 60.0);
     assert_eq!(h.ui.state.menu.bar_title, None, "the title stays lit after the window lost the keyboard");
 }
+
+#[test]
+fn tab_off_the_bar_lets_it_go_and_the_focus_stays_where_it_went() {
+    let mut h = host(1280, 800);
+    // Tab moves the focus as the desktop host's keyboard navigation does.
+    h.ui.set_keyboard_navigation(true);
+    let screen = h.ui.state.screen;
+    click(&mut h, screen);
+    key(&mut h, "F10");
+    assert_eq!(h.ui.state.menu.bar_title, Some(0), "F10 did not light the first title");
+    key(&mut h, "Tab");
+    // The keyboard (the overlay's focus, which Enter presses) went to the next stop.
+    let went = h.ui.accessibility_focused();
+    let titles: Vec<ControlId> = h.ui.state.menu.titles.iter().map(|t| ControlId::from(*t)).collect();
+    assert!(went.is_some_and(|f| !titles.contains(&f)), "Tab stayed on the bar: {went:?}");
+    assert_eq!(h.ui.state.menu.bar_title, None, "the title stays lit after Tab moved the keyboard off the bar");
+    // It stays where Tab put it: nothing hands it back to the CPC screen.
+    run_ms(&mut h, 100.0);
+    assert_eq!(h.ui.accessibility_focused(), went, "the keyboard was moved again after Tab");
+}

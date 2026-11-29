@@ -1004,6 +1004,12 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     if event.handled && matches!(event.key, "Enter" | "NumpadEnter" | "Space") {
         return false;
     }
+    // Tab off the bar (keyboard on it, no menu open): the bar lets go and the keyboard goes where
+    // Tab takes it, with nothing handed back.
+    if matches!(event.key, "Tab") && app.menu.bar_title.is_some() && app.menu.open.is_none() {
+        (app.menu.keys, app.menu.bar_title, app.menu.bar_return) = (false, None, None);
+        return false;
+    }
     if event.key == "Escape" && std::mem::take(&mut app.menu.sub_escaped) && app.menu.open.is_some() {
         return true;
     }
