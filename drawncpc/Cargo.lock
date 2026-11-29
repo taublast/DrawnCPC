@@ -805,7 +805,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drawncpc"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "cc",
  "drawncpc-core",
@@ -832,14 +832,15 @@ dependencies = [
 
 [[package]]
 name = "drawnui"
-version = "1.3.1"
+version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cf2d270bf438c7b518bbf460337944c39f1ac21c3e51204cb49c55126cbf3a9"
+checksum = "714fd5a1e5f4a5ee8d2ebab75a7853a01dd271201e3dcee0a2acc88c4caafa73"
 dependencies = [
  "accesskit",
  "accesskit_winit",
  "arboard",
  "ash",
+ "block2 0.6.2",
  "drawnui-skia-bindings",
  "drawnui-skia-safe",
  "glutin",
