@@ -1249,7 +1249,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
             .fill()
             .start_loop(0.0)
             .on_game_loop(|_me, app: &mut App, cx, delta| tick(app, cx, delta))
-            .children((shell.root(cpc), toolbar(app))),
+            .children((shell.root(cpc), toolbar(app), menu::drawer_layer(app))),
     )
     // Real mouse moves: the mouse takes the menus back from the keyboard.
     .consume_gestures(|_me, app: &mut App, _cx, g| menu::note_pointer(app, g))

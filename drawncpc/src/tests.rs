@@ -585,11 +585,11 @@ fn file_recent_is_a_submenu_by_mouse_and_by_keyboard() {
 }
 
 #[test]
-fn the_hamburger_menus_recent_submenu_opens_level_with_its_line() {
-    let mut h = host(480, 700);
+fn the_file_menus_recent_submenu_opens_level_with_its_line() {
+    let mut h = host(1280, 800);
     h.ui.state.recent_media.items = vec![("a.dsk".into(), "Disk A".into())];
-    let hamburger = h.ui.state.menu.hamburger;
-    click(&mut h, hamburger);
+    let file = h.ui.state.menu.titles[crate::menu::FILE_MENU];
+    click(&mut h, file);
     let lines = h.ui.state.menu.action_lines();
     let recent = lines.iter().position(|l| l == "Recent").expect("no Recent");
     let line = h.ui.state.menu.items[recent];
@@ -603,11 +603,11 @@ fn the_hamburger_menus_recent_submenu_opens_level_with_its_line() {
 
 #[test]
 fn a_submenu_follows_its_line_in_menus_drawn_in_windows_of_their_own() {
-    let mut h = host(480, 700);
+    let mut h = host(1280, 800);
     h.popup_windows(true);
     h.ui.state.recent_media.items = vec![("a.dsk".into(), "Disk A".into())];
-    let hamburger = h.ui.state.menu.hamburger;
-    click(&mut h, hamburger);
+    let file = h.ui.state.menu.titles[crate::menu::FILE_MENU];
+    click(&mut h, file);
     h.frame();
     let menu = h.popup_window_requests()[0].clone();
     // The desktop host put the tall menu higher than under its button, as a short screen makes it.
@@ -899,21 +899,85 @@ fn basic_screenshot() {
 }
 
 #[test]
-fn a_narrow_window_reaches_every_line_of_its_one_menu() {
+fn a_narrow_window_opens_a_drawer_holding_every_menu() {
     let mut h = host(400, 600);
     assert_eq!(h.ui.state.menu.narrow, Some(true));
     let hamburger = h.ui.state.menu.hamburger;
-    click(&mut h, hamburger);
-    // The one menu is taller than the window: its lines scroll to the last one, About.
+    let open = |h: &mut Headless<App>| {
+        assert!(!shown(h, h.ui.state.menu.drawer_layer), "the drawer's layer stays shown after closing");
+        click(h, hamburger);
+        run_ms(h, 600.0);
+        assert_eq!(h.ui.state.menu.open, Some(HAMBURGER));
+    };
+    open(&mut h);
+    shot(&mut h, "drawer");
+    // The window's full height, from the left, at most 85 % of the window wide.
+    let drawer = h.rect(h.ui.state.menu.drawer);
+    assert!(drawer.left.abs() < 1.0 && drawer.top.abs() < 1.0 && (drawer.bottom - 600.0).abs() < 1.0, "drawer at {drawer:?}");
+    assert!((drawer.width() - 320.0).abs() < 1.0, "drawer {} wide", drawer.width());
+    // Every menu is in it: Help's About too, and Recent's lines under its caption.
+    let lines = h.ui.state.menu.action_lines();
+    assert!(lines.iter().any(|l| l == "About") && lines.iter().any(|l| l == "Reset"), "{lines:?}");
+    // A tap on the dim beside it closes it.
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Down, 380.0, 300.0, t);
+    h.ui.pointer(drawnui::PointerKind::Up, 380.0, 300.0, t + 50.0);
+    run_ms(&mut h, 600.0);
+    assert_eq!(h.ui.state.menu.open, None, "a tap on the dim did not close the drawer");
+    assert!(!shown(&h, h.ui.state.menu.drawer_layer), "the drawer's layer stays shown after closing");
+    // A tap on its empty space (beside its name at the top) closes it too.
+    open(&mut h);
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Down, 250.0, 25.0, t);
+    h.ui.pointer(drawnui::PointerKind::Up, 250.0, 25.0, t + 50.0);
+    run_ms(&mut h, 600.0);
+    assert_eq!(h.ui.state.menu.open, None, "a tap on the drawer's empty space did not close it");
+    // A line still runs: Help > About, the last line, reached by scrolling.
+    open(&mut h);
     for _ in 0..20 {
-        h.wheel(140.0, 300.0, -120.0);
+        h.wheel(150.0, 300.0, -120.0);
         run_ms(&mut h, 60.0);
     }
-    shot(&mut h, "narrow_menu");
-    // About is the bottom line once scrolled to the end: a click there opens it.
+    shot(&mut h, "drawer_end");
+    // Scrolled to the end, About is the bottom line.
     let t = h.time_ms();
     h.ui.pointer(drawnui::PointerKind::Down, 60.0, 578.0, t);
     h.ui.pointer(drawnui::PointerKind::Up, 60.0, 578.0, t + 50.0);
-    run_ms(&mut h, 400.0);
-    assert_eq!(h.ui.state.tools.route, "about", "About could not be reached on a narrow window");
+    run_ms(&mut h, 600.0);
+    assert_eq!(h.ui.state.tools.route, "about", "About did not run from the drawer");
+    assert_eq!(h.ui.state.menu.open, None, "the drawer stays open after a line ran");
+    // Escape closes it; F10 then H opens it on Help's first line.
+    key(&mut h, "Escape");
+    let screen = h.ui.state.screen;
+    click(&mut h, screen);
+    open(&mut h);
+    key(&mut h, "Escape");
+    run_ms(&mut h, 600.0);
+    assert_eq!(h.ui.state.menu.open, None, "Escape did not close the drawer");
+    key(&mut h, "F10");
+    key(&mut h, "KeyH");
+    run_ms(&mut h, 600.0);
+    let lit = h.ui.state.menu.highlighted.map(|l| h.ui.state.menu.action_lines()[l].clone());
+    assert_eq!(lit.as_deref(), Some("How to use"), "H did not light Help's first line");
+}
+
+#[test]
+fn an_empty_recent_keeps_its_mark_and_opens_nothing() {
+    let mut h = host(1280, 800);
+    h.ui.state.recent_media.items.clear();
+    let file = h.ui.state.menu.titles[crate::menu::FILE_MENU];
+    click(&mut h, file);
+    let recent = h.ui.state.menu.action_lines().iter().position(|l| l == "Recent").expect("no Recent");
+    let line = h.ui.state.menu.items[recent];
+    let r = h.rect(line);
+    // The mouse on it, a click, then Enter and Right on it: no submenu.
+    h.hover(r.center_x(), r.center_y());
+    run_ms(&mut h, 100.0);
+    click(&mut h, line);
+    assert!(h.ui.state.menu.sub_items.is_empty(), "an empty Recent opened");
+    key(&mut h, "Enter");
+    key(&mut h, "ArrowRight");
+    assert!(h.ui.state.menu.sub_items.is_empty(), "an empty Recent opened from the keyboard");
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::FILE_MENU), "the menu closed");
+    shot(&mut h, "empty_recent");
 }

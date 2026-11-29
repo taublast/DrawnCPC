@@ -1,5 +1,6 @@
-//! The top bar's menus, as the DrawnUI Hello app's menu bar: File, Hardware, Macro and Debug as
-//! titles on a wide window, one hamburger menu holding them all on a narrow one. Mouse, keyboard (Alt alone
+//! The top bar's menus, as the DrawnUI Hello app's menu bar: File, Commands, Debug and Help as
+//! titles on a wide window, each opening a dropdown; on a narrow one a hamburger opens a drawer
+//! holding them all. Mouse, keyboard (Alt alone
 //! or F10 onto the bar, Alt + a first letter, arrows, Enter, Escape) and screen readers.
 
 use drawnui::Detached;
@@ -65,8 +66,11 @@ enum Entry {
     Separator,
     /// A section's name in the hamburger menu.
     Header(&'static str),
-    /// A line that opens a menu of its own to its right.
-    Sub { text: String, entries: Vec<Entry> },
+    /// A submenu's name in the drawer, its lines indented under it.
+    Caption(String),
+    /// A line that opens a menu of its own to its right; `empty`: the drawer's line while it has
+    /// nothing (the dropdown's line then keeps its "›" and opens nothing).
+    Sub { text: String, entries: Vec<Entry>, empty: &'static str },
 }
 
 /// A menu's sizes, in points.
@@ -111,13 +115,10 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             if app.has_tape() {
                 file.extend([line("Rewind tape", "", Action::RewindTape), line("Eject tape", "", Action::EjectTape)]);
             }
-            // The disks and tapes put in last.
-            let mut recent: Vec<Entry> = app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))).collect();
-            if recent.is_empty() {
-                recent.push(Entry::Line { text: "No disks or tapes yet".into(), shortcut: "", action: None, checked: None });
-            }
+            // The disks and tapes put in last (none yet: the line keeps its "›" and opens nothing).
+            let recent: Vec<Entry> = app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))).collect();
             file.push(Entry::Separator);
-            file.push(Entry::Sub { text: "Recent".into(), entries: recent });
+            file.push(Entry::Sub { text: "Recent".into(), entries: recent, empty: "No disks or tapes yet" });
             file.extend([Entry::Separator, line("Settings…", "", Action::Settings)]);
             #[cfg(not(target_os = "emscripten"))]
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
@@ -159,17 +160,31 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
     }
 }
 
-/// The hamburger menu: the three menus one after the other, each under its name.
-fn all_entries(app: &App) -> Vec<Entry> {
+/// The narrow window's drawer: every menu one after the other under its name, a submenu's lines
+/// under its caption (indented), and where each menu's first usable line is.
+fn drawer_entries(app: &App) -> (Vec<Entry>, [usize; TITLES.len()]) {
     let mut all = Vec::new();
+    let mut sections = [0; TITLES.len()];
     for (index, (title, _)) in TITLES.iter().enumerate() {
         if index > 0 {
             all.push(Entry::Separator);
         }
+        sections[index] = MenuState::usable_in(&all).len();
         all.push(Entry::Header(title));
-        all.extend(entries(app, index));
+        for entry in entries(app, index) {
+            match entry {
+                Entry::Sub { text, entries, empty } => {
+                    all.push(Entry::Caption(text));
+                    if MenuState::usable_in(&entries).is_empty() {
+                        all.push(Entry::Line { text: empty.into(), shortcut: "", action: None, checked: None });
+                    }
+                    all.extend(entries);
+                }
+                entry => all.push(entry),
+            }
+        }
     }
-    all
+    (all, sections)
 }
 
 #[derive(Default)]
@@ -204,6 +219,14 @@ pub struct MenuState {
     keys_moves: u32,
     /// Where the keyboard was before the bar took it (the CPC screen).
     bar_return: Option<Option<ControlId>>,
+    /// The narrow window's drawer: its layer (hidden while closed), dim, drawer, the stack its
+    /// lines go in, and where each menu's first usable line is in it.
+    pub drawer_layer: Handle<SkiaLayout>,
+    dim: Handle<SkiaShape>,
+    pub drawer: Handle<SkiaDrawer>,
+    drawer_lines: Handle<SkiaLayout>,
+    dim_fade: Option<AnimationId>,
+    sections: [usize; TITLES.len()],
     /// The open submenu: the menu line that opened it, its popup, its lines, its lit line, and
     /// whether the keyboard is in it.
     /// The marks of the open menu's lines that open submenus (`panel`).
@@ -418,10 +441,11 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
     if let Some(popup) = app.menu.popup.take() {
         cx.close_popup_window(popup);
     }
-    let (entries, label, anchor) = match index {
-        HAMBURGER => (all_entries(app), "Menu", app.menu.hamburger),
-        _ => (entries(app, index), TITLES[index].0, app.menu.titles[index]),
-    };
+    if index == HAMBURGER {
+        open_drawer(app, cx, keyboard.then_some(0));
+        return;
+    }
+    let (entries, label, anchor) = (entries(app, index), TITLES[index].0, app.menu.titles[index]);
     close_sub(app, cx);
     let (content, items, marks) = panel(&entries, label, 0);
     app.menu.marks = marks;
@@ -438,15 +462,169 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
     }
 }
 
+/// The narrow window's menu: a drawer from the left, the window's height, over a dim layer; every
+/// menu in it under its name, scrolling when taller than the window. A tap on the dim or on the
+/// drawer's empty space closes it, as a picked line and Escape do; a finger can push it closed.
+pub fn drawer_layer(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill()
+        .z_index(100)
+        .is_visible(false)
+        .assign(&mut app.menu.drawer_layer)
+        .children((
+            SkiaShape::new()
+                .fill()
+                .background_color(Color::from_argb(0x99, 0, 0, 0))
+                .opacity(0.0)
+                .accessibility_role(Aria::PRESENTATION)
+                .on_tapped(|_me, app: &mut App, cx| leave_bar(app, cx))
+                .assign(&mut app.menu.dim),
+            SkiaDrawer::new()
+                .direction(DrawerDirection::FromLeft)
+                .header_size(0)
+                .width_request(320)
+                .vertical_options(LayoutOptions::Fill)
+                .horizontal_options(LayoutOptions::Start)
+                .on_is_open_changed(|_me, app: &mut App, cx, open| {
+                    // Pushed closed by a finger.
+                    if !open && app.menu.open == Some(HAMBURGER) {
+                        leave_bar(app, cx);
+                    }
+                })
+                .assign(&mut app.menu.drawer)
+                .children(
+                    SkiaShape::new()
+                        .fill()
+                        .background_color(Color::new(PANEL))
+                        .stroke_color(Color::new(EDGE))
+                        .stroke_width(1)
+                        .accessibility_role(Aria::MENU)
+                        .accessibility_label("Menu")
+                        .keyboard_wrap(true)
+                        .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
+                        // Its empty space closes it; the lines take their own taps first.
+                        .on_tapped(|_me, app: &mut App, cx| leave_bar(app, cx))
+                        .children((
+                            SkiaLabel::new("DrawnCPC")
+                                .font_size(16)
+                                .font_attributes(FontAttributes::Bold)
+                                .text_color(Color::new(TEXT))
+                                .height_request(DRAWER_HEADER)
+                                .padding((16, 18, 16, 0))
+                                .accessibility_role(Aria::HEADING),
+                            SkiaShape::new().height_request(1).fill_x().margin((0.0, DRAWER_HEADER, 0.0, 0.0)).background_color(Color::new(EDGE)),
+                            SkiaScroll::new()
+                                .fill()
+                                .margin((0.0, DRAWER_HEADER + 1.0, 0.0, 0.0))
+                                .content(SkiaStack::new().spacing(0).fill_x().padding((0, 4)).assign(&mut app.menu.drawer_lines)),
+                        )),
+                ),
+        ))
+}
+
+/// The drawer's header, in points.
+const DRAWER_HEADER: f32 = 52.0;
+
+/// Opens the drawer with every menu as the app is now; `line`: the usable line the keyboard
+/// lights (a menu's first line, from its letter).
+fn open_drawer(app: &mut App, cx: &mut Cx, line: Option<usize>) {
+    close_sub(app, cx);
+    let (entries, sections) = drawer_entries(app);
+    let (lines, items, _) = lines_of(&entries, 0);
+    cx.clear_children(app.menu.drawer_lines);
+    for line in lines {
+        cx.add_child(app.menu.drawer_lines, line);
+    }
+    let width = (cx.canvas_size().width * 0.85).min(320.0);
+    if let Some(mut drawer) = cx.get_mut(app.menu.drawer) {
+        drawer.set_width_request(width);
+        drawer.set_is_open(true);
+    }
+    if let Some(mut layer) = cx.get_mut(app.menu.drawer_layer) {
+        layer.set_is_visible(true);
+    }
+    fade_dim(app, cx, true);
+    if cx.focused() == Some(app.screen.into()) {
+        cx.focus(None::<ControlId>);
+    }
+    (app.menu.open, app.menu.bar_title, app.menu.entries, app.menu.items, app.menu.sections) = (Some(HAMBURGER), None, entries, items, sections);
+    app.menu.marks.clear();
+    (app.menu.highlighted, app.menu.keyboard_open) = (None, false);
+    if line.is_some() {
+        light(app, cx, line);
+    }
+}
+
+/// The dim fades in or out over 200 ms; faded out, the drawer's layer hides. A new fade replaces
+/// the one running (opened again while it closed).
+fn fade_dim(app: &mut App, cx: &mut Cx, show: bool) {
+    if let Some(running) = app.menu.dim_fade.take() {
+        cx.stop_animation(running);
+    }
+    let (dim, layer) = (app.menu.dim, app.menu.drawer_layer);
+    app.menu.dim_fade = Some(cx.animate(layer, 200.0, easing::linear, move |v, cx| {
+        if let Some(mut dim) = cx.get_mut(dim) {
+            dim.set_opacity(if show { v } else { 1.0 - v });
+        }
+        if !show && v >= 1.0
+            && let Some(mut layer) = cx.get_mut(layer)
+        {
+            layer.set_is_visible(false);
+        }
+    }));
+}
+
+fn close_drawer(app: &mut App, cx: &mut Cx) {
+    if let Some(mut drawer) = cx.get_mut(app.menu.drawer) {
+        drawer.set_is_open(false);
+    }
+    fade_dim(app, cx, false);
+}
+
 /// A menu's panel (`level` 0) or a submenu's (1), the handles of its lines that act, and of the
 /// marks submenus open from (one per line that acts, unset on the others).
 fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Handle<SkiaShape>>, Vec<Handle<SkiaShape>>) {
+    let (lines, items, marks) = lines_of(entries, level);
+    let content = SkiaShape::new()
+        .background_color(Color::new(PANEL))
+        .stroke_color(Color::new(EDGE))
+        .stroke_width(1)
+        .width_request(PANEL_WIDTH)
+        .padding((0.0, PANEL_PADDING))
+        .accessibility_role(Aria::MENU)
+        .accessibility_label(label)
+        .keyboard_wrap(true)
+        .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
+        // Taller than the window: the popup is cut to the window and its lines scroll.
+        .children(SkiaScroll::new().content(SkiaStack::new().spacing(0).children(lines)));
+    (content, items, marks)
+}
+
+/// The lines of `entries`: the controls, the handles of the lines that act, and of the marks
+/// submenus open from (one per line that acts, unset on the others). Lines under a drawer's
+/// caption are indented.
+fn lines_of(entries: &[Entry], level: u8) -> (Vec<Detached>, Vec<Handle<SkiaShape>>, Vec<Handle<SkiaShape>>) {
     let mut items: Vec<Handle<SkiaShape>> = Vec::new();
     let mut marks: Vec<Handle<SkiaShape>> = Vec::new();
     let mut lines: Vec<Detached> = Vec::new();
+    let mut indent = false;
     for entry in entries {
+        if matches!(entry, Entry::Separator | Entry::Header(_)) {
+            indent = false;
+        }
         lines.push(match entry {
             Entry::Separator => Detached::from(SkiaShape::new().height_request(1).fill_x().background_color(Color::new(EDGE)).margin((8, 4))),
+            Entry::Caption(text) => {
+                indent = true;
+                Detached::from(
+                    SkiaLabel::new(text.as_str())
+                        .font_size(12)
+                        .text_color(Color::new(MUTED))
+                        .height_request(HEADER)
+                        .padding((12, 6, 12, 0))
+                        .accessibility_role(Aria::HEADING),
+                )
+            }
             Entry::Header(text) => Detached::from(
                 SkiaLabel::new(*text)
                     .font_size(11)
@@ -459,7 +637,7 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
             ),
             Entry::Line { text, shortcut, action: Some(_), checked } => {
                 let mut handle = Handle::default();
-                let line = menu_line(text, shortcut, *checked, items.len(), level, None).assign(&mut handle);
+                let line = menu_line(text, shortcut, *checked, items.len(), level, None).margin((if indent { 16 } else { 0 }, 0, 0, 0)).assign(&mut handle);
                 items.push(handle);
                 marks.push(Handle::default());
                 Detached::from(line)
@@ -471,24 +649,10 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
                 marks.push(mark);
                 Detached::from(line)
             }
-            Entry::Line { text, action: None, .. } => Detached::from(dimmed_line(text)),
+            Entry::Line { text, action: None, .. } => Detached::from(dimmed_line(text).margin((if indent { 16 } else { 0 }, 0, 0, 0))),
         });
     }
-    let content = SkiaShape::new()
-        .corner_radius(8)
-        .background_color(Color::new(PANEL))
-        .stroke_color(Color::new(EDGE))
-        .stroke_width(1.5)
-        .width_request(PANEL_WIDTH)
-        .padding(PANEL_PADDING)
-        .accessibility_role(Aria::MENU)
-        .accessibility_label(label)
-        .keyboard_wrap(true)
-        .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
-        // Taller than the window (the narrow window's one menu holding them all): the popup is cut to
-        // the window and its lines scroll.
-        .children(SkiaScroll::new().content(SkiaStack::new().spacing(0).children(lines)));
-    (content, items, marks)
+    (lines, items, marks)
 }
 
 /// Opens the submenu of line `line` (among the lines that act) to the right of that line.
@@ -502,7 +666,11 @@ fn open_sub(app: &mut App, cx: &mut Cx, line: usize, keyboard: bool) {
         return;
     }
     close_sub(app, cx);
-    let Some(Entry::Sub { text, entries }) = app.menu.entries.get(index).cloned() else { return };
+    let Some(Entry::Sub { text, entries, .. }) = app.menu.entries.get(index).cloned() else { return };
+    // Nothing in it to pick: it opens nothing.
+    if MenuState::usable_in(&entries).is_empty() {
+        return;
+    }
     // Beside its line, wherever the menu is (moved up where it is taller than the screen).
     let Some(&mark) = app.menu.marks.get(line) else { return };
     let (content, items, _) = panel(&entries, &text, 1);
@@ -577,7 +745,6 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
         (None, key) => key.to_owned(),
     };
     SkiaShape::new()
-        .corner_radius(6)
         .fill_x()
         .height_request(ROW)
         .padding((12, 0))
@@ -616,6 +783,13 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
                 } else {
                     app.menu.in_sub = true;
                     app.menu.sub_highlighted = Some(line);
+                }
+            } else if !on && !app.menu.keys {
+                // The mouse left: its light goes (a line the keyboard lit stays lit).
+                if level == 0 && app.menu.highlighted == Some(line) && app.menu.sub_line != Some(line) {
+                    app.menu.highlighted = None;
+                } else if level == 1 && app.menu.sub_highlighted == Some(line) {
+                    app.menu.sub_highlighted = None;
                 }
             }
         })
@@ -661,6 +835,9 @@ fn close_menu(app: &mut App, cx: &mut Cx) {
     close_sub(app, cx);
     if let Some(popup) = app.menu.popup.take() {
         cx.close_popup_window(popup);
+    }
+    if app.menu.open == Some(HAMBURGER) {
+        close_drawer(app, cx);
     }
     (app.menu.open, app.menu.highlighted) = (None, None);
     app.menu.items.clear();
@@ -761,7 +938,6 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
     }
     let mut copy = Handle::<SkiaShape>::default();
     let line = SkiaShape::new()
-        .corner_radius(6)
         .fill_x()
         .padding((12, 7))
         .accessibility_role(Aria::MENU_ITEM)
@@ -782,12 +958,11 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
         ))
         .assign(&mut copy);
     let panel = SkiaShape::new()
-        .corner_radius(8)
         .background_color(Color::new(PANEL))
         .stroke_color(Color::new(EDGE))
-        .stroke_width(1.5)
+        .stroke_width(1)
         .width_request(180)
-        .padding(4)
+        .padding((0, 4))
         .accessibility_role(Aria::MENU)
         .accessibility_label("Text")
         .children(SkiaStack::new().spacing(0).children((line,)));
@@ -823,13 +998,21 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         return true;
     }
     let n = TITLES.len();
-    let open = app.menu.open.filter(|_| app.menu.popup.is_some_and(|p| cx.is_popup_window_open(p)));
-    // On the bar, a title's letter opens its menu.
+    let open = app.menu.open.filter(|&o| o == HAMBURGER || app.menu.popup.is_some_and(|p| cx.is_popup_window_open(p)));
+    // On the bar, a title's letter opens its menu (on a narrow window, the drawer on that menu).
     if (open.is_some() || app.menu.bar_title.is_some())
         && let Some(index) = TITLES.iter().position(|(_, letter)| *letter == event.key)
     {
         enter_bar(app, cx);
-        open_menu(app, cx, index, true);
+        if app.menu.narrow == Some(true) {
+            if app.menu.open != Some(HAMBURGER) {
+                open_drawer(app, cx, None);
+            }
+            let first = app.menu.sections[index];
+            light(app, cx, Some(first));
+        } else {
+            open_menu(app, cx, index, true);
+        }
         return true;
     }
     let Some(open) = open else {
