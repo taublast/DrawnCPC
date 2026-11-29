@@ -231,6 +231,8 @@ pub struct Software {
     /// CPC-Power's letters: Send is off from a press until CPC-Power answers; `check_round`
     /// counts the checks shown (wrong letters bring new pictures).
     check_send: Handle<SkiaButton>,
+    /// The picture the title's page shows now.
+    shot_source: String,
     check_sending: bool,
     check_round: u32,
     status: Handle<SkiaLabel>,
@@ -901,6 +903,19 @@ fn picture_source(app: &mut App, cx: &mut Cx, source: &str, image: Handle<SkiaIm
     String::new()
 }
 
+/// The address a picture is shown from now, as a card shows it: the kept file on the desktop
+/// (empty while it is not kept yet), through the helper in the browser.
+fn shown_picture(app: &App, source: &str) -> String {
+    match app.software.pictures_folder.as_ref().filter(|_| source.starts_with("http")) {
+        Some(folder) => {
+            let file = picture_file(folder, source);
+            if file.is_file() { file.to_string_lossy().into_owned() } else { String::new() }
+        }
+        None if app.software.missing.contains(source) => String::new(),
+        None => remote::via(source),
+    }
+}
+
 /// Starts the waiting downloads, up to `PICTURES_AT_ONCE`.
 fn fetch_pictures(app: &mut App, cx: &mut Cx) {
     while app.software.in_flight < PICTURES_AT_ONCE {
@@ -1277,8 +1292,8 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
     let Some((source, entry)) = app.software.item.and_then(|(s, e)| Some((app.software.sources.get(s)?, app.software.sources.get(s)?.entries.get(e)?.clone()))) else {
         return None;
     };
-    // Set from the frame, through the picture cache (`item_tick`).
-    let screenshot = if source.resolve(&entry.screenshot).starts_with("http") { String::new() } else { source.resolve(&entry.screenshot) };
+    // The picture its card showed, at the same address: already loaded, there in the first frame.
+    let screenshot = shown_picture(app, &source.resolve(&entry.screenshot));
     let source_name = source.name.clone();
     let page_url = entry.page.clone();
     let is_cpc_power = matches!(entry.remote, Remote::CpcPower(_));
@@ -1345,6 +1360,7 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
             );
         }
     }
+    app.software.shot_source = if entry.screenshot.is_empty() { String::new() } else { screenshot.clone() };
     Some(vec![
         SkiaWrap::new()
             .spacing(24)
@@ -1451,8 +1467,24 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
     }
     let shot = app.software.shot;
     let shown = picture_source(app, cx, &screenshot, shot);
-    if let Some(mut image) = cx.get_mut(shot) {
-        image.set_source(shown);
+    // A new picture (the full screenshot once the details came) replaces the shown one only once
+    // it has loaded: the page never goes blank in between.
+    if !shown.is_empty() && shown != app.software.shot_source {
+        let first = app.software.shot_source.is_empty();
+        app.software.shot_source = shown.clone();
+        if first {
+            if let Some(mut image) = cx.get_mut(shot) {
+                image.set_source(shown);
+            }
+        } else {
+            cx.preload_images_then([shown.clone()], move |app: &mut App, cx| {
+                if app.software.shot_source == shown
+                    && let Some(mut image) = cx.get_mut(app.software.shot)
+                {
+                    image.set_source(shown);
+                }
+            });
+        }
     }
     if !app.software.choices.is_empty() {
         let extra = app.software.extra;
@@ -2119,6 +2151,28 @@ mod tests {
         ("Ramdos_1988_KDS", "Ramdos (1988)(KDS Electronics)"),
         ("Gryzor_1987_Ocean", "Gryzor (1987)(Ocean)"),
     ];
+
+    #[test]
+    fn the_title_page_opens_with_the_cards_picture_and_keeps_it_until_a_new_one_loaded() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 200.0);
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
+        click(&mut h, card);
+        h.frame();
+        let (s, e) = h.ui.state.software.item.unwrap();
+        let card_picture = h.ui.state.software.sources[s].resolve(&h.ui.state.software.sources[s].entries[e].screenshot);
+        assert!(h.ui.state.software.bound.borrow().values().any(|v| *v == card_picture), "its card did not show this picture");
+        let shown = |h: &drawnui::testing::Headless<App>| h.ui.tree.find::<SkiaImage>(h.ui.state.software.shot).map(|i| i.p.source.clone()).unwrap_or_default();
+        assert!(!shown(&h).is_empty(), "the title's page opened with no picture");
+        assert_eq!(shown(&h), remote::via(&card_picture), "the page shows another picture than its card");
+        // The details bring a bigger screenshot: the card's picture stays until it has loaded.
+        h.ui.state.software.sources[s].entries[e].screenshot = "https://example.org/big.png".into();
+        h.ui.state.software.sources[s].entries[e].description = "x".into();
+        run_ms(&mut h, 200.0);
+        assert_eq!(shown(&h), remote::via(&card_picture), "the page dropped its picture before the new one loaded");
+    }
 
     #[test]
     fn send_is_off_while_the_letters_are_checked() {
