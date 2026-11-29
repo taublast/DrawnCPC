@@ -1,9 +1,10 @@
 //! What starts a disk, as WinAPE's autorun guesses it: the AMSDOS directory read from the image,
 //! then a file named DISC or DISK, else a program named "-NAME" (a group's loader, listed first),
-//! else a program named as a loader (LOADER, BOOT, START, MENU...), else the only BASIC file, else
-//! the only file with no extension, else the only binary, else the
-//! first program in alphabetical order; a notes or read-me program counts last. A disk with no
-//! program gets CAT so the user can pick. A disk with no files boots with |cpm (CP/M, or a game that starts from
+//! else a program named as a loader (LOADER, BOOT, START, MENU...), else the BASIC program whose
+//! lines RUN, LOAD or CHAIN another file of the disk (and that no other one runs), else the only
+//! BASIC file, else the only file with no extension, else the only binary; a notes or read-me
+//! program counts last. No single starter (several programs of one kind, two loaders): CAT, the
+//! user picks. A disk with no program gets CAT too. A disk with no files boots with |cpm (CP/M, or a game that starts from
 //! its first sector); one with several candidates gets CAT so the user can pick.
 
 use std::path::PathBuf;
@@ -17,7 +18,8 @@ pub fn start_line(image: &[u8]) -> Option<String> {
         // Not an AMSDOS format: it boots itself.
         return Some("|cpm".into());
     };
-    Some(match pick(&files) {
+    let listing = |file: &File| listing(&file_bytes(&disk, file)?);
+    Some(match pick_reading(&files, &listing) {
         Pick::File(name) => format!("run\"{name}"),
         Pick::Cpm => "|cpm".into(),
         Pick::Unsure => "cat".into(),
@@ -52,10 +54,25 @@ fn reads_me(file: &File) -> bool {
     ["NOTE", "README", "READ", "INFO", "DOC", "MANUAL", "HELP", "NOTICE", "LISEZ", "TEXT"].iter().any(|word| name.starts_with(word))
 }
 
+/// The one file in `found`; none when there are several (the user picks from CAT).
+fn single<T>(found: Vec<T>) -> Option<T> {
+    let mut found = found.into_iter();
+    match (found.next(), found.next()) {
+        (Some(one), None) => Some(one),
+        _ => None,
+    }
+}
+
 /// Names people read as "start me" among several programs.
 const LOADERS: [&str; 9] = ["LOADER", "LOAD", "BOOT", "START", "RUN", "RUNME", "MENU", "AUTORUN", "MAIN"];
 
+#[cfg(test)]
 fn pick(all: &[File]) -> Pick {
+    pick_reading(all, &|_| None)
+}
+
+/// `listing`: a BASIC file's lines as LIST shows them, `None` when it cannot be read.
+fn pick_reading(all: &[File], listing: &dyn Fn(&File) -> Option<String>) -> Pick {
     if all.is_empty() {
         return Pick::Cpm;
     }
@@ -84,14 +101,31 @@ fn pick(all: &[File]) -> Pick {
     };
     let dashed = || programs().into_iter().find(|f| f.name.starts_with('-') && !reads_me(f));
     // A program named as the one that starts the rest (LOADER beside 3DRACING.BAS and .BIN).
-    let loader = || programs().into_iter().find(|f| LOADERS.contains(&f.name.as_str()));
+    // One alone: two programs named as loaders leave the choice to the user.
+    let loader = || single(programs().into_iter().filter(|f| LOADERS.contains(&f.name.as_str())).collect());
+    // A BASIC program that starts or loads another file of the disk, as LIST shows a person; of
+    // several, the one no other program runs (the first of a chain).
+    let runner = || {
+        let basic: Vec<&File> = programs().into_iter().filter(|f| f.ext == "BAS").collect();
+        let runs: Vec<(&File, Vec<&File>)> = basic
+            .iter()
+            .filter_map(|&f| {
+                let text = listing(f)?;
+                let named: Vec<&File> = loads(&text).iter().filter_map(|name| all.iter().find(|other| same_file(name, other) && *other != f)).collect();
+                (!named.is_empty()).then_some((f, named))
+            })
+            .collect();
+        let run_by_another = |f: &File| runs.iter().any(|(from, named)| *from != f && named.iter().any(|n| n.name == f.name && n.ext == f.ext));
+        single(runs.iter().map(|(f, _)| *f).filter(|f| !run_by_another(f)).collect())
+    };
     let file = named
         .or_else(dashed)
         .or_else(loader)
+        .or_else(runner)
         .or_else(|| only(&|f| f.ext == "BAS"))
         .or_else(|| only(&|f| f.ext.is_empty()))
-        .or_else(|| only(&|f| f.ext == "BIN"))
-        .or_else(|| programs().into_iter().next());
+        // A binary beside BASIC programs is what they load, not a choice of its own.
+        .or_else(|| if programs().iter().any(|f| f.ext == "BAS") { None } else { only(&|f| f.ext == "BIN") });
     match file {
         // A name without extension is run with a dot after it, or AMSDOS tries .BAS and .BIN.
         Some(f) if f.ext.is_empty() => Pick::File(format!("{}.", f.name)),
@@ -100,18 +134,106 @@ fn pick(all: &[File]) -> Pick {
     }
 }
 
+/// The file names a BASIC program starts or loads (RUN"x, LOAD"x, CHAIN"x, CHAIN MERGE"x), as
+/// typed, upper case.
+fn loads(listing: &str) -> Vec<String> {
+    let text = listing.to_uppercase();
+    let mut names = Vec::new();
+    for word in ["RUN", "LOAD", "CHAIN", "MERGE"] {
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(word) {
+            rest = &rest[at + word.len()..];
+            if let Some(quoted) = rest.trim_start().strip_prefix('"') {
+                names.push(quoted.chars().take_while(|c| *c != '"' && *c != '\n').collect::<String>().trim().to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// `name` as RUN" takes it ("GAME", "GAME.BIN", "A:GAME.") names `file`.
+fn same_file(name: &str, file: &File) -> bool {
+    // "!" before the name: no "Loading..." messages.
+    let name = name.trim_start_matches('!');
+    let name = name.strip_prefix("A:").unwrap_or(name);
+    match name.split_once('.') {
+        Some((stem, ext)) => stem.trim() == file.name && (ext.trim() == file.ext || ext.trim().is_empty() && file.ext.is_empty()),
+        None => name.trim() == file.name,
+    }
+}
+
+/// The lines of BASIC file `bytes` (AMSDOS header, then the program as it sits in memory) as
+/// LIST shows them; `None` when it is no BASIC file.
+fn listing(bytes: &[u8]) -> Option<String> {
+    use std::sync::OnceLock;
+    static KEYWORDS: OnceLock<Option<crate::basic::Keywords>> = OnceLock::new();
+    let header = bytes.get(..128)?;
+    let sum: u16 = header[..67].iter().map(|b| *b as u16).sum();
+    // A header (its checksum right) of a BASIC file (type 0, or 1 when protected).
+    if sum != u16::from_le_bytes([header[67], header[68]]) || header[18] & 0x0E != 0 {
+        return None;
+    }
+    let length = u16::from_le_bytes([header[24], header[25]]) as usize;
+    let mut program = bytes.get(128..128 + length).unwrap_or(&bytes[128..]).to_vec();
+    // A protected program (SAVE ,P) is kept scrambled with AMSDOS's two key tables.
+    if header[18] & 1 != 0 {
+        const KEY13: [u8; 13] = [0xE2, 0x9D, 0xDB, 0x1A, 0x42, 0x29, 0x39, 0xC6, 0xB3, 0xC6, 0x90, 0x45, 0x8A];
+        const KEY11: [u8; 11] = [0x49, 0xB1, 0x36, 0xF0, 0x2E, 0x1E, 0x06, 0x2A, 0x28, 0x19, 0xEA];
+        for (i, byte) in program.iter_mut().enumerate() {
+            *byte ^= KEY13[i % 13] ^ KEY11[i % 11];
+        }
+    }
+    let keywords = KEYWORDS.get_or_init(|| crate::basic::Keywords::from_rom(crate::BASIC_ROM)).as_ref()?;
+    Some(crate::basic::list(keywords, |a| a.checked_sub(0x170).and_then(|i| program.get(i as usize)).copied().unwrap_or(0)))
+}
+
+/// The directory's format: the track holding its first sector, that sector, and the track the
+/// first block starts on (data format: 0, sectors C1-C9; system format: 2, sectors 41-49).
+fn format(disk: &Disk) -> Option<(&Track, u8, u8)> {
+    let side0 = |number: u8| disk.tracks.iter().find(|t| t.track == number && t.side == 0);
+    match side0(0) {
+        Some(t) if has_sector(t, 0xC1) => Some((t, 0xC1, 0)),
+        _ => match side0(2) {
+            Some(t) if has_sector(t, 0x41) => Some((t, 0x41, 2)),
+            _ => None,
+        },
+    }
+}
+
+/// The bytes of `file` (user 0): its extents in order, each block two sectors, 1 KB.
+fn file_bytes(disk: &Disk, file: &File) -> Option<Vec<u8>> {
+    let (track, first, base) = format(disk)?;
+    let mut extents: Vec<(u8, u8, Vec<u8>)> = Vec::new();
+    for record in first..first + 4 {
+        let Some(data) = sector(track, record) else { continue };
+        for entry in data.chunks_exact(32) {
+            let text = |bytes: &[u8]| bytes.iter().map(|b| (b & 0x7F) as char).collect::<String>().trim_end().to_owned();
+            if entry[0] == 0 && text(&entry[1..9]) == file.name && text(&entry[9..12]) == file.ext {
+                extents.push((entry[12], entry[15], entry[16..32].iter().copied().filter(|b| *b != 0).collect()));
+            }
+        }
+    }
+    extents.sort_by_key(|(extent, ..)| *extent);
+    let mut bytes = Vec::new();
+    for (_, records, blocks) in extents {
+        let start = bytes.len();
+        for block in blocks {
+            for half in 0..2 {
+                let at = block as usize * 2 + half;
+                let t = disk.tracks.iter().find(|t| t.track as usize == base as usize + at / 9 && t.side == 0)?;
+                bytes.extend_from_slice(sector(t, first + (at % 9) as u8)?);
+            }
+        }
+        bytes.truncate(start + records as usize * 128);
+    }
+    (!bytes.is_empty()).then_some(bytes)
+}
+
 /// The files of user 0 in the AMSDOS directory, or `None` when the disk has no AMSDOS format:
 /// the DATA format keeps the directory in sectors C1-C4 of track 0, the SYSTEM format in 41-44 of
 /// track 2.
 fn directory(disk: &Disk) -> Option<Vec<File>> {
-    let side0 = |number: u8| disk.tracks.iter().find(|t| t.track == number && t.side == 0);
-    let (track, first) = match side0(0) {
-        Some(t) if has_sector(t, 0xC1) => (t, 0xC1),
-        _ => match side0(2) {
-            Some(t) if has_sector(t, 0x41) => (t, 0x41),
-            _ => return None,
-        },
-    };
+    let (track, first, _) = format(disk)?;
     let mut files = Vec::new();
     for record in first..first + 4 {
         let Some(data) = sector(track, record) else { continue };
@@ -217,10 +339,42 @@ mod tests {
     }
 
     #[test]
+    fn the_basic_program_that_runs_the_others_starts() {
+        let keywords = crate::basic::Keywords::from_rom(crate::BASIC_ROM).unwrap();
+        // 10 MODE 1:RUN"GAME.BIN" as BASIC keeps it: length, number, tokens, 0; then 0 0.
+        let (mode, run) = (keywords.token("MODE").unwrap(), keywords.token("RUN").unwrap());
+        let mut tokens = vec![mode, 0x0F, 0x01, run];
+        tokens.extend(b"\"GAME.BIN\"");
+        tokens.push(0);
+        let mut program = ((tokens.len() + 4) as u16).to_le_bytes().to_vec();
+        program.extend(10u16.to_le_bytes());
+        program.extend(tokens);
+        program.extend([0, 0]);
+        let mut header = vec![0u8; 128];
+        header[1..12].copy_from_slice(b"INTRO   BAS");
+        header[24..26].copy_from_slice(&(program.len() as u16).to_le_bytes());
+        header[64..66].copy_from_slice(&(program.len() as u16).to_le_bytes());
+        let sum: u16 = header[..67].iter().map(|b| *b as u16).sum();
+        header[67..69].copy_from_slice(&sum.to_le_bytes());
+        let intro = [header, program].concat();
+        let game = |name: &[u8; 11]| {
+            let mut h = vec![0u8; 128];
+            h[1..12].copy_from_slice(name);
+            h[18] = 2;
+            h.extend([0u8; 300]);
+            h
+        };
+        let image = data_disk(&[("GAME.BAS".into(), game(b"GAME    BAS")), ("GAME.BIN".into(), game(b"GAME    BIN")), ("INTRO.BAS".into(), intro)]).unwrap();
+        assert_eq!(start_line(&image).as_deref(), Some("run\"INTRO.BAS"));
+    }
+
+    #[test]
     fn a_hidden_file_is_not_started_beside_the_ones_cat_lists() {
         let mut list = files(&[("SCREEN", "BIN"), ("WARRIORS", "BIN"), ("IKARI2", "BAS"), ("ELITE", "BAS"), ("LOADER", "BIN")]);
         list[4].hidden = true;
-        assert_eq!(pick(&list), Pick::File("ELITE.BAS".into()));
+        // Two BASIC programs and nothing read from them: CAT (the real disk's ELITE.BAS runs the
+        // other one, read in `real_disks`).
+        assert_eq!(pick(&list), Pick::Unsure);
         // Only hidden files: CAT, as a user sees nothing to start.
         let mut only = files(&[("GAME", "BIN")]);
         only[0].hidden = true;
@@ -231,7 +385,7 @@ mod tests {
     fn a_notes_program_beside_the_main_one_is_not_started() {
         assert_eq!(pick(&files(&[("-232425", ""), ("-NOTE", "")])), Pick::File("-232425.".into()));
         assert_eq!(pick(&files(&[("GAME", "BAS"), ("README", "BAS")])), Pick::File("GAME.BAS".into()));
-        assert_eq!(pick(&files(&[("PART2", ""), ("PART1", "")])), Pick::File("PART1.".into()), "two programs: the first in CAT's order");
+        assert_eq!(pick(&files(&[("PART2", ""), ("PART1", "")])), Pick::Unsure, "two programs, no starter: CAT");
         assert_eq!(pick(&files(&[("LOADER", "BAS"), ("-DEMO", "")])), Pick::File("-DEMO.".into()), "a -NAME loader first");
         assert_eq!(pick(&files(&[("SONG1", "128"), ("NOTES", "TXT")])), Pick::Unsure, "no program: CAT");
         assert_eq!(pick(&files(&[("-NOTE", "")])), Pick::File("-NOTE.".into()), "the only file starts, notes or not");
@@ -244,7 +398,8 @@ mod tests {
         assert_eq!(pick(&demo), Pick::File("-202122.".into()));
         assert_eq!(pick(&files(&[("BOULDER", "BAS"), ("BOULD", "BIN"), ("BOUL", "BIN")])), Pick::File("BOULDER.BAS".into()));
         assert_eq!(pick(&files(&[("GAME", "BIN"), ("DISC", "BAS"), ("INTRO", "BAS")])), Pick::File("DISC.BAS".into()));
-        assert_eq!(pick(&files(&[("TWO", "BAS"), ("ONE", "BAS")])), Pick::File("ONE.BAS".into()), "several: the first in CAT's order");
+        assert_eq!(pick(&files(&[("TWO", "BAS"), ("ONE", "BAS")])), Pick::Unsure, "several apps, no starter: CAT");
+        assert_eq!(pick(&files(&[("MENU", "BAS"), ("LOADER", "BAS"), ("GAME", "BIN")])), Pick::Unsure, "two loaders: CAT");
         let racing = files(&[("3DRACING", "BAS"), ("3DRACING", "SCR"), ("3DRACING", "BIN"), ("LOADER", "BAS")]);
         assert_eq!(pick(&racing), Pick::File("LOADER.BAS".into()), "several: the one named as the loader");
         assert_eq!(pick(&[]), Pick::Cpm);

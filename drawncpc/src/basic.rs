@@ -48,6 +48,12 @@ impl Keywords {
         }
         Some(keywords)
     }
+
+    /// The token of command `word` (MODE, RUN...).
+    #[cfg(test)]
+    pub fn token(&self, word: &str) -> Option<u8> {
+        self.commands.iter().position(|w| w.as_deref() == Some(word)).map(|i| 0x80 + i as u8)
+    }
 }
 
 /// The program as LIST shows it, one line per program line. `peek` reads RAM.
