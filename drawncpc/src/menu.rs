@@ -485,7 +485,9 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
         .accessibility_label(label)
         .keyboard_wrap(true)
         .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
-        .children(SkiaStack::new().spacing(0).children(lines));
+        // Taller than the window (the narrow window's one menu holding them all): the popup is cut to
+        // the window and its lines scroll.
+        .children(SkiaScroll::new().content(SkiaStack::new().spacing(0).children(lines)));
     (content, items, marks)
 }
 

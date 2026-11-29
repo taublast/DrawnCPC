@@ -897,3 +897,23 @@ fn basic_screenshot() {
     run_ms(&mut h, seconds * 1000.0);
     shot(&mut h, "basic_screenshot");
 }
+
+#[test]
+fn a_narrow_window_reaches_every_line_of_its_one_menu() {
+    let mut h = host(400, 600);
+    assert_eq!(h.ui.state.menu.narrow, Some(true));
+    let hamburger = h.ui.state.menu.hamburger;
+    click(&mut h, hamburger);
+    // The one menu is taller than the window: its lines scroll to the last one, About.
+    for _ in 0..20 {
+        h.wheel(140.0, 300.0, -120.0);
+        run_ms(&mut h, 60.0);
+    }
+    shot(&mut h, "narrow_menu");
+    // About is the bottom line once scrolled to the end: a click there opens it.
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Down, 60.0, 578.0, t);
+    h.ui.pointer(drawnui::PointerKind::Up, 60.0, 578.0, t + 50.0);
+    run_ms(&mut h, 400.0);
+    assert_eq!(h.ui.state.tools.route, "about", "About could not be reached on a narrow window");
+}
