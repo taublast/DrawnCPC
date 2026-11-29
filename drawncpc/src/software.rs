@@ -223,6 +223,17 @@ pub struct Software {
     /// id, found once the catalogue has loaded.
     linked: Option<(Kind, String)>,
     item_holder: Handle<SkiaLayout>,
+    /// The buttons that download (Play, Insert, of the title and of its CPC-Power disks): off
+    /// while a download or a check runs; `downloads_shown_busy` is what they show now.
+    download_buttons: Vec<Handle<SkiaButton>>,
+    dump_buttons: Vec<Handle<SkiaButton>>,
+    downloads_shown_busy: Option<bool>,
+    /// CPC-Power's letters: their field and Send, off from Send until CPC-Power answers;
+    /// `check_round` counts the checks shown (wrong letters bring new pictures).
+    check_field: Handle<SkiaEditor>,
+    check_send: Handle<SkiaButton>,
+    check_sending: bool,
+    check_round: u32,
     status: Handle<SkiaLabel>,
     play_button: Handle<SkiaButton>,
     pub busy: bool,
@@ -694,6 +705,8 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
     pouet_arrived(app);
     match app.software.page {
         Some(Page::List) => {
+            // Opened from a link, not from the menu: the sources are asked for here (once).
+            load_sources(app, cx);
             let key = (app.software.query.clone(), app.software.filter, app.software.generation);
             let grid = app.software.grid;
             if app.software.grid_shown.as_ref() != Some(&key) {
@@ -1281,11 +1294,14 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
         chip(&entry.kind).horizontal_options(LayoutOptions::Start).into(),
     ];
     let mut buttons: Vec<Detached> = Vec::new();
+    app.software.download_buttons.clear();
+    app.software.downloads_shown_busy = None;
     if !is_cpc_power {
+        let (mut play_handle, mut insert_handle) = (Handle::default(), Handle::default());
         buttons.push(button("Play", "Downloads the disk, puts it in drive A and starts it", |app: &mut App, cx| {
             app.software.insert = false;
             play(app, cx);
-        }).width_request(110).assign(&mut app.software.play_button).into());
+        }).width_request(110).assign(&mut play_handle).into());
         buttons.push(button("Insert", "Downloads the disk and puts it in drive A, without starting it", |app: &mut App, cx| {
             app.software.insert = true;
             play(app, cx);
@@ -1293,7 +1309,9 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
             if !app.software.busy {
                 app.software.insert = false;
             }
-        }).into());
+        }).assign(&mut insert_handle).into());
+        app.software.play_button = play_handle;
+        app.software.download_buttons.extend([play_handle, insert_handle]);
     }
     if !page_url.is_empty() {
         let text = if source.url.is_none() && source.kind == Kind::Index { "Author's page" } else { "Its page" };
@@ -1416,12 +1434,15 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
         }
     }
     let Some((s, e, entry)) = shown_entry(app) else { return };
-    let key = format!("{:?}{}{}{:?}{}{}", entry.details, entry.description.len(), entry.screenshot, entry.dumps, app.software.pictures.is_some() as u8, app.software.choices.len());
+    let key = format!("{:?}{}{}{:?}{}{}{}", entry.details, entry.description.len(), entry.screenshot, entry.dumps, app.software.pictures.is_some() as u8, app.software.check_round, app.software.choices.len());
     if app.software.extra_shown.as_ref() == Some(&key) {
+        show_downloads_busy(app, cx);
         return;
     }
     let (description, screenshot, details, dumps) = (entry.description.clone(), app.software.sources[s].resolve(&entry.screenshot), entry.details.clone(), entry.dumps.clone());
     app.software.extra_shown = Some(key);
+    app.software.dump_buttons.clear();
+    app.software.downloads_shown_busy = None;
     if let Some(mut label) = cx.get_mut(app.software.description) {
         label.set_text(match &details {
             Details::Loading | Details::Wanted => "Reading its details…".to_owned(),
@@ -1477,6 +1498,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
             let hint = if tapes { "Downloads this tape through CPC-Power's check and starts it" } else { "Downloads this disk through CPC-Power's check and starts it" };
             for dump in group {
                 let name = dump.name.clone();
+                let (mut play_handle, mut insert_handle) = (Handle::default(), Handle::default());
                 cx.add_child(
                     extra,
                     SkiaRow::new().spacing(8).fill_x().children((
@@ -1487,7 +1509,8 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
-                        .accessibility_label(format!("Play {name}")),
+                        .accessibility_label(format!("Play {name}"))
+                        .assign(&mut play_handle),
                         button("Insert", if tapes { "Downloads this tape through CPC-Power's check and puts it in the deck, without starting it" } else { "Downloads this disk through CPC-Power's check and puts it in drive A, without starting it" }, {
                             let dump = dump.clone();
                             move |app: &mut App, cx| {
@@ -1495,10 +1518,12 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
-                        .accessibility_label(format!("Insert {name}")),
+                        .accessibility_label(format!("Insert {name}"))
+                        .assign(&mut insert_handle),
                         tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                     )),
                 );
+                app.software.dump_buttons.extend([play_handle, insert_handle]);
             }
         }
         if let Some((letters, order)) = app.software.pictures.clone() {
@@ -1540,10 +1565,14 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
         remote::Check::Pictures { cookie, letters, order } => {
             app.software.cookie = cookie;
             app.software.pictures = Some((letters, order));
+            app.software.letters.clear();
+            app.software.check_round += 1;
+            app.software.check_sending = false;
             status(app, cx, "CPC-Power asks for its letters before the download.");
         }
         remote::Check::Disk(bytes) => {
             app.software.pictures = None;
+            app.software.check_sending = false;
             let Some((_, _, entry)) = shown_entry(app) else { return };
             let num = match entry.remote {
                 Remote::CpcPower(n) => n,
@@ -1594,14 +1623,16 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
         }
         remote::Check::Failed(why) => {
             app.software.pictures = None;
+            set_check_sending(app, cx, false);
             status(app, cx, &format!("CPC-Power's download did not work: {why}."));
         }
     }
 }
 
 /// CPC-Power's check: its letters, the order to type them in, the field and Send.
-fn check_panel(app: &App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaShape> {
-    SkiaShape::new()
+fn check_panel(app: &mut App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaShape> {
+    let (mut check_field, mut check_send) = (Handle::default(), Handle::default());
+    let panel = SkiaShape::new()
         .corner_radius(8)
         .background_color(Color::new(CARD))
         .stroke_color(Color::new(EDGE))
@@ -1617,19 +1648,57 @@ fn check_panel(app: &App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaShape> 
             SkiaRow::new().spacing(8).children((
                 field(app.software.letters.clone(), "The letters, in the order asked", 120.0)
                     .on_text_changed(|_me, app: &mut App, _cx, text| app.software.letters = text.to_owned())
-                    .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx)),
-                button("Send", "Sends the letters; the disk downloads when they are right", send_check),
+                    .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx))
+                    .assign(&mut check_field),
+                button("Send", "Sends the letters; the disk downloads when they are right", send_check).assign(&mut check_send),
             )),
-        )))
+        )));
+    (app.software.check_field, app.software.check_send) = (check_field, check_send);
+    panel
 }
 
 fn send_check(app: &mut App, cx: &mut Cx) {
     let letters = app.software.letters.trim().to_owned();
-    if letters.is_empty() {
+    if letters.is_empty() || app.software.check_sending {
         return;
     }
+    set_check_sending(app, cx, true);
     app.software.check = Some(remote::check_answer(cx, app.software.cookie.clone(), letters));
     status(app, cx, "Checking the letters; the download starts a few seconds after…");
+}
+
+/// The letters' field and Send while CPC-Power checks them: dimmed and deaf, back on when it
+/// answers (right letters, a new check after wrong ones, or a failure).
+fn set_check_sending(app: &mut App, cx: &mut Cx, sending: bool) {
+    app.software.check_sending = sending;
+    let opacity = if sending { 0.5 } else { 1.0 };
+    let field = app.software.check_field;
+    if sending && cx.focused() == Some(field.into()) {
+        cx.focus(None::<ControlId>);
+    }
+    if let Some(mut field) = cx.get_mut(field) {
+        field.set_input_transparent(sending);
+        field.set_opacity(opacity);
+    }
+    if let Some(mut send) = cx.get_mut(app.software.check_send) {
+        send.set_responds_to_gestures(!sending);
+        send.set_opacity(opacity);
+    }
+}
+
+/// The buttons that download, off while a download or a check runs.
+fn show_downloads_busy(app: &mut App, cx: &mut Cx) {
+    let busy = app.software.busy || app.software.check.is_some() || app.software.check_sending;
+    if app.software.downloads_shown_busy == Some(busy) {
+        return;
+    }
+    app.software.downloads_shown_busy = Some(busy);
+    for button in app.software.download_buttons.iter().chain(app.software.dump_buttons.iter()) {
+        if let Some(mut button) = cx.get_mut(*button) {
+            button.set_responds_to_gestures(!busy);
+            button.set_opacity(if busy { 0.5 } else { 1.0 });
+        }
+    }
 }
 
 /// A picture from its file bytes (PNG, GIF, JPEG).
@@ -2059,6 +2128,21 @@ mod tests {
     ];
 
     #[test]
+    fn a_link_to_the_catalogue_loads_it() {
+        let mut h = drawnui::testing::Headless::new(crate::ui(None, None, None), 1100, 820, 1.0);
+        h.ui.set_history_enabled(true);
+        drawnui::App::location(&mut h.ui, "#/software", None);
+        h.frame();
+        h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+        h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+        run_ms(&mut h, 500.0);
+        assert_eq!(h.ui.state.software.page, Some(Page::List));
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 300.0);
+        assert_eq!(items(&h), 3, "the catalogue opened from a link stays empty");
+    }
+
+    #[test]
     fn a_link_to_a_title_opens_it_once_the_catalogue_has_loaded() {
         // A fresh page opened at a title's link: the catalogue is not there yet.
         let mut h = drawnui::testing::Headless::new(crate::ui(None, None, None), 1100, 820, 1.0);
@@ -2102,6 +2186,15 @@ mod tests {
         let (s, e) = h.ui.state.software.item.unwrap();
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         shot(&mut h, "software_item");
+        // While a download runs, Play and Insert take no taps; after it, they do again.
+        let takes = |h: &drawnui::testing::Headless<App>| h.ui.state.software.download_buttons.iter().map(|b| h.ui.tree.find::<SkiaButton>(*b).is_some_and(|b| b.p.responds_to_gestures)).collect::<Vec<_>>();
+        assert_eq!(takes(&h), [true, true]);
+        h.ui.state.software.busy = true;
+        run_ms(&mut h, 60.0);
+        assert_eq!(takes(&h), [false, false], "Play and Insert stay on during a download");
+        h.ui.state.software.busy = false;
+        run_ms(&mut h, 60.0);
+        assert_eq!(takes(&h), [true, true], "Play and Insert stay off after the download");
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
         assert_eq!(h.ui.state.software.page, Some(Page::List), "Escape goes back one screen");
