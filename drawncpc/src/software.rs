@@ -1669,10 +1669,14 @@ fn send_check(app: &mut App, cx: &mut Cx) {
 /// check after wrong ones, or a failure).
 fn set_check_sending(app: &mut App, cx: &mut Cx, sending: bool) {
     app.software.check_sending = sending;
-    if let Some(mut send) = cx.get_mut(app.software.check_send) {
-        send.set_responds_to_gestures(!sending);
-        send.set_opacity(if sending { 0.5 } else { 1.0 });
-    }
+    // After the handler that called this: Send's own tap handler runs with Send out of the tree.
+    let send = app.software.check_send;
+    cx.postpone_before_draw(move |_app: &mut App, cx| {
+        if let Some(mut send) = cx.get_mut(send) {
+            send.set_responds_to_gestures(!sending);
+            send.set_opacity(if sending { 0.5 } else { 1.0 });
+        }
+    });
 }
 
 /// The buttons that download, off while a download or a check runs.
@@ -2115,6 +2119,34 @@ mod tests {
         ("Ramdos_1988_KDS", "Ramdos (1988)(KDS Electronics)"),
         ("Gryzor_1987_Ocean", "Gryzor (1987)(Ocean)"),
     ];
+
+    #[test]
+    fn send_is_off_while_the_letters_are_checked() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 200.0);
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
+        click(&mut h, card);
+        run_ms(&mut h, 500.0);
+        // A CPC-Power title, its details read; CPC-Power's check shows its pictures.
+        let (s, e) = h.ui.state.software.item.unwrap();
+        let entry = &mut h.ui.state.software.sources[s].entries[e];
+        entry.remote = Remote::CpcPower(1);
+        entry.details = Details::Ready;
+        let png = std::fs::read("assets/app-icon.png").unwrap();
+        h.ui.state.software.pictures = Some((png.clone(), png));
+        h.ui.state.software.check_round += 1;
+        run_ms(&mut h, 200.0);
+        let send = h.ui.state.software.check_send;
+        let takes = |h: &drawnui::testing::Headless<App>| h.ui.tree.find::<SkiaButton>(send).map(|b| b.p.responds_to_gestures);
+        assert_eq!(takes(&h), Some(true), "no Send on the check");
+        h.ui.state.software.letters = "abc".into();
+        click(&mut h, send);
+        run_ms(&mut h, 100.0);
+        assert!(h.ui.state.software.check.is_some(), "Send sent nothing");
+        assert_eq!(takes(&h), Some(false), "Send stays on while the letters are checked");
+    }
 
     #[test]
     fn a_link_to_the_catalogue_loads_it() {
