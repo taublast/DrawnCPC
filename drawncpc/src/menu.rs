@@ -288,6 +288,25 @@ pub fn note_pointer(app: &mut App, g: &Gesture) -> bool {
     false
 }
 
+/// A press while the keyboard is on the bar with no menu open (F10, Alt): the bar lets go, as
+/// desktop menu bars do, and the press goes on to what is under it (a title then opens its menu).
+pub fn note_press(app: &mut App, cx: &mut Cx, g: &Gesture) -> bool {
+    if g.kind == GestureKind::Down && app.menu.bar_title.is_some() && app.menu.open.is_none() {
+        (app.menu.keys, app.menu.bar_title, app.menu.bar_return) = (false, None, None);
+        if cx.focused().is_some_and(|f| app.menu.titles.iter().any(|t| ControlId::from(*t) == f)) {
+            cx.focus(Some(app.screen));
+        }
+    }
+    false
+}
+
+/// The app's window lost the keyboard: a bar the keyboard was on lets go.
+pub fn window_unfocused(app: &mut App, cx: &mut Cx) {
+    if app.menu.bar_title.is_some() && app.menu.open.is_none() {
+        leave_bar(app, cx);
+    }
+}
+
 /// The titles of a wide bar.
 pub fn titles(app: &mut App) -> Build<SkiaLayout> {
     SkiaRow::new()

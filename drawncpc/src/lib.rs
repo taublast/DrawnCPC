@@ -1252,7 +1252,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
             .children((shell.root(cpc), toolbar(app), menu::drawer_layer(app))),
     )
     // Real mouse moves: the mouse takes the menus back from the keyboard.
-    .consume_gestures(|_me, app: &mut App, _cx, g| menu::note_pointer(app, g))
+    .consume_gestures(|_me, app: &mut App, cx, g| menu::note_pointer(app, g) || menu::note_press(app, cx, g))
 }
 
 /// The app, with `disk` in drive A; the recent lines and sound settings kept in `data`; sound
@@ -1274,9 +1274,10 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
             app.hidden = !visible;
             app.apply_paused();
         })
-        .on_window_focus(|app: &mut App, focused, _cx| {
+        .on_window_focus(|app: &mut App, focused, cx| {
             if !focused {
                 app.release_all();
+                menu::window_unfocused(app, cx);
             }
         })
 }

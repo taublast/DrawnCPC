@@ -981,3 +981,29 @@ fn an_empty_recent_keeps_its_mark_and_opens_nothing() {
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::FILE_MENU), "the menu closed");
     shot(&mut h, "empty_recent");
 }
+
+#[test]
+fn the_bar_lets_go_of_the_keyboard_on_a_press_elsewhere_or_when_the_window_loses_it() {
+    let mut h = host(1280, 800);
+    let screen = h.ui.state.screen;
+    click(&mut h, screen);
+    key(&mut h, "F10");
+    assert_eq!(h.ui.state.menu.bar_title, Some(0), "F10 did not light the first title");
+    // A press on the CPC screen: the bar lets go, the keys reach the CPC again.
+    click(&mut h, screen);
+    assert_eq!(h.ui.state.menu.bar_title, None, "the title stays lit after a press elsewhere");
+    assert!(key(&mut h, "KeyA"), "the keys did not come back to the CPC");
+    // A press on a title while the bar has the keyboard: its menu opens, as with the mouse.
+    key(&mut h, "F10");
+    let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
+    click(&mut h, commands);
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
+    key(&mut h, "Escape");
+    // The window loses the keyboard: the bar lets go.
+    click(&mut h, screen);
+    key(&mut h, "F10");
+    assert_eq!(h.ui.state.menu.bar_title, Some(0));
+    drawnui::App::window_focus(&mut h.ui, false);
+    run_ms(&mut h, 60.0);
+    assert_eq!(h.ui.state.menu.bar_title, None, "the title stays lit after the window lost the keyboard");
+}
