@@ -228,9 +228,8 @@ pub struct Software {
     download_buttons: Vec<Handle<SkiaButton>>,
     dump_buttons: Vec<Handle<SkiaButton>>,
     downloads_shown_busy: Option<bool>,
-    /// CPC-Power's letters: their field and Send, off from Send until CPC-Power answers;
-    /// `check_round` counts the checks shown (wrong letters bring new pictures).
-    check_field: Handle<SkiaEditor>,
+    /// CPC-Power's letters: Send is off from a press until CPC-Power answers; `check_round`
+    /// counts the checks shown (wrong letters bring new pictures).
     check_send: Handle<SkiaButton>,
     check_sending: bool,
     check_round: u32,
@@ -1631,7 +1630,7 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
 
 /// CPC-Power's check: its letters, the order to type them in, the field and Send.
 fn check_panel(app: &mut App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaShape> {
-    let (mut check_field, mut check_send) = (Handle::default(), Handle::default());
+    let mut check_send = Handle::default();
     let panel = SkiaShape::new()
         .corner_radius(8)
         .background_color(Color::new(CARD))
@@ -1648,12 +1647,11 @@ fn check_panel(app: &mut App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaSha
             SkiaRow::new().spacing(8).children((
                 field(app.software.letters.clone(), "The letters, in the order asked", 120.0)
                     .on_text_changed(|_me, app: &mut App, _cx, text| app.software.letters = text.to_owned())
-                    .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx))
-                    .assign(&mut check_field),
+                    .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx)),
                 button("Send", "Sends the letters; the disk downloads when they are right", send_check).assign(&mut check_send),
             )),
         )));
-    (app.software.check_field, app.software.check_send) = (check_field, check_send);
+    app.software.check_send = check_send;
     panel
 }
 
@@ -1667,22 +1665,13 @@ fn send_check(app: &mut App, cx: &mut Cx) {
     status(app, cx, "Checking the letters; the download starts a few seconds after…");
 }
 
-/// The letters' field and Send while CPC-Power checks them: dimmed and deaf, back on when it
-/// answers (right letters, a new check after wrong ones, or a failure).
+/// Send while CPC-Power checks the letters: off, back on when it answers (right letters, a new
+/// check after wrong ones, or a failure).
 fn set_check_sending(app: &mut App, cx: &mut Cx, sending: bool) {
     app.software.check_sending = sending;
-    let opacity = if sending { 0.5 } else { 1.0 };
-    let field = app.software.check_field;
-    if sending && cx.focused() == Some(field.into()) {
-        cx.focus(None::<ControlId>);
-    }
-    if let Some(mut field) = cx.get_mut(field) {
-        field.set_input_transparent(sending);
-        field.set_opacity(opacity);
-    }
     if let Some(mut send) = cx.get_mut(app.software.check_send) {
         send.set_responds_to_gestures(!sending);
-        send.set_opacity(opacity);
+        send.set_opacity(if sending { 0.5 } else { 1.0 });
     }
 }
 
