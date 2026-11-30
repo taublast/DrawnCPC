@@ -1027,3 +1027,27 @@ fn tab_off_the_bar_lets_it_go_and_the_focus_stays_where_it_went() {
     run_ms(&mut h, 100.0);
     assert_eq!(h.ui.accessibility_focused(), went, "the keyboard was moved again after Tab");
 }
+
+#[test]
+fn fire_pressed_while_moving_keeps_the_move() {
+    let mut h = host(1280, 800);
+    let screen = h.ui.state.screen;
+    click(&mut h, screen);
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    h.ui.key(KeyKind::Down, "ArrowLeft", "", Modifiers::default(), false);
+    run_ms(&mut h, 100.0);
+    assert!(held(&h, "JoystickLeft"), "left does not move the joystick");
+    // Fire while left stays down, as a browser reports it (Ctrl now in the modifiers), with the
+    // browser's repeats of the held arrow carrying Ctrl too.
+    h.ui.key(KeyKind::Down, "ControlLeft", "", Modifiers::default(), false);
+    run_ms(&mut h, 60.0);
+    h.ui.key(KeyKind::Down, "ArrowLeft", "", ctrl, true);
+    run_ms(&mut h, 100.0);
+    let names: Vec<&str> = h.ui.state.held.iter().map(|k| k.key).collect();
+    eprintln!("PROBE held with fire: {names:?}");
+    assert!(held(&h, "JoystickFire1"), "fire is not held");
+    assert!(held(&h, "JoystickLeft"), "left let go when fire came");
+    h.ui.key(KeyKind::Up, "ControlLeft", "", Modifiers::default(), false);
+    run_ms(&mut h, 100.0);
+    assert!(held(&h, "JoystickLeft"), "left let go when fire went");
+}
