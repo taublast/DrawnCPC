@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>DrawnCPC: Amstrad CPC 6128 emulator in your browser</title>
-    <meta name="description" content="Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger." />
+    <title>Amstrad CPC Online Emulator: CPC 6128 games in your browser</title>
+    <meta name="description" content="Play Amstrad CPC games online: CPC 6128 emulator in your browser, 20,000+ games, demos and music one click away. Disks that save, tapes, joystick, debugger." />
     <link rel="canonical" href="https://cpc.drawnui.net/" />
     <meta name="theme-color" content="#121218" />
     <link rel="icon" href="favicon.ico" />
@@ -12,29 +12,75 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="DrawnCPC" />
     <meta property="og:url" content="https://cpc.drawnui.net/" />
-    <meta property="og:title" content="DrawnCPC: Amstrad CPC 6128 emulator in your browser" />
-    <meta property="og:description" content="Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger." />
+    <meta property="og:title" content="Amstrad CPC Online Emulator: CPC 6128 games in your browser" />
+    <meta property="og:description" content="Play Amstrad CPC games online: CPC 6128 emulator in your browser, 20,000+ games, demos and music one click away. Disks that save, tapes, joystick, debugger." />
     <meta property="og:image" content="https://cpc.drawnui.net/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="DrawnCPC running a BASIC sunset in mode 0, drawn CPC 6128 keyboard below" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="DrawnCPC: Amstrad CPC 6128 emulator in your browser" />
-    <meta name="twitter:description" content="Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger." />
+    <meta name="twitter:title" content="Amstrad CPC Online Emulator: CPC 6128 games in your browser" />
+    <meta name="twitter:description" content="Play Amstrad CPC games online: CPC 6128 emulator in your browser, 20,000+ games, demos and music one click away. Disks that save, tapes, joystick, debugger." />
     <meta name="twitter:image" content="https://cpc.drawnui.net/og.jpg" />
     <meta name="twitter:image:alt" content="DrawnCPC running a BASIC sunset in mode 0, drawn CPC 6128 keyboard below" />
     <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "DrawnCPC",
-        "description": "Thousands of Amstrad CPC games, demos and music one click away, in your browser. Disks that save, tapes, 6128 keyboard on screen and a debugger.",
-        "applicationCategory": "GameApplication",
-        "operatingSystem": "Web browser",
-        "url": "https://cpc.drawnui.net/",
-        "image": "https://cpc.drawnui.net/og.jpg",
-        "author": { "@type": "Person", "name": "Nick Kovalsky" }
-      }
+      [
+        {
+          "@context": "https://schema.org",
+          "@type": "SoftwareApplication",
+          "name": "DrawnCPC",
+          "alternateName": ["Amstrad CPC online emulator", "Amstrad CPC 6128 emulator"],
+          "description": "Play Amstrad CPC games online: CPC 6128 emulator in your browser, 20,000+ games, demos and music one click away. Disks that save, tapes, joystick, debugger.",
+          "applicationCategory": "GameApplication",
+          "applicationSubCategory": "Emulator",
+          "operatingSystem": "Web browser, Windows, macOS, Linux",
+          "browserRequirements": "Requires a browser with WebAssembly and WebGL",
+          "url": "https://cpc.drawnui.net/",
+          "image": "https://cpc.drawnui.net/og.jpg",
+          "sameAs": "https://github.com/taublast/DrawnCPC",
+          "featureList": [
+            "Over 20,000 Amstrad CPC games, demos and music titles from Internet Archive, CPC-Power, Genesis8bit and pouet.net",
+            "Autostart of disks and tapes",
+            "Your own DSK, CDT, TZX and ZIP files",
+            "Disks that keep saves and high scores",
+            "CPC 6128 keyboard on screen, joystick on any keys",
+            "AY sound chip, disk drive sounds and YM music player",
+            "Debugger, hex editor, disassembler and BASIC listing"
+          ],
+          "author": { "@type": "Person", "name": "Nick Kovalsky" }
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "How do I play Amstrad CPC games online?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Open cpc.drawnui.net, press the cloud button, search the catalog and press Play: the game downloads, goes into drive A and starts by itself. No install, no ROM files to find." }
+            },
+            {
+              "@type": "Question",
+              "name": "Which Amstrad CPC does the emulator run?",
+              "acceptedAnswer": { "@type": "Answer", "text": "An Amstrad CPC 6128 with 128 KB, English (QWERTY) or French (AZERTY), with BASIC 1.1, AMSDOS, the disk drive and the tape deck." }
+            },
+            {
+              "@type": "Question",
+              "name": "Can I load my own DSK, CDT or TZX files?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes: File, Insert disk or tape takes DSK disk images, CDT and TZX tapes, or a ZIP holding one. Disks keep what programs save to them." }
+            },
+            {
+              "@type": "Question",
+              "name": "Does it work on phones and tablets?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes: the CPC 6128 keyboard shows on screen for touch, and the menu opens as a side drawer on narrow screens." }
+            },
+            {
+              "@type": "Question",
+              "name": "Is there a desktop version?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes: the same emulator runs as an app for Windows and macOS, downloadable from its GitHub page." }
+            }
+          ]
+        }
+      ]
     </script>
     <style>
       html, body { margin: 0; height: 100%; background: #121218; overflow: hidden; }
@@ -60,19 +106,31 @@
       <div class="bar"></div>
     </div>
     <div class="about">
-      <h1>DrawnCPC: Amstrad CPC 6128 in your browser</h1>
-      <p>DrawnCPC is an Amstrad CPC 6128 emulator for browser and desktop.</p>
+      <h1>Amstrad CPC online emulator</h1>
+      <p>Play Amstrad CPC games online, in your browser: DrawnCPC is an Amstrad CPC 6128 emulator with a catalog of over 20,000 games, demos and music titles, one click away. No install and no ROM files to find.</p>
+      <h2>Play CPC games in your browser</h2>
       <ul>
-        <li>Thousands of CPC games, demos and music disks one click away: Internet Archive's CPC library, CPC-Power, Genesis8bit and pouet.net, with covers and search.</li>
+        <li>Catalog with covers and search: Internet Archive's CPC library, CPC-Power, Genesis8bit and pouet.net.</li>
         <li>Autostart: Play types the command that starts each disk or tape for you.</li>
         <li>Your own disks and tapes: DSK, CDT, TZX or ZIP.</li>
         <li>Disks that save: SAVE, high scores and formatted disks are kept.</li>
-        <li>Tapes load in real time, like on real hardware.</li>
-        <li>English 6128 (QWERTY) or French (AZERTY), keys set your way, 6128 keyboard on screen, phones included.</li>
+        <li>Tapes load in real time, as on real hardware.</li>
+        <li>English 6128 (QWERTY) or French (AZERTY), keys set your way, 6128 keyboard on screen, phones and tablets included.</li>
         <li>Joystick on any keys.</li>
-        <li>CPC sound chip, disk drive sounds and YM chip music player.</li>
+        <li>AY sound chip, disk drive sounds and YM chip music player.</li>
         <li>Debug tools: Hard Pause, debugger, hex editor, disassembler and BASIC listing.</li>
       </ul>
+      <h2>Questions</h2>
+      <h3>How do I play Amstrad CPC games online?</h3>
+      <p>Press the cloud button, search the catalog and press Play: the game downloads, goes into drive A and starts by itself.</p>
+      <h3>Which Amstrad CPC does the emulator run?</h3>
+      <p>An Amstrad CPC 6128 with 128 KB, English (QWERTY) or French (AZERTY), with BASIC 1.1, AMSDOS, the disk drive and the tape deck.</p>
+      <h3>Can I load my own DSK, CDT or TZX files?</h3>
+      <p>Yes: File, Insert disk or tape takes DSK disk images, CDT and TZX tapes, or a ZIP holding one.</p>
+      <h3>Does it work on phones and tablets?</h3>
+      <p>Yes: the CPC 6128 keyboard shows on screen for touch, and the menu opens as a side drawer on narrow screens.</p>
+      <h3>Is there a desktop version?</h3>
+      <p>Yes: the same emulator runs as an app for Windows and macOS, from <a href="https://github.com/taublast/DrawnCPC">its GitHub page</a>.</p>
       <p>Interface drawn with DrawnUI for Rust. Amstrad allows CPC ROMs to be shipped with emulators.</p>
     </div>
     <!-- DrawnCPC.js and DrawnCPC.wasm: the build; drawnui_host.js: the drawnui release the app depends on. -->
