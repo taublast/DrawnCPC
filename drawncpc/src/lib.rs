@@ -1032,6 +1032,12 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             let shown = !app.keymap.shown;
             app.keymap.set_shown(shown);
         }
+        Action::ToggleJoystick => {
+            // Keys held now were pressed under the other places.
+            app.release_all();
+            let on = !app.joystick.on;
+            app.joystick.set_on(on);
+        }
         Action::ToggleFreeze => {
             let frozen = !app.tools.frozen;
             tools::set_frozen(app, cx, frozen);

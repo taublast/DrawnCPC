@@ -46,6 +46,7 @@ pub enum Action {
     /// Help > About.
     About,
     ToggleFreeze,
+    ToggleJoystick,
     HexEditor,
     Software,
     Debugger,
@@ -124,10 +125,15 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
             file
         }
-        // Reset first (a fresh machine); then what a CPC user types most, in the order of a
-        // session (see the disk, start it, read, clear); then the lines typed last.
+        // Reset first (a fresh machine) and the joystick switch (how the arrows reach the CPC);
+        // then what a CPC user types most, in the order of a session (see the disk, start it,
+        // read, clear); then the lines typed last.
         COMMANDS_MENU => {
-            let mut macros = vec![line("Reset", "", Action::Reset), Entry::Separator];
+            let mut macros = vec![
+                line("Reset", "", Action::Reset),
+                Entry::Line { text: "Joystick".into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+                Entry::Separator,
+            ];
             macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
             if !app.recent.items.is_empty() {
                 macros.push(Entry::Separator);

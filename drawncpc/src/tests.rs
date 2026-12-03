@@ -84,8 +84,8 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    // Reset, then Cat, Run, |cpm, List, Cls.
-    let cls = h.ui.state.menu.items[5];
+    // Reset, Joystick, then Cat, Run, |cpm, List, Cls.
+    let cls = h.ui.state.menu.items[6];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -104,9 +104,9 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
     let recent = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, recent);
     shot(&mut h, "recent");
-    // Reset, the five macros, the typed line, then Clear typed lines.
-    assert_eq!(h.ui.state.menu.items.len(), 8);
-    let line = h.ui.state.menu.items[6];
+    // Reset, Joystick, the five macros, the typed line, then Clear typed lines.
+    assert_eq!(h.ui.state.menu.items.len(), 9);
+    let line = h.ui.state.menu.items[7];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
     assert!(h.ui.state.typer.is_idle(), "the recent line was not typed");
@@ -122,13 +122,11 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Cat, Run, |cpm, List, Cls.
-    key(&mut h, "ArrowDown");
-    key(&mut h, "ArrowDown");
-    key(&mut h, "ArrowDown");
-    key(&mut h, "ArrowDown");
-    key(&mut h, "ArrowDown");
-    assert_eq!(h.ui.state.menu.highlighted, Some(5));
+    // Commands' lines: Reset, Joystick, Cat, Run, |cpm, List, Cls.
+    for _ in 0..6 {
+        key(&mut h, "ArrowDown");
+    }
+    assert_eq!(h.ui.state.menu.highlighted, Some(6));
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -1050,4 +1048,15 @@ fn fire_pressed_while_moving_keeps_the_move() {
     h.ui.key(KeyKind::Up, "ControlLeft", "", Modifiers::default(), false);
     run_ms(&mut h, 100.0);
     assert!(held(&h, "JoystickLeft"), "left let go when fire went");
+}
+
+#[test]
+fn commands_joystick_switches_the_joystick_off_and_on() {
+    let mut h = host(1280, 800);
+    assert!(h.ui.state.joystick.on);
+    menu_line(&mut h, crate::menu::COMMANDS_MENU, "Joystick");
+    assert!(!h.ui.state.joystick.on, "Commands > Joystick left the joystick on");
+    assert_eq!(h.ui.state.joystick.map("ArrowLeft"), None, "the arrows still move the joystick");
+    menu_line(&mut h, crate::menu::COMMANDS_MENU, "Joystick");
+    assert!(h.ui.state.joystick.on, "Commands > Joystick did not switch it back on");
 }
