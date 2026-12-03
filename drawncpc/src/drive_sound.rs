@@ -25,7 +25,7 @@ pub const KNOBS: [Knob; 6] = [
     Knob { name: "Motor whine", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 12.0 },
     Knob { name: "Spin-up", unit: "ms", min: 50.0, max: 1500.0, step: 10.0, default: 350.0 },
     Knob { name: "Head step", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 100.0 },
-    Knob { name: "Step rate", unit: "ms", min: 2.0, max: 30.0, step: 1.0, default: 12.0 },
+    Knob { name: "Step rate", unit: "ms", min: 2.0, max: 30.0, step: 0.25, default: 12.25 },
 ];
 
 const PITCH: usize = 0;
@@ -35,23 +35,25 @@ const SPIN_UP: usize = 3;
 const STEP: usize = 4;
 const STEP_RATE: usize = 5;
 
-/// One head step, measured on a real drive: the stepper tooth hits, bounces and settles (time in
-/// ms, strength), each hit ringing the drive's body at these modes (Hz, strength, decay in ms),
-/// with a short noise click on top.
-/// It decays in two stages: a short knock, then a ringing tail about 15 dB under it.
-const HITS: [(f32, f32); 5] = [(0.0, 0.80), (2.4, 0.90), (4.6, 1.00), (8.4, 0.12), (13.8, 0.05)];
-const MODES: [(f32, f32, f32); 20] = [
-    (3281.0, 1.00, 3.0), (2953.0, 0.60, 3.0), (3516.0, 0.60, 3.0), (1453.0, 0.55, 3.5),
-    (1688.0, 0.35, 3.0), (1922.0, 0.35, 3.0), (2200.0, 0.40, 3.0), (2484.0, 0.45, 3.0),
-    (2578.0, 0.40, 3.0), (4300.0, 0.30, 2.5), (4800.0, 0.25, 2.5), (422.0, 0.40, 4.0),
-    (190.0, 0.30, 4.0), (560.0, 0.30, 3.0), (800.0, 0.30, 3.0), (1100.0, 0.25, 3.0),
-    // The tail.
-    (3281.0, 0.14, 19.0), (1453.0, 0.10, 19.0), (2953.0, 0.08, 19.0), (422.0, 0.08, 19.0),
+/// One head step, fitted to a healthy 6128 drive seeking: the stepper tooth hits and bounces once
+/// (time in ms, strength), each hit ringing the drive's body at these modes (Hz, strength, decay
+/// in ms). The modes below `THUMP_HZ` ring the same way at every step: in a seek they make the
+/// drive's low buzz, while the higher ones vary a little from step to step.
+const HITS: [(f32, f32); 2] = [(0.0, 1.0), (2.4, 0.45)];
+const MODES: [(f32, f32, f32); 28] = [
+    (130.0, 0.034, 20.0), (163.0, 0.329, 20.0), (191.0, 0.678, 20.0), (206.0, 0.07, 20.0),
+    (240.0, 0.406, 20.0), (481.0, 0.289, 14.0), (655.0, 0.48, 14.0), (707.0, 0.14, 14.0),
+    (1040.0, 0.341, 14.0), (1123.0, 0.126, 14.0), (1415.0, 0.551, 10.0), (1528.0, 1.0, 10.0),
+    (1783.0, 0.462, 10.0), (1926.0, 0.627, 10.0), (2247.0, 0.096, 10.0), (2427.0, 0.381, 10.0),
+    (2622.0, 0.312, 10.0), (3059.0, 0.119, 7.0), (3304.0, 0.219, 7.0), (3569.0, 0.634, 7.0),
+    (3855.0, 0.106, 7.0), (4163.0, 0.129, 7.0), (4497.0, 0.137, 7.0), (5247.0, 0.272, 7.0),
+    (5667.0, 0.213, 7.0), (6121.0, 0.364, 7.0), (7714.0, 0.237, 7.0), (9000.0, 0.177, 7.0),
 ];
-/// A step lasts 60 ms; a few variants, picked in turn at random, so a seek never sounds looped.
-const STEP_MS: f32 = 60.0;
+const THUMP_HZ: f32 = 800.0;
+/// A step lasts 80 ms; a few variants, picked at random, so a seek never sounds looped.
+const STEP_MS: f32 = 80.0;
 const VARIANTS: usize = 8;
-/// Steps ringing at once: a seek's tails (about 33 ms) overlap the next steps (12 ms apart).
+/// Steps ringing at once: a seek's tails (80 ms) overlap the next steps (about 12 ms apart).
 const VOICES: usize = 16;
 
 /// What the drive does and how it sounds, shared between the frame loop and the audio thread.
@@ -128,33 +130,18 @@ impl Noise {
     }
 }
 
-/// One head step at `rate`, peak 0.5 (-6 dBFS), its hits and modes varied a little by `noise`.
+/// One head step at `rate`, peak 0.5 (-6 dBFS), its hits and higher modes varied a little by `noise`.
 fn head_step(rate: f32, noise: &mut Noise) -> Vec<f32> {
     let n = (STEP_MS / 1000.0 * rate) as usize;
-    // What one hit rings: the modes, then a click of noise through a 150 Hz high-pass.
+    // What one hit rings.
     let mut ring = vec![0.0f32; n];
     for &(hz, amp, tau) in &MODES {
-        let (hz, phase, tau) = (hz * (1.0 + noise.normal(0.004)), TAU * noise.next(), tau / 1000.0);
+        let (hz, phase) = if hz < THUMP_HZ { (hz, 0.0) } else { (hz * (1.0 + noise.normal(0.004)), TAU * noise.next()) };
+        let tau = tau / 1000.0;
         for (i, v) in ring.iter_mut().enumerate() {
             let t = i as f32 / rate;
             *v += amp * (-t / tau).exp() * (TAU * hz * t + phase).sin();
         }
-    }
-    let mut click: Vec<f32> = (0..n).map(|i| noise.normal(1.0) * (-(i as f32 / rate) / 0.002).exp()).collect();
-    // Second-order Butterworth high-pass.
-    let w = TAU * 150.0 / rate;
-    let (cos, alpha) = (w.cos(), w.sin() / 2.0f32.sqrt());
-    let a0 = 1.0 + alpha;
-    let (b0, b1, a1, a2) = ((1.0 + cos) / 2.0 / a0, -(1.0 + cos) / a0, -2.0 * cos / a0, (1.0 - alpha) / a0);
-    let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
-    for v in click.iter_mut() {
-        let y = b0 * *v + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
-        (x2, x1, y2, y1) = (x1, *v, y1, y);
-        *v = y;
-    }
-    let peak = click.iter().fold(0.0f32, |m, v| m.max(v.abs())).max(1e-9);
-    for (v, c) in ring.iter_mut().zip(&click) {
-        *v += 1.8 * c / peak;
     }
     // The hits, each ringing from where it lands.
     let mut step = vec![0.0f32; n];
@@ -165,8 +152,19 @@ fn head_step(rate: f32, noise: &mut Noise) -> Vec<f32> {
             *v += amp * r;
         }
     }
-    // Faded over the last 12 ms, then set to its peak.
-    let fade = (0.012 * rate) as usize;
+    // A second-order Butterworth high-pass at 130 Hz: no rumble at the step rate.
+    let w = TAU * 130.0 / rate;
+    let (cos, alpha) = (w.cos(), w.sin() / 2.0f32.sqrt());
+    let a0 = 1.0 + alpha;
+    let (b0, b1, a1, a2) = ((1.0 + cos) / 2.0 / a0, -(1.0 + cos) / a0, -2.0 * cos / a0, (1.0 - alpha) / a0);
+    let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+    for v in step.iter_mut() {
+        let y = b0 * *v + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+        (x2, x1, y2, y1) = (x1, *v, y1, y);
+        *v = y;
+    }
+    // Faded over the last 15 ms, then set to its peak.
+    let fade = (0.015 * rate) as usize;
     for (k, v) in step.iter_mut().skip(n - fade).enumerate() {
         *v *= ((k as f32 / fade as f32) * TAU / 4.0).cos().powi(2);
     }
@@ -296,16 +294,16 @@ mod tests {
     }
 
     #[test]
-    fn a_head_step_is_a_60_ms_knock_at_minus_6_db_and_a_seek_sums_its_tails() {
+    fn a_head_step_is_an_80_ms_knock_at_minus_6_db_and_a_seek_sums_its_tails() {
         let mut noise = Noise(1);
         let step = head_step(48_000.0, &mut noise);
-        assert_eq!(step.len(), 2880);
+        assert_eq!(step.len(), 3840);
         let peak = step.iter().fold(0.0f32, |m, v| m.max(v.abs()));
         assert!((peak - 0.5).abs() < 1e-4, "peak {peak}");
         // Most of the energy is in the first 20 ms, the end is faded to silence.
-        let (head, tail) = (energy(&step[..960]), energy(&step[1920..]));
+        let (head, tail) = (energy(&step[..960]), energy(&step[2880..]));
         assert!(head > tail * 30.0, "head {head} tail {tail}");
-        assert!(step[2879].abs() < 1e-3);
+        assert!(step[3839].abs() < 1e-3);
         // Ten steps 12 ms apart ring on together: louder than one step alone over the seek.
         let state = DriveState::new();
         let mut synth = DriveSynth::new(state.clone(), 48_000.0);
