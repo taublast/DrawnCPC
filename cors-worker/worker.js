@@ -61,6 +61,71 @@ function cpcFile(bytes) {
   return FILE_MAGIC.some(starts) || FILE_TEXT.some((t) => text.startsWith(t)) || /^YM\d!/.test(text) || text.slice(2, 7) === "-lh5-";
 }
 
+// The files a title's ZIP is read for: disks, tapes, tunes and the ZIPs that may hold them.
+const CPC_NAME = /\.(dsk|cdt|tzx|ym|zip)$/i;
+
+// A ZIP too large to pass whole (a release with its video), from a host that serves parts of a
+// file: its directory is read from its end, then only its CPC files, which come back as a ZIP of
+// their own (none: an empty ZIP, so the app says the download holds no CPC file).
+async function cpcFilesOfZip(url, size) {
+  const part = async (from, to) => {
+    const answer = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 DrawnCPC", Range: `bytes=${from}-${to}` } });
+    if (answer.status !== 206) throw new Error("the site does not serve parts of the file");
+    return new Uint8Array(await answer.arrayBuffer());
+  };
+  const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tailFrom = Math.max(0, size - 65557);
+  const tail = await part(tailFrom, size - 1);
+  let end = -1;
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (view(tail).getUint32(i, true) === 0x06054b50) { end = i; break; }
+  }
+  if (end < 0) throw new Error("no ZIP directory");
+  const dirSize = view(tail).getUint32(end + 12, true);
+  const dirAt = view(tail).getUint32(end + 16, true);
+  if (dirAt === 0xffffffff) throw new Error("ZIP64 is not read");
+  const dir = dirAt >= tailFrom ? tail.slice(dirAt - tailFrom, dirAt - tailFrom + dirSize) : await part(dirAt, dirAt + dirSize - 1);
+  const locals = [];
+  const centrals = [];
+  let total = 0;
+  let written = 0;
+  for (let at = 0; at + 46 <= dir.length && view(dir).getUint32(at, true) === 0x02014b50; ) {
+    const d = view(dir);
+    const compressed = d.getUint32(at + 20, true);
+    const nameLength = d.getUint16(at + 28, true);
+    const length = 46 + nameLength + d.getUint16(at + 30, true) + d.getUint16(at + 32, true);
+    const name = new TextDecoder("latin1").decode(dir.slice(at + 46, at + 46 + nameLength));
+    if (CPC_NAME.test(name) && total + compressed <= FILE_LIMIT) {
+      const offset = d.getUint32(at + 42, true);
+      const head = await part(offset, offset + 29);
+      const dataAt = 30 + view(head).getUint16(26, true) + view(head).getUint16(28, true);
+      const local = await part(offset, offset + dataAt + compressed - 1);
+      const central = dir.slice(at, at + length);
+      view(central).setUint32(42, written, true);
+      locals.push(local);
+      centrals.push(central);
+      written += local.length;
+      total += compressed;
+    }
+    at += length;
+  }
+  const centralSize = centrals.reduce((n, c) => n + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const e = view(eocd);
+  e.setUint32(0, 0x06054b50, true);
+  e.setUint16(8, centrals.length, true);
+  e.setUint16(10, centrals.length, true);
+  e.setUint32(12, centralSize, true);
+  e.setUint32(16, written, true);
+  const out = new Uint8Array(written + centralSize + 22);
+  let at = 0;
+  for (const chunk of [...locals, ...centrals, eocd]) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out.buffer;
+}
+
 function reply(body, status, type) {
   return new Response(body, { status, headers: { ...CORS, "Content-Type": type || "text/plain; charset=utf-8" } });
 }
@@ -149,8 +214,17 @@ export default {
       if (!allowed(target)) {
         const answer = await fileFromSite(target);
         if (!answer.ok) return reply("the site answered " + answer.status, 502);
-        if (Number(answer.headers.get("content-length") || 0) > FILE_LIMIT) return reply("the file is larger than 16 MB", 413);
-        const body = await answer.arrayBuffer();
+        const size = Number(answer.headers.get("content-length") || 0);
+        let body;
+        if (size > FILE_LIMIT) {
+          const at = answer.url || target.href;
+          const zip = /\.zip$/i.test(new URL(at).pathname) || /zip/i.test(answer.headers.get("content-type") || "");
+          if (answer.body) await answer.body.cancel();
+          if (!zip || answer.headers.get("accept-ranges") !== "bytes") return reply("the file is larger than 16 MB", 413);
+          body = await cpcFilesOfZip(at, size);
+        } else {
+          body = await answer.arrayBuffer();
+        }
         if (body.byteLength > FILE_LIMIT) return reply("the file is larger than 16 MB", 413);
         if (!cpcFile(body)) return reply("that address does not give a CPC file", 415);
         const response = new Response(body, {
