@@ -14,6 +14,12 @@ Runs on Mac, Windows and Web. Built with <a href="https://github.com/DrawnUi/Dra
 <p align="center">⭐ <b>Please star if you like it!</b></p>
 
 <p align="center">
+My dad bought me an Amstrad CPC 6128 when I was a little kid, and I learned to program on it.<br>
+DrawnCPC is my homage to Amstrad.
+</p>
+
+<p align="center">
+  <a href="https://github.com/taublast/DrawnCPC/releases/latest">Download</a> ·
   <a href="docs/accuracy.md">Accuracy</a> ·
   <a href="#running-it">Build it</a> ·
   <a href="#credits">Credits</a>
@@ -25,17 +31,32 @@ Runs on Mac, Windows and Web. Built with <a href="https://github.com/DrawnUi/Dra
 
 | | |
 |---|---|
-| **Thousands of titles, one click** | File → From Internet… searches the Internet Archive, CPC-Power, Genesis8bit and pouet.net; Play downloads, inserts and starts. |
+| **Over 20,000 titles, one search away** | No games, apps, demos or music are included: File → From Internet… searches the Internet Archive, CPC-Power, Genesis8bit and pouet.net; Play downloads, inserts and starts. |
+| **Your own files** | DSK, CDT, TZX or a ZIP holding one; disks keep what you SAVE. |
 | **Autostart** | Play types the command that starts each disk or tape for you; a music disk starts the program that plays it. |
 | **Built-in music player** | .YM chip tunes play in their own player: play, pause, previous, next, title, author and length. |
 | **Faithful chips** | Z80 passes ZEXALL, z80test and Z80 Full Test; CRTC and Gate Array follow the CRTC Compendium: overscan, split screens, rasters, interlace. |
 | **6128 keyboard on screen** | The CPC's own keyboard under its screen, for mouse and touch; keys the CPC holds light up. |
-| **Joystick on any keys** | Arrows and Ctrl by default (Command in the Mac desktop app), moved to any keys in Settings. |
+| **Joystick on the keyboard** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings. |
 | **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
 | **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
 | **Debug tools** | Hard Pause, debugger with breakpoints, hex editor, disassembler, BASIC listing, chip views. |
+
+## Specs
+
+| | |
+|---|---|
+| **Machine** | Amstrad CPC 6128, 128 KB, English or French |
+| **Z80** | Passes ZEXALL (67/67) and z80test (960/960), undocumented flags included |
+| **CRTC** | Types 0, 1, 2 and 4 to choose from; split screens, overscan, rasters, interlace |
+| **Sound** | AY-3-8912, as in the CPC (not a YM2149) |
+| **Disks** | DSK and extended DSK; SAVE and FORMAT write back to the disk |
+| **Tapes** | CDT and TZX, loading in real time |
+| **Runs on** | Browser, Windows x64, macOS (Apple silicon and Intel) |
+| **Size** | 3.4 MB to load in the browser, Windows exe 14 MB, Mac app 22 MB |
+| **License** | MIT |
 
 ## What it does
 
@@ -56,7 +77,8 @@ Runs on Mac, Windows and Web. Built with <a href="https://github.com/DrawnUi/Dra
 
 ### Find software
 
-File → From Internet… is a catalogue of thousands of CPC titles, with search, a filter per source,
+No games, apps, demos or music are included: File → From Internet… is a catalogue of over 20,000
+CPC titles on external sources, with search, a filter per source,
 and the same title from several places grouped into one card:
 
 * Internet Archive's CPC library,
@@ -83,7 +105,8 @@ disk, so the catalogue opens at once and updates in the background.
   its screen: click or touch its keys; SHIFT and CONTROL stay down for the next key. Keys the CPC
   holds light up, whatever pressed them. On a phone-wide window its keys grow taller and the
   function and cursor keys get a row of their own.
-* **Joystick on the keyboard.** Arrows move, Left Ctrl and Right Ctrl fire; Settings → Joystick
+* **Joystick on the keyboard.** Arrows move, Left Ctrl and Right Ctrl fire (the Command keys on a
+  Mac, in the app and the browser); Settings → Joystick
   switches it on and off and puts it on any keys.
 * **Commands.** Reset starts the CPC afresh; Run, Cat, List and Cls are typed for you, and the
   commands you typed are listed under Typed lately.
