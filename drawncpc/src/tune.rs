@@ -85,7 +85,7 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
             SkiaLabel::new("Tune it by ear: Play test runs the motor and seeks across the disk.").font_size(12).text_color(Color::new(MUTED)).fill_x(),
             SkiaStack::new().spacing(6).fill_x().children(rows),
             SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).margin((0, 6, 0, 0)).children((
-                button("Play test", "Runs the drive for three seconds: motor, a seek out and back", |app: &mut App, _cx| {
+                button("Play test", "Runs the drive for three seconds: motor, a seek out and back, reading", |app: &mut App, _cx| {
                     app.drive_test = Some(0.0);
                 }),
                 button("Defaults", "Puts every setting back to its starting value", |app: &mut App, cx| defaults(app, cx)),
