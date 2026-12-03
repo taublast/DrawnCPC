@@ -13,6 +13,9 @@ use crate::ym::Tune;
 /// The chip's level in the mix, leaving room for the drive.
 const CHIP_VOLUME: f32 = 0.6;
 
+/// The drive sound's volume until the user moves its slider, in %.
+const DRIVE_VOLUME: f32 = 25.0;
+
 pub struct Sound {
     audio: Option<Audio>,
     chip: Option<AudioStream>,
@@ -39,7 +42,7 @@ impl Sound {
     pub fn new(audio: Option<Audio>, file: Option<PathBuf>) -> Self {
         let drive = DriveState::new();
         let tune = Arc::new(Mutex::new(None::<Tune>));
-        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, chip_volume: 100.0, drive_on: true, drive_volume: 100.0, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None };
+        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, chip_volume: 100.0, drive_on: true, drive_volume: DRIVE_VOLUME, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None };
         if let Some(audio) = &sound.audio {
             let rate = audio.sample_rate() as f32;
             let chip = audio.stream(Layout::Mono, 100);
@@ -65,7 +68,7 @@ impl Sound {
                 Some(("CPC sound", v)) => self.chip_on = v.trim() != "0",
                 Some(("CPC volume", v)) => self.chip_volume = v.trim().parse::<f32>().map_or(100.0, |v| v.clamp(0.0, 100.0)),
                 Some(("Drive sound", v)) => self.drive_on = v.trim() != "0",
-                Some(("Drive volume", v)) => self.drive_volume = v.trim().parse::<f32>().map_or(100.0, |v| v.clamp(0.0, 100.0)),
+                Some(("Drive volume", v)) => self.drive_volume = v.trim().parse::<f32>().map_or(DRIVE_VOLUME, |v| v.clamp(0.0, 100.0)),
                 _ => {}
             }
         }
@@ -203,7 +206,7 @@ mod tests {
     fn the_volumes_are_kept_and_read_back() {
         let file = std::env::temp_dir().join(format!("drawncpc-sound-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&file);
-        assert_eq!(Sound::new(None, Some(file.clone())).drive_volume, 100.0);
+        assert_eq!(Sound::new(None, Some(file.clone())).drive_volume, DRIVE_VOLUME);
         Sound::new(None, Some(file.clone())).set_drive_volume(40.0);
         Sound::new(None, Some(file.clone())).set_chip_volume(70.0);
         let again = Sound::new(None, Some(file.clone()));
