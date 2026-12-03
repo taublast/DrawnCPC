@@ -76,6 +76,26 @@ fn yellow(h: &mut Headless<App>) -> usize {
 }
 
 #[test]
+fn a_menu_opened_with_the_mouse_closes_when_the_mouse_leaves_it() {
+    let mut h = host(1280, 800);
+    let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
+    click(&mut h, commands);
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
+    // Over one of its lines: it stays.
+    let line = h.rect(h.ui.state.menu.items[0]);
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Hover, line.center_x(), line.center_y(), t);
+    run_ms(&mut h, 800.0);
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU), "closed with the mouse on it");
+    // Over the CPC screen: it closes.
+    let screen = h.rect(h.ui.state.screen);
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Hover, screen.center_x(), screen.bottom - 20.0, t);
+    run_ms(&mut h, 800.0);
+    assert_eq!(h.ui.state.menu.open, None, "stayed open with the mouse away");
+}
+
+#[test]
 fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     let mut h = host(1280, 800);
     let before = yellow(&mut h);

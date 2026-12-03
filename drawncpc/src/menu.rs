@@ -273,6 +273,9 @@ pub struct MenuState {
     in_sub: bool,
     /// Escape closed the submenu only: the menu stays.
     sub_escaped: bool,
+    /// The mouse is over the open menu, over its submenu.
+    over_menu: bool,
+    over_sub: bool,
 }
 
 impl MenuState {
@@ -402,7 +405,10 @@ pub fn hamburger(app: &mut App) -> Build<SkiaShape> {
                 .width_request(20)
                 .height_request(20)
                 .tint_color(Color::new(MUTED))
-                .observe(|me, app: &App| me.set_tint_color(Color::new(if app.menu.open == Some(HAMBURGER) { TEXT } else { MUTED })))
+                .observe(|me, app: &App| {
+                    let active = app.menu.open == Some(HAMBURGER) || app.menu.hovered == Some(HAMBURGER);
+                    me.set_tint_color(Color::new(if active { TEXT } else { MUTED }));
+                })
                 .horizontal_options(LayoutOptions::Center)
                 .vertical_options(LayoutOptions::Center),
         )
@@ -462,6 +468,7 @@ fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
                 }
             } else if app.menu.hovered == Some(index) {
                 app.menu.hovered = None;
+                close_when_left(app, cx);
             }
         })
         .on_tapped(move |_me, app: &mut App, cx| {
@@ -487,7 +494,9 @@ fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
                 .text_color(Color::new(MUTED))
                 // At rest the color of the bar's icons; bright while its menu is open or lit.
                 .observe(move |me, app: &App| {
-                    let active = app.menu.open == Some(index) || app.menu.bar_title == Some(index);
+                    let state = &app.menu;
+                    let selected = state.open == Some(index) || state.bar_title == Some(index);
+                    let active = selected || (!state.keys && state.hovered == Some(index));
                     me.set_text_color(Color::new(if active { TEXT } else { MUTED }));
                 })
                 .accessibility_role(Aria::PRESENTATION)
@@ -513,6 +522,7 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
     close_sub(app, cx);
     let (content, items, marks) = panel(&entries, label, 0);
     app.menu.marks = marks;
+    app.menu.over_menu = false;
     app.menu.popup = Some(cx.open_popup_window(content, anchor, menu_window()));
     // The keys leave the CPC while a menu is open, also one opened with the mouse: Escape closes
     // it instead of reaching the CPC. Closing gives them back (`leave_bar`).
@@ -659,6 +669,10 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
         .accessibility_label(label)
         .keyboard_wrap(true)
         .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
+        .on_hovered(move |_me, app: &mut App, cx, on| {
+            if level == 0 { app.menu.over_menu = on } else { app.menu.over_sub = on }
+            close_when_left(app, cx);
+        })
         // Taller than the window: the popup is cut to the window and its lines scroll.
         .children(SkiaScroll::new().content(SkiaStack::new().spacing(0).children(lines)));
     (content, items, marks)
@@ -774,11 +788,28 @@ fn enter_sub(app: &mut App, cx: &mut Cx) {
     }
 }
 
+/// A menu opened with the mouse closes once the mouse has left its title, the menu and its
+/// submenu for `LEAVE_CLOSE_MS` (time to cross the gap between them). One the keyboard drives stays.
+fn close_when_left(app: &mut App, cx: &mut Cx) {
+    let left = |state: &MenuState| {
+        state.open.is_some_and(|open| open != HAMBURGER) && !state.keys && state.hovered.is_none() && !state.over_menu && !state.over_sub
+    };
+    if left(&app.menu) {
+        cx.after(app.root, LEAVE_CLOSE_MS, move |app: &mut App, cx| {
+            if left(&app.menu) {
+                leave_bar(app, cx);
+            }
+        });
+    }
+}
+
+const LEAVE_CLOSE_MS: f32 = 400.0;
+
 fn close_sub(app: &mut App, cx: &mut Cx) {
     if let Some(popup) = app.menu.sub_popup.take() {
         cx.close_popup_window(popup);
     }
-    (app.menu.sub_line, app.menu.sub_highlighted, app.menu.in_sub) = (None, None, false);
+    (app.menu.sub_line, app.menu.sub_highlighted, app.menu.in_sub, app.menu.over_sub) = (None, None, false, false);
     app.menu.sub_items.clear();
     app.menu.sub_entries.clear();
 }
