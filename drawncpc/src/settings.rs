@@ -76,8 +76,9 @@ fn current(app: &App, setting: KeySetting) -> Option<InputKey> {
     }
 }
 
-/// `key` becomes the setting's key, and leaves any other setting that had it.
-fn assign(app: &mut App, setting: KeySetting, key: InputKey) {
+/// `key` becomes the setting's key (the screenshot's with Alt held when `alt`), and leaves any
+/// other setting that had it.
+fn assign(app: &mut App, setting: KeySetting, key: InputKey, alt: bool) {
     // Keys held now were pressed under the old places.
     app.release_all();
     match setting {
@@ -90,8 +91,10 @@ fn assign(app: &mut App, setting: KeySetting, key: InputKey) {
             app.keymap.assign(None, Some(key));
         }
         KeySetting::Screenshot => {
-            app.joystick.free(key);
-            app.keymap.assign_screenshot(Some(key));
+            if !alt {
+                app.joystick.free(key);
+            }
+            app.keymap.assign_screenshot(Some(key), alt);
         }
         KeySetting::Cpc(i) => {
             app.joystick.free(key);
@@ -390,6 +393,9 @@ fn choice_row<T: Copy + PartialEq + 'static, const N: usize>(name: &'static str,
 fn key_text(app: &App, setting: KeySetting) -> String {
     match (app.settings.capturing == Some(setting), current(app, setting)) {
         (true, _) => tr("Press a key…").into(),
+        (_, Some(key)) if setting == KeySetting::Screenshot && app.keymap.screenshot_alt => {
+            format!("{}+{}", if crate::joystick::mac() { "Option" } else { "Alt" }, key_label(key))
+        }
         (_, Some(key)) => key_label(key),
         (_, None) => tr("None").into(),
     }
@@ -437,9 +443,14 @@ fn key_button(setting: KeySetting, name: String) -> Build<SkiaButton> {
             if app.settings.capturing != Some(setting) {
                 return false;
             }
+            // The screenshot takes Alt + a key: Alt alone waits for the key.
+            let alt = setting == KeySetting::Screenshot && event.modifiers().alt;
+            if alt && matches!(event.key, "AltLeft" | "AltRight") {
+                return true;
+            }
             let esc_row = matches!(setting, KeySetting::Cpc(i) if KEYS[i].1 == "Escape");
             if event.key != "Escape" || esc_row {
-                assign(app, setting, event.key);
+                assign(app, setting, event.key, alt);
             }
             app.settings.capturing = None;
             true
@@ -466,7 +477,7 @@ fn clear_button(setting: KeySetting, name: String) -> Build<SkiaShape> {
         app.release_all();
         match setting {
             KeySetting::Menu => app.keymap.assign(None, None),
-            KeySetting::Screenshot => app.keymap.assign_screenshot(None),
+            KeySetting::Screenshot => app.keymap.assign_screenshot(None, false),
             KeySetting::Cpc(i) => app.keymap.assign(Some(i), None),
             KeySetting::Joystick(i) => {
                 if let Some(key) = app.joystick.keys[i] {

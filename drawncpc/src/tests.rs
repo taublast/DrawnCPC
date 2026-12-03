@@ -132,7 +132,7 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     run_ms(&mut h, 1500.0);
     assert!(yellow(&mut h) < before / 10, "Cls from the keyboard did not clear the screen");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
-    // The app's keys are the menu bar's (F10) and the screenshot's (F12): F1 to F9 are the CPC's f1 to f9, Alt is COPY.
+    // The app's keys are the menu bar's (F10) and the screenshot's (Alt+S): F1 to F9 are the CPC's f1 to f9, Alt is COPY.
     key(&mut h, "AltLeft");
     assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "Alt opened the menus");
     for code in ["F1", "F2", "F5", "F8", "F9"] {
@@ -1114,4 +1114,33 @@ fn each_language_has_one_letter_per_menu() {
         assert!(unique.len() == 4 && !keys.iter().any(|k| k.ends_with('?')), "{code}: {keys:?}");
     }
     crate::i18n::set("en");
+}
+
+#[test]
+fn alt_s_saves_a_screenshot_and_s_alone_stays_the_cpcs() {
+    let mut h = host(1280, 800);
+    let folder = std::env::temp_dir().join(format!("drawncpc-shots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    h.ui.state.screenshots.folder = Some(folder.clone());
+    let alt = Modifiers { alt: true, ..Default::default() };
+    let shots = |folder: &std::path::Path| std::fs::read_dir(folder).unwrap().count();
+    assert!(key(&mut h, "KeyS"), "S did not reach the CPC");
+    assert_eq!(shots(&folder), 0, "S alone took a screenshot");
+    h.ui.key(KeyKind::Down, "AltLeft", "", alt, false);
+    h.ui.key(KeyKind::Down, "KeyS", "", alt, false);
+    h.ui.key(KeyKind::Up, "KeyS", "", alt, false);
+    h.ui.key(KeyKind::Up, "AltLeft", "", Modifiers::default(), false);
+    run_ms(&mut h, 200.0);
+    assert!(folder.join("DrawnCPC 1.png").is_file(), "Alt+S saved no screenshot");
+    // Settings: Alt+F5 becomes the screenshot's; F5 stays the CPC's f5.
+    open_settings(&mut h, crate::settings::Section::Screenshot);
+    let button = key_button(&h, crate::settings::KeySetting::Screenshot);
+    click(&mut h, button);
+    h.ui.key(KeyKind::Down, "AltLeft", "", alt, false);
+    h.ui.key(KeyKind::Down, "F5", "", alt, false);
+    run_ms(&mut h, 60.0);
+    let map = &h.ui.state.keymap;
+    assert_eq!((map.screenshot, map.screenshot_alt, map.cpc_key("F5")), (Some("F5"), true, Some("Numpad5")));
+    let _ = std::fs::remove_dir_all(&folder);
 }

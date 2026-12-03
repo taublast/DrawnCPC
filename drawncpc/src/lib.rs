@@ -583,9 +583,16 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         app.release_all();
     }
     // The screenshot key, also while frozen; the CPC never gets it.
-    let shot = app.keymap.screenshot;
-    let shot_pressed = keys.iter().any(|k| matches!(k, KeyInput::Down(c) if Some(*c) == shot));
-    let keys: Vec<KeyInput> = keys.into_iter().filter(|k| !matches!(k, KeyInput::Down(c) | KeyInput::Up(c) if Some(*c) == shot)).collect();
+    // With Alt (Alt+S) only the press with Alt held is the screenshot's: the key alone stays the
+    // CPC's, and its release reaches the CPC (nothing to release there).
+    let (shot, alt) = (app.keymap.screenshot, app.keymap.screenshot_alt);
+    let is_shot = |k: &KeyInput| match *k {
+        KeyInput::Down(c, held) => Some(c) == shot && (held || !alt),
+        KeyInput::Up(c) => Some(c) == shot && !alt,
+        KeyInput::Text(_) => false,
+    };
+    let shot_pressed = keys.iter().any(|k| matches!(k, KeyInput::Down(..)) && is_shot(k));
+    let keys: Vec<KeyInput> = keys.into_iter().filter(|k| !is_shot(k)).collect();
     if shot_pressed {
         screenshot(app, cx);
     }
@@ -594,8 +601,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     for (i, input) in keys.iter().enumerate() {
         match *input {
             // The menu key takes the keyboard to the menu bar.
-            KeyInput::Down(code) if Some(code) == app.keymap.menu => menu::keys_to_bar(app, cx),
-            KeyInput::Down(code) => key_down(app, code, keys.get(i + 1)),
+            KeyInput::Down(code, _) if Some(code) == app.keymap.menu => menu::keys_to_bar(app, cx),
+            KeyInput::Down(code, _) => key_down(app, code, keys.get(i + 1)),
             KeyInput::Up(code) => key_up(app, code),
             // Read with the key that typed it.
             KeyInput::Text(_) => {}

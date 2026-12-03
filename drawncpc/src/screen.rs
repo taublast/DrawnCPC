@@ -8,7 +8,8 @@ use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 
 /// A key event for the CPC, in the order the host sent them.
 pub enum KeyInput {
-    Down(InputKey),
+    /// The key, and whether Alt was held.
+    Down(InputKey, bool),
     Up(InputKey),
     /// The character the key just pressed types on the PC's keyboard layout.
     Text(String),
@@ -61,7 +62,7 @@ impl Control for Screen {
             // Every key is the CPC's (the app has no shortcut), but Alt+F4: it closes the window.
             _ if event.key == "F4" && event.modifiers().alt => false,
             KeyKind::Down if !event.repeat => {
-                self.keys.push(KeyInput::Down(event.key));
+                self.keys.push(KeyInput::Down(event.key, event.modifiers().alt));
                 true
             }
             KeyKind::Up => {
