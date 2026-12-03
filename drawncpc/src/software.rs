@@ -949,6 +949,17 @@ fn shown_picture(app: &App, source: &str) -> String {
 fn fetch_pictures(app: &mut App, cx: &mut Cx) {
     while app.software.in_flight < PICTURES_AT_ONCE {
         let Some(url) = app.software.queue.pop_front() else { return };
+        // Cards recycled to another title (a fast scroll) no longer wait: a picture no card
+        // shows now is not downloaded, so the ones on screen are not held behind it.
+        let software = &mut app.software;
+        let bound = software.bound.borrow();
+        let waiting = software.waiting.entry(url.clone()).or_default();
+        waiting.retain(|image| bound.get(&ControlId::from(*image)) == Some(&url));
+        drop(bound);
+        if waiting.is_empty() {
+            software.waiting.remove(&url);
+            continue;
+        }
         app.software.in_flight += 1;
         let asked = url.clone();
         cx.fetch_bytes(&remote::via(&url), move |cx, bytes| {
@@ -2432,6 +2443,29 @@ mod tests {
         h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
         run_ms(&mut h, 100.0);
         assert!(h.ui.state.software.waiting.is_empty() && h.ui.state.software.in_flight == 0, "nothing fetched again");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_picture_no_card_shows_any_more_is_never_downloaded() {
+        let folder = std::env::temp_dir().join(format!("drawncpc-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut h = host(1100, 820);
+        h.ui.state.software.pictures_folder = Some(folder.clone());
+        open_software(&mut h);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
+        run_ms(&mut h, 100.0);
+        let url = "https://archive.org/services/img/Boulder_Dash_III_1986_Prism_Leisure";
+        let card = h.ui.state.software.waiting[url][0];
+        // A fast scroll queued a picture for this card, then recycled the card to its title now.
+        let stale = "https://archive.org/services/img/scrolled_past".to_owned();
+        h.ui.state.software.waiting.insert(stale.clone(), vec![card]);
+        h.ui.state.software.queue.push_back(stale.clone());
+        h.ui.asset(FIRST_LOAD + 4, std::fs::read("assets/app-icon.png").unwrap());
+        run_ms(&mut h, 100.0);
+        let software = &h.ui.state.software;
+        assert_eq!((software.in_flight, software.queue.len()), (0, 0), "the stale picture was downloaded");
+        assert!(!software.waiting.contains_key(&stale));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
