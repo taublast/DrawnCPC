@@ -497,7 +497,8 @@ impl MemRead for MemoryCpc6128 {
     }
 
     fn read_byte(&self, address: usize) -> u8 {
-        if self.extended_ram_config == 0 {
+        // The Gate Array's screen reads (forced) always see the base 64K.
+        if self.extended_ram_config == 0 || self.memory.ram_read_forced {
             return self.memory.read_byte(address);
         }
 
@@ -857,6 +858,17 @@ mod tests {
         assert_eq!(memory.read_byte(0x4000), 0xe3);
         assert_eq!(memory.read_byte(0x8000), 0xb2);
         assert_eq!(memory.read_byte(0xc000), 0xb3);
+    }
+
+    /// The Gate Array reads the screen from the base 64K whatever the CPU has paged in.
+    #[test]
+    fn the_screen_reads_base_ram_in_every_config() {
+        for config in 0..8 {
+            let mut memory = marked_memory(config);
+            memory.force_base_ram_read(true);
+            let read: Vec<u8> = [0x0000, 0x4000, 0x8000, 0xc000].iter().map(|a| memory.read_byte(*a)).collect();
+            assert_eq!(read, [0xb0, 0xb1, 0xb2, 0xb3], "config {config}");
+        }
     }
 }
 
