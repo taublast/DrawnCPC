@@ -24,7 +24,7 @@ pub struct TuneState {
 
 fn value_text(i: usize, value: f32) -> String {
     let k = &KNOBS[i];
-    if k.step < 1.0 { format!("{value:.2} {}", k.unit) } else { format!("{value:.0} {}", k.unit) }
+    if k.step < 1.0 { format!("{value:.1} {}", k.unit) } else { format!("{value:.0} {}", k.unit) }
 }
 
 /// Opens the panel under `anchor` (the Sound title, or the hamburger on a narrow window).
