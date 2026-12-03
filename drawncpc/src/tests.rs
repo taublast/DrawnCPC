@@ -779,6 +779,20 @@ fn blank_data_disk() -> Vec<u8> {
 }
 
 #[test]
+fn autostart_goes_back_to_home() {
+    let disk = crate::Disk { image: blank_data_disk(), path: std::env::temp_dir().join("drawncpc-home.dsk") };
+    let mut h = Headless::new(crate::ui(Some(disk), None, None), 1280, 800, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+    run_ms(&mut h, 500.0);
+    open_settings(&mut h, crate::settings::Section::default());
+    menu_line(&mut h, crate::menu::FILE_MENU, "Autostart");
+    run_ms(&mut h, 600.0);
+    assert_eq!(h.ui.state.tools.route, "", "Autostart left Settings open");
+}
+
+#[test]
 fn basic_saves_to_the_disk_and_the_file_keeps_it() {
     let folder = std::env::temp_dir().join(format!("drawncpc-save-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);

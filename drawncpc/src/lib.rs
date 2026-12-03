@@ -1214,13 +1214,16 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.typer.type_line(&line);
         }
         Action::OpenRecent(path) => open_recent(app, cx, path),
-        // Start disk resets the CPC first: the program starts as on a machine just switched on.
+        // Start disk resets the CPC first: the program starts as on a machine just switched on,
+        // shown on the Home screen.
         Action::StartDisk if app.tape_active() => {
+            cx.pop_to_root(app.shell);
             app.reset();
             app.typer.pause(BOOT_STEPS);
             start_tape(app);
         }
         Action::StartDisk => {
+            cx.pop_to_root(app.shell);
             app.reset();
             start_disk(app, cx, true);
         }
