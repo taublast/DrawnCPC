@@ -1007,8 +1007,16 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.typer.type_line(&line);
         }
         Action::OpenRecent(path) => open_recent(app, cx, path),
-        Action::StartDisk if app.tape_active() => start_tape(app),
-        Action::StartDisk => start_disk(app, cx, false),
+        // Start disk resets the CPC first: the program starts as on a machine just switched on.
+        Action::StartDisk if app.tape_active() => {
+            app.reset();
+            app.typer.pause(BOOT_STEPS);
+            start_tape(app);
+        }
+        Action::StartDisk => {
+            app.reset();
+            start_disk(app, cx, true);
+        }
         Action::RewindTape => app.driver.rewind_tape(),
         Action::EjectTape => {
             app.tape = None;
