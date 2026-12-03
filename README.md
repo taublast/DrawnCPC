@@ -40,8 +40,10 @@ DrawnCPC is my homage to Amstrad.
 | **Joystick on the keyboard** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings. |
 | **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
+| **Your language** | English, French, German, Italian, Portuguese and Spanish; System follows your computer. |
 | **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
+| **Screenshots** | Alt+S saves the CPC's screen as a PNG, without the window around it. |
 | **Debug tools** | Hard Pause, debugger with breakpoints, hex editor, disassembler, BASIC listing, chip views. |
 
 ## Specs
@@ -73,7 +75,11 @@ DrawnCPC is my homage to Amstrad.
 * **Saves to its disks.** SAVE, a game's high scores or a formatted disk go into the disk in drive A;
   on the desktop into its file, after a copy of the file as it was (`<name>.dsk.bak`). In the
   browser the disk keeps them for the visit. File → Save disk as… saves the disk in drive A as a
-  .dsk of your own, with everything written to it.
+  .dsk of your own, with everything written to it. In the browser, File → Recent keeps its disks
+  and tapes across visits.
+* **Screenshots.** Alt+S (or Commands → Screenshot) saves the CPC's screen as a PNG, without the
+  window around it. The desktop asks once for a folder and keeps it; the browser downloads each
+  picture. Settings → Screenshot puts it on any key and changes the folder.
 
 ### Find software
 
@@ -89,7 +95,7 @@ and the same title from several places grouped into one card:
 * index files you add by address.
 
 Play downloads the title, keeps it, puts it in drive A and starts it; Insert puts it in drive A
-without starting it. A ZIP of several disks offers
+without starting it. Save as… on a title's page saves its file as published. A ZIP of several disks offers
 each one; a ZIP of loose CPC files becomes a disk. On the desktop, lists and pictures are kept on
 disk, so the catalogue opens at once and updates in the background.
 
@@ -118,7 +124,10 @@ disk, so the catalogue opens at once and updates in the background.
   play and pause, previous and next, the tune's name, author and length. Tunes are played by Arnaud
   Carré's ST-Sound, built in.
 
-Settings keep the keys, the joystick, the CPC and the sound, on the desktop and in the browser.
+Settings → Language shows the app in English, French, German, Italian, Portuguese or Spanish;
+System follows the computer's or browser's language.
+
+Settings keep the keys, the joystick, the CPC, the sound and the language, on the desktop and in the browser.
 Help → How to use explains it all; Help → About gives the version and credits.
 
 ## Debug tools
