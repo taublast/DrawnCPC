@@ -1821,9 +1821,10 @@ fn play(app: &mut App, cx: &mut Cx) {
     let url = app.software.sources[s].resolve(&entry.download);
     app.software.busy = true;
     status(app, cx, "Downloading…");
-    #[cfg(target_os = "emscripten")]
+    // The tests serve the download through the engine's fetch.
+    #[cfg(any(target_os = "emscripten", test))]
     fetch_download(cx, remote::download_addresses(&url), entry, cached);
-    #[cfg(not(target_os = "emscripten"))]
+    #[cfg(not(any(target_os = "emscripten", test)))]
     {
         app.software.download = Some((remote::download_start(remote::download_addresses(&url)), entry, cached));
     }
@@ -1831,7 +1832,7 @@ fn play(app: &mut App, cx: &mut Cx) {
 
 /// The download from the first address that answers (the browser: a large ZIP is cut down to its
 /// CPC files by the helper).
-#[cfg(target_os = "emscripten")]
+#[cfg(any(target_os = "emscripten", test))]
 fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached: Option<PathBuf>) {
     let url = addresses.remove(0);
     cx.fetch_bytes(&remote::via_file(&url), move |cx, bytes| {
