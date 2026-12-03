@@ -18,16 +18,17 @@ pub struct Knob {
 }
 
 /// The settings, in the order of the sound: the motor first, then the head, then reading.
-pub const KNOBS: [Knob; 9] = [
+pub const KNOBS: [Knob; 10] = [
     Knob { name: "Motor pitch", unit: "Hz", min: 40.0, max: 250.0, step: 1.0, default: 110.0 },
-    Knob { name: "Motor hum", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 35.0 },
-    Knob { name: "Motor whine", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 12.0 },
-    Knob { name: "Spin-up", unit: "ms", min: 50.0, max: 1500.0, step: 10.0, default: 350.0 },
-    Knob { name: "Step tick", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 60.0 },
-    Knob { name: "Tick tone", unit: "Hz", min: 300.0, max: 5000.0, step: 10.0, default: 1100.0 },
+    Knob { name: "Motor hum", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 20.0 },
+    Knob { name: "Motor whine", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 6.0 },
+    Knob { name: "Spin-up", unit: "ms", min: 50.0, max: 1500.0, step: 10.0, default: 430.0 },
+    Knob { name: "Step tick", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 40.0 },
+    Knob { name: "Tick tone", unit: "Hz", min: 300.0, max: 5000.0, step: 10.0, default: 350.0 },
+    Knob { name: "Tick brass", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 55.0 },
     Knob { name: "Tick length", unit: "ms", min: 1.0, max: 30.0, step: 0.5, default: 20.0 },
     Knob { name: "Step rate", unit: "ms", min: 2.0, max: 30.0, step: 1.0, default: 12.0 },
-    Knob { name: "Read rustle", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 15.0 },
+    Knob { name: "Read rustle", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 6.0 },
 ];
 
 const PITCH: usize = 0;
@@ -36,9 +37,10 @@ const WHINE: usize = 2;
 const SPIN_UP: usize = 3;
 const TICK: usize = 4;
 const TICK_TONE: usize = 5;
-const TICK_LENGTH: usize = 6;
-const STEP_RATE: usize = 7;
-const RUSTLE: usize = 8;
+const TICK_BRASS: usize = 6;
+const TICK_LENGTH: usize = 7;
+const STEP_RATE: usize = 8;
+const RUSTLE: usize = 9;
 
 /// What the drive does and how it sounds, shared between the frame loop and the audio thread.
 pub struct DriveState {
@@ -112,6 +114,8 @@ pub struct DriveSynth {
     tick_phase: f32,
     /// The step's low thump under the tick.
     thump_phase: f32,
+    /// The brass note's attack, 0 .. 1.
+    brass_attack: f32,
     rustle: f32,
     rustle_low: f32,
     rustle_band: f32,
@@ -133,6 +137,7 @@ impl DriveSynth {
             tick_env: 0.0,
             tick_phase: 0.0,
             thump_phase: 0.0,
+            brass_attack: 0.0,
             rustle: 0.0,
             rustle_low: 0.0,
             rustle_band: 0.0,
@@ -154,6 +159,11 @@ impl DriveSynth {
         let (pitch, hum, whine, spin_up) = (k(PITCH), k(HUM) / 100.0, k(WHINE) / 100.0, k(SPIN_UP) / 1000.0);
         let (tick, tick_tone, tick_length) = (k(TICK) / 100.0, k(TICK_TONE), k(TICK_LENGTH) / 1000.0);
         let (step_rate, rustle_level) = (k(STEP_RATE) / 1000.0, k(RUSTLE) / 100.0);
+        let brass = k(TICK_BRASS) / 100.0;
+        // Brass harmonics stay under half the sample rate (no aliasing on high tones).
+        let harmonics = ((self.rate * 0.5 / tick_tone) as usize).clamp(1, 8);
+        // About 3 ms to blow the note up.
+        let brass_rise = 1.0 / (self.rate * 0.003);
         let motor_on = s.motor_on.load(Relaxed);
         let reading = s.reading.load(Relaxed);
         self.pending_steps += s.steps.swap(0, Relaxed);
@@ -184,11 +194,27 @@ impl DriveSynth {
                 self.tick_env = 1.0;
                 self.tick_phase = 0.0;
                 self.thump_phase = 0.0;
+                self.brass_attack = 0.0;
             }
             self.tick_phase = (self.tick_phase + tick_tone * dt).fract();
             self.thump_phase = (self.thump_phase + 245.0 * dt).fract();
             // A tone, a 245 Hz thump and noise; 0.31 keeps the peak of the plain tick.
             let click = self.tick_env * ((TAU * self.tick_phase).sin() * 0.7 + (TAU * self.thump_phase).sin() * 0.7 + white * 2.5) * 0.31;
+            // A brass note at the tick tone on top: its harmonics fall off as 1/n, and the upper
+            // ones fade first as the note dies, as a trumpet's do.
+            let mut horn = 0.0;
+            if brass > 0.0 && self.tick_env > 1e-4 {
+                self.brass_attack = (self.brass_attack + brass_rise).min(1.0);
+                let env = self.tick_env * self.brass_attack;
+                let fade = env.sqrt();
+                let mut weight = 1.0;
+                for n in 1..=harmonics {
+                    let n = n as f32;
+                    horn += weight / n * (TAU * n * self.tick_phase).sin();
+                    weight *= fade;
+                }
+                horn *= env * 0.5;
+            }
             self.tick_env *= tick_decay;
 
             // Reading: a soft band of noise while the controller works.
@@ -197,7 +223,7 @@ impl DriveSynth {
             self.rustle_band += ((white - self.rustle_low) - self.rustle_band) * 0.25;
             let read = self.rustle * rustle_level * self.rustle_band * 0.485;
 
-            *out = motor + tick * click + read;
+            *out = motor + tick * (click + brass * horn) + read;
         }
     }
 }

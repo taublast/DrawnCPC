@@ -187,7 +187,7 @@ pub struct App {
     disk_dialog: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     /// Where the disk last put in drive A is noted, to put it back at the next start.
     last_disk_file: Option<PathBuf>,
-    /// The tuning panel's Play test: milliseconds since it started.
+    /// The tuning panel's drive test: milliseconds into its three-second round.
     drive_test: Option<f32>,
     /// Emulated time since the disk in drive A was last checked for writes (`keep_written_disk`).
     disk_check_us: f64,
@@ -969,7 +969,8 @@ fn key_up(app: &mut App, code: InputKey) {
     }
 }
 
-/// What the drive does goes to its sound; the tuning panel's Play test stands in for three seconds.
+/// What the drive does goes to its sound; the tuning panel's test stands in, round after round
+/// while the panel is open.
 fn report_drive(app: &mut App, active: bool) {
     let motor = app.driver.disk_motor_on();
     let steps = app.driver.take_head_steps();
@@ -979,7 +980,11 @@ fn report_drive(app: &mut App, active: bool) {
             // A seek out over 40 tracks, reading, a seek back.
             let steps = if ms == 300.0 || ms == 1600.0 { 40 } else { 0 };
             app.sound.drive.report(true, (700.0..1500.0).contains(&ms), steps);
-            app.drive_test = (ms < 3000.0).then_some(ms);
+            app.drive_test = if ms < 3000.0 {
+                Some(ms)
+            } else {
+                app.tune.popup.is_some().then_some(0.0)
+            };
         }
         None => app.sound.drive.report(motor, active, steps),
     }

@@ -1,6 +1,6 @@
-//! The drive sound's tuning panel: a slider per setting with its value, a test that runs the
-//! motor and seeks across the disk without one, defaults, and Done. Changes are heard at once
-//! and kept when the panel closes.
+//! The drive sound's tuning panel: a slider per setting with its value, defaults, and Done. While
+//! it is open the drive plays a test over and over (the motor, seeks across the disk, reading), so
+//! changes are heard at once; they are kept when the panel closes.
 
 use drawnui::prelude::*;
 
@@ -82,12 +82,9 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
         .accessibility_modal(true)
         .children(SkiaStack::new().spacing(10).fill_x().children((
             SkiaLabel::new("Drive sound").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
-            SkiaLabel::new("Tune it by ear: Play test runs the motor and seeks across the disk.").font_size(12).text_color(Color::new(MUTED)).fill_x(),
+            SkiaLabel::new("Tune it by ear: while this panel is open the drive seeks and reads over and over.").font_size(12).text_color(Color::new(MUTED)).fill_x(),
             SkiaStack::new().spacing(6).fill_x().children(rows),
             SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).margin((0, 6, 0, 0)).children((
-                button("Play test", "Runs the drive for three seconds: motor, a seek out and back, reading", |app: &mut App, _cx| {
-                    app.drive_test = Some(0.0);
-                }),
                 button("Defaults", "Puts every setting back to its starting value", |app: &mut App, cx| defaults(app, cx)),
                 button("Done", "Closes the panel and keeps the settings", |app: &mut App, cx| {
                     if let Some(popup) = app.tune.popup {
@@ -99,6 +96,7 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
     (app.tune.values, app.tune.sliders) = (values, sliders);
     // The keys leave the CPC while the panel is open (Escape closes it, Tab moves in it).
     cx.focus(None::<ControlId>);
+    app.drive_test = Some(0.0);
     app.tune.popup = Some(cx.open_popup_window(panel, anchor, PopupWindowOptions { cpu: true, ..Default::default() }));
 }
 
@@ -134,6 +132,7 @@ fn button(text: &str, hint: &str, run: impl Fn(&mut App, &mut Cx) + 'static) -> 
 pub fn popup_closed(app: &mut App, id: PopupId, cx: &mut Cx) {
     if app.tune.popup == Some(id) {
         app.tune.popup = None;
+        app.drive_test = None;
         app.sound.save();
         cx.focus(Some(app.screen));
     }
