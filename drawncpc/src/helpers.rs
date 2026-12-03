@@ -101,7 +101,8 @@ pub fn run(app: &mut App, cx: &mut Cx, helper: &'static Helper, disk: Disk) {
         return;
     }
     toast(app, cx, &trf("Downloading **{name}** to play this disk…", &[("name", helper.name)]), 4000.0);
-    cx.fetch_bytes(helper.zip, move |cx, bytes| {
+    // In the browser through the CORS helper, as every title's download.
+    cx.fetch_bytes(&crate::remote::via_file(helper.zip), move |cx, bytes| {
         cx.postpone_before_draw(move |app: &mut App, cx| {
             let image = crate::software::disks_from(&bytes, None).ok().and_then(|disks| disks.into_iter().find(|(n, _)| n.eq_ignore_ascii_case(helper.disk)).map(|(_, i)| i));
             let Some(image) = image else {
