@@ -24,8 +24,8 @@ pub const KNOBS: [Knob; 9] = [
     Knob { name: "Motor whine", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 12.0 },
     Knob { name: "Spin-up", unit: "ms", min: 50.0, max: 1500.0, step: 10.0, default: 350.0 },
     Knob { name: "Step tick", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 60.0 },
-    Knob { name: "Tick tone", unit: "Hz", min: 300.0, max: 5000.0, step: 10.0, default: 1800.0 },
-    Knob { name: "Tick length", unit: "ms", min: 1.0, max: 30.0, step: 0.5, default: 4.0 },
+    Knob { name: "Tick tone", unit: "Hz", min: 300.0, max: 5000.0, step: 10.0, default: 1100.0 },
+    Knob { name: "Tick length", unit: "ms", min: 1.0, max: 30.0, step: 0.5, default: 20.0 },
     Knob { name: "Step rate", unit: "ms", min: 2.0, max: 30.0, step: 1.0, default: 12.0 },
     Knob { name: "Read rustle", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 15.0 },
 ];
@@ -110,6 +110,8 @@ pub struct DriveSynth {
     until_next_step: f32,
     tick_env: f32,
     tick_phase: f32,
+    /// The step's low thump under the tick.
+    thump_phase: f32,
     rustle: f32,
     rustle_low: f32,
     rustle_band: f32,
@@ -130,6 +132,7 @@ impl DriveSynth {
             until_next_step: 0.0,
             tick_env: 0.0,
             tick_phase: 0.0,
+            thump_phase: 0.0,
             rustle: 0.0,
             rustle_low: 0.0,
             rustle_band: 0.0,
@@ -180,9 +183,12 @@ impl DriveSynth {
                 self.until_next_step = step_rate * self.rate;
                 self.tick_env = 1.0;
                 self.tick_phase = 0.0;
+                self.thump_phase = 0.0;
             }
             self.tick_phase = (self.tick_phase + tick_tone * dt).fract();
-            let click = self.tick_env * ((TAU * self.tick_phase).sin() * 0.7 + white * 0.5);
+            self.thump_phase = (self.thump_phase + 245.0 * dt).fract();
+            // A tone, a 245 Hz thump and noise; 0.31 keeps the peak of the plain tick.
+            let click = self.tick_env * ((TAU * self.tick_phase).sin() * 0.7 + (TAU * self.thump_phase).sin() * 0.7 + white * 2.5) * 0.31;
             self.tick_env *= tick_decay;
 
             // Reading: a soft band of noise while the controller works.
