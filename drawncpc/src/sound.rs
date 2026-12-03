@@ -14,7 +14,7 @@ use crate::ym::Tune;
 const CHIP_VOLUME: f32 = 0.6;
 
 /// The drive sound's volume until the user moves its slider, in %.
-const DRIVE_VOLUME: f32 = 20.0;
+const DRIVE_VOLUME: f32 = 10.0;
 
 pub struct Sound {
     audio: Option<Audio>,
