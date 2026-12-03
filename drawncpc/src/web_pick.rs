@@ -19,10 +19,19 @@ const ACCEPT: &str = ".dsk,.cdt,.tzx,.zip";
 pub fn open() {
     // Runs inside the module's scope: `_drawncpc_alloc`, `_drawncpc_file_picked` and `HEAPU8` are
     // its exports and memory view (read again after the allocation, which may grow the memory).
+    // iOS greys out files whose type it does not know (.dsk, .cdt, .tzx), so an iPhone or iPad
+    // gets no filter; the file's content says what it is. iOS also never reports the pick of an
+    // input that is not in the page: the input sits in the page until it has the file.
     let script = format!(
-        "(() => {{ const input = document.createElement('input'); input.type = 'file'; input.accept = '{ACCEPT}';
+        "(() => {{ const input = document.createElement('input'); input.type = 'file';
+          const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          if (!ios) input.accept = '{ACCEPT}';
+          input.style.cssText = 'position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';
+          document.querySelectorAll('input[data-drawncpc-pick]').forEach((old) => old.remove());
+          input.dataset.drawncpcPick = '1'; document.body.appendChild(input);
+          input.oncancel = () => input.remove();
           input.onchange = async () => {{
-            const file = input.files && input.files[0]; if (!file) return;
+            const file = input.files && input.files[0]; input.remove(); if (!file) return;
             const bytes = new Uint8Array(await file.arrayBuffer());
             const name = new TextEncoder().encode(file.name);
             const at = _drawncpc_alloc(bytes.length); HEAPU8.set(bytes, at);
