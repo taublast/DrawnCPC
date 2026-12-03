@@ -3,6 +3,7 @@
 //! holding them all. Mouse, keyboard (Alt alone
 //! or F10 onto the bar, Alt + a first letter, arrows, Enter, Escape) and screen readers.
 
+use crate::i18n::{n_, tr};
 use drawnui::Detached;
 use drawnui::prelude::*;
 
@@ -25,6 +26,7 @@ pub const NARROW: f32 = 640.0;
 pub enum Action {
     InsertDisk,
     Reset,
+    Screenshot,
     #[cfg(not(target_os = "emscripten"))]
     Exit,
     /// Types the line into the CPC, then Enter.
@@ -79,6 +81,7 @@ const ROW: f32 = 32.0;
 const HEADER: f32 = 24.0;
 const PANEL_PADDING: f32 = 4.0;
 const PANEL_WIDTH: f32 = 260.0;
+const PANEL_MAX_WIDTH: f32 = 480.0;
 
 /// What a line that acts does: runs its action, or opens its submenu (the entry's index).
 #[derive(Clone)]
@@ -91,9 +94,32 @@ fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
     Entry::Line { text: text.to_owned(), shortcut, action: Some(action), checked: None }
 }
 
-/// The titles of the bar and the letter that opens each once the keyboard is on the bar (F10): the
-/// software first, then what is typed into the CPC, the monitor, and Help last (as desktop apps do).
-const TITLES: [(&str, &str); 4] = [("File", "KeyF"), ("Commands", "KeyC"), ("Debug", "KeyD"), ("Help", "KeyH")];
+/// The titles of the bar: the software first, then what is typed into the CPC, the monitor, and
+/// Help last (as desktop apps do).
+const TITLES: [&str; 4] = [n_("File"), n_("Commands"), n_("Debug"), n_("Help")];
+
+/// Title `index` in the current language.
+fn title_text(index: usize) -> &'static str {
+    tr(TITLES[index])
+}
+
+/// The key that opens title `index` once the keyboard is on the bar (F10): its first letter, or
+/// its next letter no title before it has (each language has its own titles).
+pub(crate) fn title_key(index: usize) -> String {
+    format!("Key{}", title_letter(index).1.to_ascii_uppercase())
+}
+
+/// Where title `index`'s access letter sits in its text (a byte index) and the letter: the first
+/// ASCII letter no title before it took, so every language gets one letter per title.
+fn title_letter(index: usize) -> (usize, char) {
+    let mut taken: Vec<char> = Vec::new();
+    let mut found = (0, '?');
+    for i in 0..=index {
+        found = title_text(i).char_indices().find(|(_, c)| c.is_ascii_alphabetic() && !taken.contains(&c.to_ascii_uppercase())).unwrap_or((0, '?'));
+        taken.push(found.1.to_ascii_uppercase());
+    }
+    found
+}
 pub const FILE_MENU: usize = 0;
 pub const COMMANDS_MENU: usize = 1;
 pub const DEBUG_MENU: usize = 2;
@@ -106,23 +132,23 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
     match index {
         // Find software, or a disk or tape of one's own; start it; then the last ones put in.
         FILE_MENU => {
-            let mut file = vec![line("From Internet…", "", Action::Software)];
-            file.push(line("Insert disk or tape…", "", Action::InsertDisk));
+            let mut file = vec![line(tr("From Internet…"), "", Action::Software)];
+            file.push(line(tr("Insert disk or tape…"), "", Action::InsertDisk));
             let save = app.has_disk().then_some(Action::SaveDisk);
-            file.push(Entry::Line { text: "Save disk as…".into(), shortcut: "", action: save, checked: None });
+            file.push(Entry::Line { text: tr("Save disk as…").into(), shortcut: "", action: save, checked: None });
             // Autostart: what was put in last, the disk in drive A or the tape in the deck.
             let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
-            file.push(Entry::Line { text: "Autostart".into(), shortcut: "", action: start, checked: None });
+            file.push(Entry::Line { text: tr("Autostart").into(), shortcut: "", action: start, checked: None });
             if app.has_tape() {
-                file.extend([line("Rewind tape", "", Action::RewindTape), line("Eject tape", "", Action::EjectTape)]);
+                file.extend([line(tr("Rewind tape"), "", Action::RewindTape), line(tr("Eject tape"), "", Action::EjectTape)]);
             }
             // The disks and tapes put in last (none yet: the line keeps its "›" and opens nothing).
             let recent: Vec<Entry> = app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))).collect();
             file.push(Entry::Separator);
-            file.push(Entry::Sub { text: "Recent".into(), entries: recent, empty: "No disks or tapes yet" });
-            file.extend([Entry::Separator, line("Settings…", "", Action::Settings)]);
+            file.push(Entry::Sub { text: tr("Recent").into(), entries: recent, empty: tr("No disks or tapes yet") });
+            file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings)]);
             #[cfg(not(target_os = "emscripten"))]
-            file.extend([Entry::Separator, line("Exit", "", Action::Exit)]);
+            file.extend([Entry::Separator, line(tr("Exit"), "", Action::Exit)]);
             file
         }
         // Reset first (a fresh machine) and the joystick switch (how the arrows reach the CPC);
@@ -130,38 +156,39 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         // read, clear); then the lines typed last.
         COMMANDS_MENU => {
             let mut macros = vec![
-                line("Reset", "", Action::Reset),
-                Entry::Line { text: "Joystick".into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+                line(tr("Reset"), "", Action::Reset),
+                line(tr("Screenshot"), "", Action::Screenshot),
+                Entry::Line { text: tr("Joystick").into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
                 Entry::Separator,
             ];
             macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
             if !app.recent.items.is_empty() {
                 macros.push(Entry::Separator);
-                macros.push(Entry::Header("Typed lately"));
+                macros.push(Entry::Header(tr("Typed lately")));
                 macros.extend(app.recent.items.iter().map(|item| line(item, "", Action::Type(item.clone()))));
-                macros.push(line("Clear typed lines", "", Action::ClearRecent));
+                macros.push(line(tr("Clear typed lines"), "", Action::ClearRecent));
             }
             macros
         }
         // Stop and step the CPC first; then the debugger, the memory, the code in it and the
         // program; the chips last (emulator and demo work).
         DEBUG_MENU => vec![
-            Entry::Line { text: "Hard Pause".into(), shortcut: "", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
+            Entry::Line { text: tr("Hard Pause").into(), shortcut: "", action: Some(Action::ToggleFreeze), checked: Some(app.tools.frozen) },
             Entry::Separator,
-            line("Step into", "", Action::StepInto),
-            line("Step over", "", Action::StepOver),
-            line("Step out", "", Action::StepOut),
+            line(tr("Step into"), "", Action::StepInto),
+            line(tr("Step over"), "", Action::StepOver),
+            line(tr("Step out"), "", Action::StepOut),
             Entry::Separator,
-            line("Debugger…", "", Action::Debugger),
-            line("Hex editor…", "", Action::HexEditor),
-            line("Disassemble…", "", Action::Disassemble),
-            line("Listing…", "", Action::Listing),
+            line(tr("Debugger…"), "", Action::Debugger),
+            line(tr("Hex editor…"), "", Action::HexEditor),
+            line(tr("Disassemble…"), "", Action::Disassemble),
+            line(tr("Listing…"), "", Action::Listing),
             Entry::Separator,
-            line("CRTC…", "", Action::Crtc),
-            line("Gate Array…", "", Action::GateArray),
-            line("Disk controller…", "", Action::Fdc),
+            line(tr("CRTC…"), "", Action::Crtc),
+            line(tr("Gate Array…"), "", Action::GateArray),
+            line(tr("Disk controller…"), "", Action::Fdc),
         ],
-        HELP_MENU => vec![line("How to use", "", Action::Help), line("About", "", Action::About)],
+        HELP_MENU => vec![line(tr("How to use"), "", Action::Help), line(tr("About"), "", Action::About)],
         _ => Vec::new(),
     }
 }
@@ -171,7 +198,8 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
 fn drawer_entries(app: &App) -> (Vec<Entry>, [usize; TITLES.len()]) {
     let mut all = Vec::new();
     let mut sections = [0; TITLES.len()];
-    for (index, (title, _)) in TITLES.iter().enumerate() {
+    for index in 0..TITLES.len() {
+        let title = title_text(index);
         if index > 0 {
             all.push(Entry::Separator);
         }
@@ -319,7 +347,7 @@ pub fn titles(app: &mut App) -> Build<SkiaLayout> {
         .spacing(2)
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::MENU_BAR)
-        .accessibility_label("Menu bar")
+        .accessibility_label(tr("Menu bar"))
         .assign(&mut app.menu.bar)
         .children((0..TITLES.len()).map(|i| title(i, &mut app.menu.titles[i])).collect::<Vec<_>>())
 }
@@ -337,8 +365,8 @@ pub fn hamburger(app: &mut App) -> Build<SkiaShape> {
         .is_visible(false)
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Menu")
-        .tooltip("Menu")
+        .accessibility_label(tr("Menu"))
+        .tooltip(tr("Menu"))
         .observe(|me, app: &App| {
             let open = app.menu.open == Some(HAMBURGER);
             me.set_background_color(match () {
@@ -403,7 +431,7 @@ pub fn set_narrow(app: &mut App, cx: &mut Cx, narrow: bool) {
 /// A title of the bar: a click opens its menu; while one is open, the mouse over another title
 /// opens that one. Its first letter is underlined (Alt + it opens the menu).
 fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
-    let text = TITLES[index].0;
+    let text = title_text(index);
     SkiaShape::new()
         .corner_radius(6)
         .padding((12, 6))
@@ -457,7 +485,12 @@ fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
                 .font_size(14)
                 .text_color(Color::new(TEXT))
                 .accessibility_role(Aria::PRESENTATION)
-                .spans((TextSpan::new(&text[..1]).underline(true), TextSpan::new(&text[1..]))),
+                .spans({
+                    // The access letter underlined, wherever it sits in the title.
+                    let (at, letter) = title_letter(index);
+                    let end = at + letter.len_utf8().min(text.len() - at);
+                    (TextSpan::new(&text[..at]), TextSpan::new(&text[at..end]).underline(true), TextSpan::new(&text[end..]))
+                }),
         )
 }
 
@@ -470,7 +503,7 @@ fn open_menu(app: &mut App, cx: &mut Cx, index: usize, keyboard: bool) {
         open_drawer(app, cx, keyboard.then_some(0));
         return;
     }
-    let (entries, label, anchor) = (entries(app, index), TITLES[index].0, app.menu.titles[index]);
+    let (entries, label, anchor) = (entries(app, index), title_text(index), app.menu.titles[index]);
     close_sub(app, cx);
     let (content, items, marks) = panel(&entries, label, 0);
     app.menu.marks = marks;
@@ -524,7 +557,7 @@ pub fn drawer_layer(app: &mut App) -> Build<SkiaLayout> {
                         .stroke_color(Color::new(EDGE))
                         .stroke_width(1)
                         .accessibility_role(Aria::MENU)
-                        .accessibility_label("Menu")
+                        .accessibility_label(tr("Menu"))
                         .keyboard_wrap(true)
                         .consume_gestures(|_me, app: &mut App, _cx, g| note_pointer(app, g))
                         // Its empty space closes it; the lines take their own taps first.
@@ -614,7 +647,7 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
         .background_color(Color::new(PANEL))
         .stroke_color(Color::new(EDGE))
         .stroke_width(1)
-        .width_request(PANEL_WIDTH)
+        .width_request(panel_width(entries))
         .padding((0.0, PANEL_PADDING))
         .accessibility_role(Aria::MENU)
         .accessibility_label(label)
@@ -623,6 +656,24 @@ fn panel(entries: &[Entry], label: &str, level: u8) -> (Build<SkiaShape>, Vec<Ha
         // Taller than the window: the popup is cut to the window and its lines scroll.
         .children(SkiaScroll::new().content(SkiaStack::new().spacing(0).children(lines)));
     (content, items, marks)
+}
+
+/// A menu as wide as its longest line (other languages run longer than English), at least
+/// `PANEL_WIDTH`.
+// ponytail: estimated from the character count (Cx has no font to measure with); widen
+// AVERAGE_CHAR if a language's lines come out cut.
+fn panel_width(entries: &[Entry]) -> f32 {
+    const AVERAGE_CHAR: f32 = 7.6;
+    let longest = entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Line { text, shortcut, checked, .. } => text.chars().count() + shortcut.chars().count() + if checked.is_some() { 6 } else { 0 },
+            Entry::Sub { text, .. } => text.chars().count(),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0);
+    (longest as f32 * AVERAGE_CHAR + 24.0 + 56.0).clamp(PANEL_WIDTH, PANEL_MAX_WIDTH)
 }
 
 /// The lines of `entries`: the controls, the handles of the lines that act, and of the marks
@@ -765,8 +816,8 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
     let opens = mark.is_some();
     let right = match (checked, shortcut) {
         _ if opens => "›".to_owned(),
-        (Some(on), "") => (if on { "On" } else { "Off" }).to_owned(),
-        (Some(on), key) => format!("{}  ·  {key}", if on { "On" } else { "Off" }),
+        (Some(on), "") => (if on { tr("On") } else { tr("Off") }).to_owned(),
+        (Some(on), key) => format!("{}  ·  {key}", if on { tr("On") } else { tr("Off") }),
         (None, key) => key.to_owned(),
     };
     SkiaShape::new()
@@ -967,7 +1018,7 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
         .padding((12, 7))
         .accessibility_role(Aria::MENU_ITEM)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Copy")
+        .accessibility_label(tr("Copy"))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(HIGHLIGHT) } else { Color::TRANSPARENT }))
         .on_tapped(move |_me, app: &mut App, cx| {
             let page = cx.selected_text();
@@ -978,7 +1029,7 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
             }
         })
         .children((
-            SkiaLabel::new("Copy").font_size(14).text_color(Color::new(TEXT)).max_lines(1).accessibility_role(Aria::PRESENTATION),
+            SkiaLabel::new(tr("Copy")).font_size(14).text_color(Color::new(TEXT)).max_lines(1).accessibility_role(Aria::PRESENTATION),
             SkiaLabel::new("Ctrl+C").font_size(13).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::End).accessibility_role(Aria::PRESENTATION),
         ))
         .assign(&mut copy);
@@ -989,7 +1040,7 @@ pub fn open_copy_menu(app: &mut App, cx: &mut Cx, menu: &ContextMenu, label: Con
         .width_request(180)
         .padding((0, 4))
         .accessibility_role(Aria::MENU)
-        .accessibility_label("Text")
+        .accessibility_label(tr("Text"))
         .children(SkiaStack::new().spacing(0).children((line,)));
     app.menu.text_popup = Some(cx.open_popup_window(panel, menu.location, menu_window()));
     app.menu.text_copy = copy;
@@ -1032,7 +1083,7 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
     let open = app.menu.open.filter(|&o| o == HAMBURGER || app.menu.popup.is_some_and(|p| cx.is_popup_window_open(p)));
     // On the bar, a title's letter opens its menu (on a narrow window, the drawer on that menu).
     if (open.is_some() || app.menu.bar_title.is_some())
-        && let Some(index) = TITLES.iter().position(|(_, letter)| *letter == event.key)
+        && let Some(index) = (0..TITLES.len()).position(|i| title_key(i) == event.key)
     {
         enter_bar(app, cx);
         if app.menu.narrow == Some(true) {

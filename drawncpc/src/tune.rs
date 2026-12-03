@@ -2,6 +2,7 @@
 //! it is open the drive plays a test over and over (the motor, seeks across the disk, reading), so
 //! changes are heard at once; they are kept when the panel closes.
 
+use crate::i18n::tr;
 use drawnui::prelude::*;
 
 use crate::App;
@@ -41,7 +42,7 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
             let (mut value_handle, mut slider_handle) = (Handle::default(), Handle::default());
             let row = SkiaStack::new().spacing(0).fill_x().children((
                 SkiaLayer::new().fill_x().children((
-                    SkiaLabel::new(k.name).font_size(13).text_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION),
+                    SkiaLabel::new(tr(k.name)).font_size(13).text_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION),
                     SkiaLabel::new(value_text(i, value))
                         .font_size(13)
                         .text_color(Color::new(MUTED))
@@ -56,7 +57,7 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
                     .end(value)
                     .fill_x()
                     .track_selected_color(Color::new(ACCENT))
-                    .accessibility_label(k.name)
+                    .accessibility_label(tr(k.name))
                     .on_end_changed(move |_me, app: &mut App, cx, value| {
                         app.sound.drive.set_knob(i, value);
                         if let Some(mut label) = cx.get_mut(app.tune.values[i]) {
@@ -78,15 +79,15 @@ pub fn open(app: &mut App, cx: &mut Cx, anchor: ControlId) {
         .width_request(360)
         .padding((18, 14))
         .accessibility_role(Aria::DIALOG)
-        .accessibility_label("Drive sound")
+        .accessibility_label(tr("Drive sound"))
         .accessibility_modal(true)
         .children(SkiaStack::new().spacing(10).fill_x().children((
-            SkiaLabel::new("Drive sound").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
-            SkiaLabel::new("Tune it by ear: while this panel is open the drive seeks and reads over and over.").font_size(12).text_color(Color::new(MUTED)).fill_x(),
+            SkiaLabel::new(tr("Drive sound")).font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
+            SkiaLabel::new(tr("Tune it by ear: while this panel is open the drive seeks and reads over and over.")).font_size(12).text_color(Color::new(MUTED)).fill_x(),
             SkiaStack::new().spacing(6).fill_x().children(rows),
             SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).margin((0, 6, 0, 0)).children((
-                button("Defaults", "Puts every setting back to its starting value", |app: &mut App, cx| defaults(app, cx)),
-                button("Done", "Closes the panel and keeps the settings", |app: &mut App, cx| {
+                button(tr("Defaults"), tr("Puts every setting back to its starting value"), |app: &mut App, cx| defaults(app, cx)),
+                button(tr("Done"), tr("Closes the panel and keeps the settings"), |app: &mut App, cx| {
                     if let Some(popup) = app.tune.popup {
                         cx.close_popup_window(popup);
                     }

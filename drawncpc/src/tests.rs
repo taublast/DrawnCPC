@@ -84,8 +84,8 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    // Reset, Joystick, then Cat, Run, |cpm, List, Cls.
-    let cls = h.ui.state.menu.items[6];
+    // Reset, Screenshot, Joystick, then Cat, Run, |cpm, List, Cls.
+    let cls = h.ui.state.menu.items[7];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -104,9 +104,9 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
     let recent = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, recent);
     shot(&mut h, "recent");
-    // Reset, Joystick, the five macros, the typed line, then Clear typed lines.
-    assert_eq!(h.ui.state.menu.items.len(), 9);
-    let line = h.ui.state.menu.items[7];
+    // Reset, Screenshot, Joystick, the five macros, the typed line, then Clear typed lines.
+    assert_eq!(h.ui.state.menu.items.len(), 10);
+    let line = h.ui.state.menu.items[8];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
     assert!(h.ui.state.typer.is_idle(), "the recent line was not typed");
@@ -122,17 +122,17 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Joystick, Cat, Run, |cpm, List, Cls.
-    for _ in 0..6 {
+    // Commands' lines: Reset, Screenshot, Joystick, Cat, Run, |cpm, List, Cls.
+    for _ in 0..7 {
         key(&mut h, "ArrowDown");
     }
-    assert_eq!(h.ui.state.menu.highlighted, Some(6));
+    assert_eq!(h.ui.state.menu.highlighted, Some(7));
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
     assert!(yellow(&mut h) < before / 10, "Cls from the keyboard did not clear the screen");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
-    // The app's only key is the menu bar's (F10): F1 to F9 are the CPC's f1 to f9, Alt is COPY.
+    // The app's keys are the menu bar's (F10) and the screenshot's (F12): F1 to F9 are the CPC's f1 to f9, Alt is COPY.
     key(&mut h, "AltLeft");
     assert_eq!((h.ui.state.menu.open, h.ui.state.menu.bar_title), (None, None), "Alt opened the menus");
     for code in ["F1", "F2", "F5", "F8", "F9"] {
@@ -1081,4 +1081,37 @@ fn commands_joystick_switches_the_joystick_off_and_on() {
     assert_eq!(h.ui.state.joystick.map("ArrowLeft"), None, "the arrows still move the joystick");
     menu_line(&mut h, crate::menu::COMMANDS_MENU, "Joystick");
     assert!(h.ui.state.joystick.on, "Commands > Joystick did not switch it back on");
+}
+
+/// Settings > Language > Deutsch: the window is built again in German and Settings stays open.
+#[test]
+fn the_language_switch_rebuilds_the_window_on_settings() {
+    let mut h = host(1280, 800);
+    h.ui.set_accessibility_enabled(true);
+    open_settings(&mut h, crate::settings::Section::Language);
+    run_ms(&mut h, 1200.0);
+    let deutsch = h.ui.accessibility_nodes().iter().find(|n| n.label == "Deutsch").map(|n| n.id).unwrap_or_else(|| panic!("no Deutsch button: {:?}", h.ui.accessibility_nodes().iter().map(|n| &n.label).collect::<Vec<_>>()));
+    h.ui.accessibility_activate(deutsch);
+    run_ms(&mut h, 1500.0);
+    shot(&mut h, "deutsch");
+    let german = (h.ui.state.language, crate::i18n::current(), h.ui.state.tools.route.clone());
+    let labels: Vec<String> = h.ui.accessibility_nodes().iter().map(|n| n.label.clone()).collect();
+    crate::i18n::set("en");
+    assert_eq!(german, ("de", "de", "settings".to_owned()), "the language or the open screen is wrong");
+    assert!(labels.iter().any(|l| l == "Sprache von DrawnCPC"), "the window does not speak German: {labels:?}");
+    assert!(labels.iter().any(|l| l == "Einstellungen"), "Settings is not open: {labels:?}");
+}
+
+/// Every language gives each menu title its own access letter (Alt + letter, F10 + letter).
+#[test]
+fn each_language_has_one_letter_per_menu() {
+    for (code, _) in crate::i18n::LANGUAGES {
+        crate::i18n::set(code);
+        let keys: Vec<String> = (0..4).map(crate::menu::title_key).collect();
+        let mut unique = keys.clone();
+        unique.sort();
+        unique.dedup();
+        assert!(unique.len() == 4 && !keys.iter().any(|k| k.ends_with('?')), "{code}: {keys:?}");
+    }
+    crate::i18n::set("en");
 }

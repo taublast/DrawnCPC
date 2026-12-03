@@ -3,6 +3,7 @@
 //! program in memory, a protected one too. Each tool is a screen of the app's shell, under the top bar: it
 //! stays while the window is in the background, and the menus keep working over it.
 
+use crate::i18n::{n_, tr, trf};
 use drawnui::Detached;
 use drawnui::prelude::*;
 
@@ -42,13 +43,13 @@ pub enum View {
 
 /// Each tool's screen: its route and title.
 const ROUTES: [(View, &str, &str); 7] = [
-    (View::Cpu, "debugger", "Debugger"),
-    (View::Memory, "hex", "Hex editor"),
-    (View::Code, "code", "Disassembly"),
-    (View::Listing, "listing", "BASIC listing"),
-    (View::Crtc, "crtc", "CRTC"),
-    (View::GateArray, "gate-array", "Gate Array"),
-    (View::Fdc, "fdc", "Disk controller"),
+    (View::Cpu, "debugger", n_("Debugger")),
+    (View::Memory, "hex", n_("Hex editor")),
+    (View::Code, "code", n_("Disassembly")),
+    (View::Listing, "listing", n_("BASIC listing")),
+    (View::Crtc, "crtc", n_("CRTC")),
+    (View::GateArray, "gate-array", n_("Gate Array")),
+    (View::Fdc, "fdc", n_("Disk controller")),
 ];
 
 /// What the hex editor shows: RAM (which it edits), memory as the CPU reads it (ROMs over RAM),
@@ -66,12 +67,12 @@ pub enum Source {
 fn source_name(source: Source) -> String {
     match source {
         Source::Ram => "RAM".into(),
-        Source::Cpu => "As the CPU reads it".into(),
-        Source::Extended => "Extra 64K".into(),
-        Source::LowerRom => "Lower ROM".into(),
-        Source::UpperRom(0) => "BASIC ROM".into(),
-        Source::UpperRom(7) => "AMSDOS ROM".into(),
-        Source::UpperRom(n) => format!("ROM {n}"),
+        Source::Cpu => tr("As the CPU reads it").into(),
+        Source::Extended => tr("Extra 64K").into(),
+        Source::LowerRom => tr("Lower ROM").into(),
+        Source::UpperRom(0) => tr("BASIC ROM").into(),
+        Source::UpperRom(7) => tr("AMSDOS ROM").into(),
+        Source::UpperRom(n) => trf("ROM {n}", &[("n", &n.to_string())]),
     }
 }
 
@@ -106,6 +107,13 @@ pub struct Tools {
     pub(crate) note: Handle<SkiaLabel>,
     pub badge: Handle<SkiaShape>,
     keywords: Option<Keywords>,
+}
+
+impl Tools {
+    /// The window was built again: every part is shown anew.
+    pub fn forget_shown(&mut self) {
+        self.freeze_shown = None;
+    }
 }
 
 /// A hex number as people type it on a CPC or a PC: &C000, #C000, $C000, 0xC000 or C000.
@@ -173,7 +181,7 @@ pub(crate) fn listing_text(app: &mut App) -> String {
     let keywords = app.tools.keywords.get_or_insert_with(|| Keywords::from_rom(crate::typing::model().roms().1).expect("the BASIC ROM's keyword tables"));
     let driver = &app.driver;
     let text = basic::list(keywords, |a| driver.peek(a));
-    if text.is_empty() { "No BASIC program in memory.".into() } else { text }
+    if text.is_empty() { tr("No BASIC program in memory.").into() } else { text }
 }
 
 /// The body's text as the CPC is now; the listing only when asked (`Refresh`).
@@ -275,12 +283,15 @@ fn hex_tick(app: &mut App, cx: &mut Cx) {
 /// Which ROMs and RAM banks the CPU sees now.
 fn paging_text(app: &mut App) -> String {
     let m = &app.driver.debug_view().memory;
-    let upper = if m.upper_rom_enabled { format!("ROM {} on", m.selected_upper_rom) } else { "off".into() };
-    format!(
-        "Now: lower ROM {}, upper {upper}, RAM configuration {} (bank {}). ROM bytes show in amber.",
-        if m.lower_rom_enabled { "on" } else { "off" },
-        m.extended_ram_config,
-        m.extended_ram_bank
+    let upper = if m.upper_rom_enabled { trf("ROM {n} on", &[("n", &m.selected_upper_rom.to_string())]) } else { tr("off").into() };
+    trf(
+        "Now: lower ROM {lower}, upper {upper}, RAM configuration {config} (bank {bank}). ROM bytes show in amber.",
+        &[
+            ("lower", if m.lower_rom_enabled { tr("on") } else { tr("off") }),
+            ("upper", &upper),
+            ("config", &m.extended_ram_config.to_string()),
+            ("bank", &m.extended_ram_bank.to_string()),
+        ],
     )
 }
 
@@ -343,14 +354,14 @@ fn source_row(app: &mut App) -> Build<SkiaLayout> {
                 .into()
         })
         .collect();
-    SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label("Memory to show").children(buttons)
+    SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("Memory to show")).children(buttons)
 }
 
 /// The badge over the CPC screen: frozen, or where a breakpoint stopped it.
 pub fn badge_text(app: &mut App, cx: &mut Cx) {
     let text = match &app.debugger.stopped {
-        Some(_) => format!("Stopped at &{:04X} · Debug > Hard Pause resumes", program_counter(app)),
-        None => "Paused · Debug > Hard Pause resumes".to_owned(),
+        Some(_) => trf("Stopped at {address} · Debug > Hard Pause resumes", &[("address", &format!("&{:04X}", program_counter(app)))]),
+        None => tr("Paused · Debug > Hard Pause resumes").to_owned(),
     };
     if let Some(mut label) = cx.get_mut(app.tools.badge_label) {
         label.set_text(text);
@@ -378,7 +389,7 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
 }
 
 fn freeze_text(frozen: bool) -> &'static str {
-    if frozen { "Resume" } else { "Hard Pause" }
+    if frozen { tr("Resume") } else { tr("Hard Pause") }
 }
 
 /// The memory or code view moves to `address`, its field with it.
@@ -407,7 +418,7 @@ pub fn badge(app: &mut App) -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Start)
         .is_visible(false)
         .accessibility_live(Aria::LIVE_POLITE)
-        .children(SkiaLabel::new("Paused · Debug > Hard Pause resumes").font_size(13).text_color(Color::new(TEXT)).assign(&mut app.tools.badge_label))
+        .children(SkiaLabel::new(tr("Paused · Debug > Hard Pause resumes")).font_size(13).text_color(Color::new(TEXT)).assign(&mut app.tools.badge_label))
         .assign(&mut app.tools.badge)
 }
 
@@ -461,8 +472,8 @@ pub(crate) fn page_text(text: impl Into<String>) -> Build<SkiaLabel> {
 /// The address field of the memory and code views: the view follows what is typed.
 fn address_row(app: &mut App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLayout> {
     let mut row: Vec<Detached> = vec![
-        Detached::from(caption("Address")),
-        Detached::from(field(format!("&{:04X}", app.tools.address), "Address, in hex", 90.0).on_text_changed(|_me, app: &mut App, cx, text| {
+        Detached::from(caption(tr("Address"))),
+        Detached::from(field(format!("&{:04X}", app.tools.address), tr("Address, in hex"), 90.0).on_text_changed(|_me, app: &mut App, cx, text| {
             // The field set to where the view scrolled says the same address: nothing to do.
             if let Some(address) = parse_hex(text).filter(|a| *a <= 0xFFFF && *a as u16 != app.tools.address) {
                 show_address(app, cx, address as u16);
@@ -478,7 +489,7 @@ fn address_row(app: &mut App, extra: Option<Build<SkiaButton>>) -> Build<SkiaLay
 
 /// The tool screens, as routes of the shell.
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
-    let mut shell = shell.titles(ROUTES.iter().map(|(_, route, title)| (*route, *title)));
+    let mut shell = shell.titles(ROUTES.iter().map(|(_, route, title)| (*route, tr(title))));
     for (view, route, _) in ROUTES {
         shell = shell.route(route, move |app: &mut App, _| page(app, view));
     }
@@ -533,15 +544,15 @@ pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
 fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     app.tools.view = Some(view);
     app.tools.freeze_shown = Some(app.tools.frozen);
-    let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| title);
+    let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| tr(title));
     let hint = match view {
-        View::Memory => "Click a byte or use the arrows, then type hex digits to change it; Tab switches to the text. Changed bytes show in blue.",
-        View::Code => "Click a line to set or clear a breakpoint (●). ▶ marks where the CPC stands while frozen. The mouse wheel scrolls.",
-        View::Listing => "The program in memory, protected or not.",
-        View::Cpu => "The Z80's registers: set any, click a flag to switch it. Step while frozen; the CPC stops by itself at a breakpoint.",
-        View::Crtc => "The video chip: its 18 registers, where it is in the frame, its signals.",
-        View::GateArray => "Screen mode, the inks and the interrupts the Gate Array makes.",
-        View::Fdc => "The disk controller: its phase, the command it runs and its bytes.",
+        View::Memory => tr("Click a byte or use the arrows, then type hex digits to change it; Tab switches to the text. Changed bytes show in blue."),
+        View::Code => tr("Click a line to set or clear a breakpoint (●). ▶ marks where the CPC stands while frozen. The mouse wheel scrolls."),
+        View::Listing => tr("The program in memory, protected or not."),
+        View::Cpu => tr("The Z80's registers: set any, click a flag to switch it. Step while frozen; the CPC stops by itself at a breakpoint."),
+        View::Crtc => tr("The video chip: its 18 registers, where it is in the frame, its signals."),
+        View::GateArray => tr("Screen mode, the inks and the interrupts the Gate Array makes."),
+        View::Fdc => tr("The disk controller: its phase, the command it runs and its bytes."),
     };
     let text = match view {
         View::Listing => listing_text(app),
@@ -558,7 +569,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         .assign(&mut app.tools.body);
     let mut rows: Vec<Detached> = vec![Detached::from(SkiaRow::new().spacing(12).fill_x().children((
         page_text(hint).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center),
-        button(freeze_text(app.tools.frozen), "Stops the CPC where it is, or lets it go on", |app: &mut App, cx| {
+        button(freeze_text(app.tools.frozen), tr("Stops the CPC where it is, or lets it go on"), |app: &mut App, cx| {
             let frozen = !app.tools.frozen;
             set_frozen(app, cx, frozen);
         })
@@ -578,7 +589,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         View::Code => {
             rows.push(Detached::from(address_row(
                 app,
-                Some(button("PC", "Shows the code where the CPC stands", |app: &mut App, cx| {
+                Some(button(tr("PC"), tr("Shows the code where the CPC stands"), |app: &mut App, cx| {
                     let pc = program_counter(app);
                     show_address(app, cx, pc);
                 })),
@@ -599,7 +610,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
                         .text_color(Color::new(TEXT))
                         .fill_x()
                         .accessibility_role(Aria::BUTTON)
-                        .accessibility_hint("Sets or clears a breakpoint on this instruction")
+                        .accessibility_hint(tr("Sets or clears a breakpoint on this instruction"))
                         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(HOVER_ROW) } else { Color::TRANSPARENT }))
                         .on_tapped(move |_me, app: &mut App, cx| {
                             if let Some((address, _)) = app.tools.code_lines.get(i).cloned() {
@@ -616,11 +627,11 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         view @ (View::Cpu | View::Crtc | View::GateArray | View::Fdc) => rows.extend(crate::debugger::rows(app, view)),
         View::Listing => {
             rows.push(Detached::from(SkiaRow::new().spacing(8).children((
-                button("Copy", "Puts the listing on the clipboard", |app: &mut App, cx| {
+                button(tr("Copy"), tr("Puts the listing on the clipboard"), |app: &mut App, cx| {
                     cx.set_clipboard(app.tools.shown.clone());
-                    set_note(app, cx, "Copied.");
+                    set_note(app, cx, tr("Copied."));
                 }),
-                button("Refresh", "Reads the program again", |app: &mut App, cx| {
+                button(tr("Refresh"), tr("Reads the program again"), |app: &mut App, cx| {
                     let text = listing_text(app);
                     set_body(app, cx, text);
                 }),

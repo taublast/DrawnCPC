@@ -2,6 +2,7 @@
 //! music) played through the built-in ST-Sound library, on a screen over the CPC. The CPC's own
 //! sound is muted while a tune plays; leaving the screen stops it.
 
+use crate::i18n::{tr, trf};
 use drawnui::Detached;
 use drawnui::prelude::*;
 
@@ -83,7 +84,7 @@ fn select(app: &mut App, cx: &mut Cx, i: usize) {
         None => {
             app.sound.set_tune(None);
             app.music.name = file_title(&file);
-            app.music.about = "ST-Sound cannot read this file.".into();
+            app.music.about = tr("ST-Sound cannot read this file.").into();
             app.music.length_ms = 0;
             app.music.playing = false;
         }
@@ -234,9 +235,9 @@ pub fn page(app: &mut App) -> Build<SkiaLayout> {
             )),
             tools::page_text("0:00").font_family(tools::MONO).font_size(13).text_color(Color::new(MUTED)).assign(&mut app.music.time),
             SkiaRow::new().spacing(14).margin((0, 4, 0, 0)).children((
-                round_button(icon(PREVIOUS, 18.0), "Previous tune", 40.0, BUTTON, |app, cx| step(app, cx, -1)),
-                round_button(icon(PAUSE, 22.0).assign(&mut app.music.play_icon), "Play or pause", 52.0, 0xFF2F6FD8, |app, _cx| toggle(app)),
-                round_button(icon(NEXT, 18.0), "Next tune", 40.0, BUTTON, |app, cx| step(app, cx, 1)),
+                round_button(icon(PREVIOUS, 18.0), tr("Previous tune"), 40.0, BUTTON, |app, cx| step(app, cx, -1)),
+                round_button(icon(PAUSE, 22.0).assign(&mut app.music.play_icon), tr("Play or pause"), 52.0, 0xFF2F6FD8, |app, _cx| toggle(app)),
+                round_button(icon(NEXT, 18.0), tr("Next tune"), 40.0, BUTTON, |app, cx| step(app, cx, 1)),
             )),
         )));
     let mut rows: Vec<Detached> = Vec::new();
@@ -252,7 +253,7 @@ pub fn page(app: &mut App) -> Build<SkiaLayout> {
                 .stroke_width(1)
                 .background_color(Color::new(CARD))
                 .accessibility_role(Aria::BUTTON)
-                .accessibility_label(format!("Play {name}"))
+                .accessibility_label(trf("Play {name}", &[("name", &name)]))
                 .on_hovered(move |me, app: &mut App, _cx, on| {
                     if app.music.current != Some(i) {
                         me.set_background_color(Color::new(if on { HOVER } else { CARD }));
@@ -274,9 +275,9 @@ pub fn page(app: &mut App) -> Build<SkiaLayout> {
     let header = SkiaStack::new().fill_x().background_color(Color::new(tools::PAGE)).children((
         SkiaStack::new().spacing(14).padding((24, 20, 24, 12)).fill_x().maximum_width_request(760).children((
             tools::page_text(app.music.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING),
-            tools::caption(&format!("{count} tunes · played by ST-Sound, Arnaud Carré's YM player")),
+            tools::caption(&trf("{count} tunes · played by ST-Sound, Arnaud Carré's YM player", &[("count", &count.to_string())])),
             now,
-            tools::page_text("Tunes").font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING),
+            tools::page_text(tr("Tunes")).font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING),
         )),
         SkiaShape::new().fill_x().height_request(1).background_color(Color::new(EDGE)).accessibility_role(Aria::PRESENTATION),
     ));
@@ -291,6 +292,6 @@ pub fn page(app: &mut App) -> Build<SkiaLayout> {
                 .fill()
                 .row(1)
                 .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
-                .content(SkiaStack::new().spacing(4).padding((24, 12, 24, 20)).fill_x().maximum_width_request(760).accessibility_role(Aria::LIST).accessibility_label("Tunes").children(rows)),
+                .content(SkiaStack::new().spacing(4).padding((24, 12, 24, 20)).fill_x().maximum_width_request(760).accessibility_role(Aria::LIST).accessibility_label(tr("Tunes")).children(rows)),
         ))
 }

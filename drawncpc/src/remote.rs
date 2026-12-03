@@ -2,6 +2,7 @@
 //! search and metadata API) and CPC-Power (its pages, read as a browser shows them: one page for
 //! each thing the user does, never a crawl). DrawnCPC only points at what they carry.
 
+use crate::i18n::{n_, tr};
 use crate::software::{Details, Dump, Entry, Remote};
 
 // ---------------------------------------------------------------- the Internet Archive
@@ -62,9 +63,12 @@ pub fn via_file(url: &str) -> String {
 
 /// A ZIP larger than this is not downloaded whole when its host serves parts of a file: only its
 /// CPC files are (the browser's CORS helper does the same).
+// The browser's helper reads big ZIPs itself (cors-worker).
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 pub const WHOLE_ZIP_LIMIT: u64 = 16 << 20;
 
 /// Whether a file in a ZIP is one DrawnCPC reads: a disk, a tape, a tune, or a ZIP holding them.
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 fn cpc_name(name: &str) -> bool {
     let name = name.to_lowercase();
     [".dsk", ".cdt", ".tzx", ".ym", ".zip"].iter().any(|x| name.ends_with(x))
@@ -73,10 +77,11 @@ fn cpc_name(name: &str) -> bool {
 /// The CPC files of a ZIP of `size` bytes, read in parts (`part(from, to)`, both included): its
 /// directory from its end, then those files, put together as a ZIP of their own (none: an empty
 /// ZIP).
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 pub fn cpc_files_of_zip(size: u64, mut part: impl FnMut(u64, u64) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     let u16le = |b: &[u8], at: usize| b.get(at..at + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as usize);
     let u32le = |b: &[u8], at: usize| b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-    let bad = || "the ZIP's directory cannot be read".to_string();
+    let bad = || tr("the ZIP's directory cannot be read").to_string();
     let tail_from = size.saturating_sub(65_557);
     let tail = part(tail_from, size - 1)?;
     let end = (0..tail.len().saturating_sub(21)).rev().find(|&i| u32le(&tail, i) == Some(0x0605_4b50)).ok_or_else(bad)?;
@@ -136,7 +141,7 @@ pub fn download_start(addresses: Vec<String>) -> std::sync::mpsc::Receiver<Vec<u
                 return cpc_files_of_zip(size, |from, to| {
                     let mut answer = ureq::get(url).header("User-Agent", "Mozilla/5.0 DrawnCPC").header("Range", &format!("bytes={from}-{to}")).call().map_err(|e| e.to_string())?;
                     if answer.status() != 206 {
-                        return Err("the site does not serve parts of the file".into());
+                        return Err(tr("the site does not serve parts of the file").into());
                     }
                     answer.body_mut().with_config().limit(to - from + 1).read_to_vec().map_err(|e| e.to_string())
                 });
@@ -307,12 +312,12 @@ pub fn cpc_power_export(html: &str) -> Vec<Entry> {
             // "_Public_Domain_", "_PROTOTYPE_": the site's own labels, as words.
             let author = fields.get(3).map(|a| a.trim().trim_matches('_').replace('_', " ")).unwrap_or_default();
             let kind = match fields.get(4).map(|c| c.split(" -> ").next().unwrap_or("").trim()) {
-                Some("JEU") => "Game",
-                Some("UTILITAIRE") => "Utility",
-                Some("DEMO") => "Demo",
-                Some("COMPILATION") => "Compilation",
-                Some("EDUCATIF") => "Educational",
-                Some("DIVERS") => "Misc",
+                Some("JEU") => n_("Game"),
+                Some("UTILITAIRE") => n_("Utility"),
+                Some("DEMO") => n_("Demo"),
+                Some("COMPILATION") => n_("Compilation"),
+                Some("EDUCATIF") => n_("Educational"),
+                Some("DIVERS") => n_("Misc"),
                 _ => "",
             };
             Some(cpc_power_entry(num, title, year, author, kind.to_owned()))
@@ -364,14 +369,14 @@ pub const GENESIS: &str = "https://www.genesis8bit.fr/frontend/";
 /// Its file pages that hold CPC software, and what each holds (its "conversions" page holds PC
 /// remakes, left out).
 pub const GENESIS_PAGES: [(&str, &str); 8] = [
-    ("gamefree", "Free game"),
-    ("gamecal", "Ex-commercial game"),
-    ("demos", "Demo"),
-    ("zines", "Disk zine"),
-    ("music", "Music"),
-    ("graphic", "Graphics"),
-    ("utility", "Utility"),
-    ("programm", "Programming"),
+    ("gamefree", n_("Free game")),
+    ("gamecal", n_("Ex-commercial game")),
+    ("demos", n_("Demo")),
+    ("zines", n_("Disk zine")),
+    ("music", n_("Music")),
+    ("graphic", n_("Graphics")),
+    ("utility", n_("Utility")),
+    ("programm", n_("Programming")),
 ];
 
 pub fn genesis_page_url(page: &str) -> String {
@@ -609,16 +614,16 @@ pub fn download_addresses(url: &str) -> Vec<String> {
 /// Pouet's prod types as the cards show them.
 fn pouet_kind(kind: &str) -> String {
     match kind {
-        "demo" => "Demo".into(),
-        "intro" => "Intro".into(),
-        "diskmag" => "Diskmag".into(),
-        "musicdisk" => "Music disk".into(),
-        "game" => "Game".into(),
-        "demotool" => "Tool".into(),
-        "cracktro" => "Cracktro".into(),
-        "slideshow" => "Slideshow".into(),
-        "invitation" => "Invitation".into(),
-        "procedural graphics" => "Graphics".into(),
+        "demo" => n_("Demo").into(),
+        "intro" => n_("Intro").into(),
+        "diskmag" => n_("Diskmag").into(),
+        "musicdisk" => n_("Music disk").into(),
+        "game" => n_("Game").into(),
+        "demotool" => n_("Tool").into(),
+        "cracktro" => n_("Cracktro").into(),
+        "slideshow" => n_("Slideshow").into(),
+        "invitation" => n_("Invitation").into(),
+        "procedural graphics" => n_("Graphics").into(),
         other => {
             let mut chars = other.chars();
             chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
@@ -785,7 +790,7 @@ pub fn check_start(_cx: &mut drawnui::prelude::Cx, num: u32, dump: &Dump) -> std
     std::thread::spawn(move || {
         let run = || -> Result<Check, String> {
             let (cookie, _) = agent_get(&url, None)?;
-            let cookie = cookie.ok_or("the site gave no session")?;
+            let cookie = cookie.ok_or(tr("the site gave no session"))?;
             let (_, letters) = agent_get(&format!("{CPC_POWER}captchaImgCode.php"), Some(&cookie))?;
             let (_, order) = agent_get(&format!("{CPC_POWER}captchaImgOrdre.php"), Some(&cookie))?;
             Ok(Check::Pictures { cookie, letters, order })
@@ -836,7 +841,7 @@ pub fn check_answer(_cx: &mut drawnui::prelude::Cx, cookie: String, letters: Str
             }
             Ok(match check_reply(&body) {
                 CheckReply::File => Check::Disk(body),
-                CheckReply::StartsSoon => Check::Failed("the site did not start the download".into()),
+                CheckReply::StartsSoon => Check::Failed(tr("the site did not start the download").into()),
                 CheckReply::Wrong => Check::Wrong,
             })
         };
@@ -851,7 +856,7 @@ pub fn check_answer(_cx: &mut drawnui::prelude::Cx, cookie: String, letters: Str
 pub fn check_start(cx: &mut drawnui::prelude::Cx, num: u32, dump: &Dump) -> std::sync::mpsc::Receiver<Check> {
     let (tx, rx) = std::sync::mpsc::channel();
     let Some(proxy) = PROXY else {
-        let _ = tx.send(Check::Failed("this browser version has no CORS helper".into()));
+        let _ = tx.send(Check::Failed(tr("this browser version has no CORS helper").into()));
         return rx;
     };
     let url = format!("{CPC_POWER}extraZipDownloadPart.php?fiche={num}&slot={}&rang={}", dump.slot, dump.rank);
@@ -861,7 +866,7 @@ pub fn check_start(cx: &mut drawnui::prelude::Cx, num: u32, dump: &Dump) -> std:
             .and_then(|v| v.get("cookie")?.as_str().map(str::to_owned))
             .filter(|c| !c.is_empty());
         let Some(cookie) = cookie else {
-            let _ = tx.send(Check::Failed("the site gave no session".into()));
+            let _ = tx.send(Check::Failed(tr("the site gave no session").into()));
             return;
         };
         let letters_at = via_session(&format!("{CPC_POWER}captchaImgCode.php"), &cookie, None);
@@ -882,9 +887,9 @@ pub fn check_answer(cx: &mut drawnui::prelude::Cx, cookie: String, letters: Stri
     let form = format!("visualkey={}", percent(&letters));
     cx.fetch_bytes(&via_session(&url, &cookie, Some(&form)), move |_cx, body| {
         let _ = tx.send(match check_reply(&body) {
-            _ if body.is_empty() => Check::Failed("no answer from cpc-power.com".into()),
+            _ if body.is_empty() => Check::Failed(tr("no answer from cpc-power.com").into()),
             CheckReply::File => Check::Disk(body),
-            CheckReply::StartsSoon => Check::Failed("the site did not start the download".into()),
+            CheckReply::StartsSoon => Check::Failed(tr("the site did not start the download").into()),
             CheckReply::Wrong => Check::Wrong,
         });
     });

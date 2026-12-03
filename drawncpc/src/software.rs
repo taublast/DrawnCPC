@@ -4,6 +4,7 @@
 //! opens with the lists of last time and takes the new ones as they arrive. Play downloads the
 //! disk from where the source has it (a ZIP or a bare DSK), keeps it and starts it.
 
+use crate::i18n::{n_, tr, tr_any, trf};
 use std::path::PathBuf;
 
 use drawnui::Detached;
@@ -273,6 +274,19 @@ pub struct Software {
     asked: std::collections::HashSet<String>,
 }
 
+impl Software {
+    /// The window was built again: every part is shown anew.
+    pub fn forget_shown(&mut self) {
+        self.grid_shown = None;
+        self.filter_shown = None;
+        self.extra_shown = None;
+        self.downloads_shown_busy = None;
+        self.list_shown = None;
+        // Keyed by the old cards' images: the new cards add their own.
+        self.covers.borrow_mut().clear();
+    }
+}
+
 /// A stable hash of a text (FNV-1a), for file names.
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
@@ -443,7 +457,7 @@ fn pouet_check(cx: &mut Cx) {
             let Some(i) = source_index(app, Kind::Pouet) else { return };
             let Some((date, url)) = remote::pouet_newest_dump(&bytes) else {
                 if app.software.sources[i].entries.is_empty() {
-                    app.software.sources[i].state = State::Failed("no answer from pouet.net".into());
+                    app.software.sources[i].state = State::Failed(tr("no answer from pouet.net").into());
                     app.software.generation += 1;
                 }
                 return;
@@ -452,7 +466,7 @@ fn pouet_check(cx: &mut Cx) {
                 return;
             }
             if app.software.sources[i].entries.is_empty() {
-                app.software.progress_text = "Loading Pouët's list (its weekly dump, 15 MB)…".into();
+                app.software.progress_text = tr("Loading Pouët's list (its weekly dump, 15 MB)…").into();
             }
             let slot = app.software.pouet_parsed.clone();
             cx.fetch_bytes(&remote::via(&url), move |_cx, gz| {
@@ -478,12 +492,12 @@ fn pouet_check(cx: &mut Cx) {
 fn pouet_arrived(app: &mut App) {
     let Some(kept) = app.software.pouet_parsed.try_lock().ok().and_then(|mut s| s.take()) else { return };
     let Some(i) = source_index(app, Kind::Pouet) else { return };
-    if app.software.progress_text.starts_with("Loading Pouët") {
+    if app.software.progress_text == tr("Loading Pouët's list (its weekly dump, 15 MB)…") {
         app.software.progress_text.clear();
     }
     if kept.prods.is_empty() {
         if app.software.sources[i].entries.is_empty() {
-            app.software.sources[i].state = State::Failed("its dump could not be read".into());
+            app.software.sources[i].state = State::Failed(tr("its dump could not be read").into());
             app.software.generation += 1;
         }
         return;
@@ -509,7 +523,7 @@ fn genesis_page(cx: &mut Cx, n: usize) {
             if bytes.is_empty() {
                 // No answer: the kept list stays; with none, the source says so.
                 if first_time && app.software.genesis_fresh.is_empty() {
-                    app.software.sources[i].state = State::Failed("no answer from genesis8bit.fr".into());
+                    app.software.sources[i].state = State::Failed(tr("no answer from genesis8bit.fr").into());
                     app.software.generation += 1;
                 }
                 return;
@@ -572,7 +586,7 @@ fn archive_page(cx: &mut Cx, page: usize) {
             let Some((total, entries)) = remote::archive_list(&bytes) else {
                 app.software.progress_text.clear();
                 if app.software.sources[i].entries.is_empty() {
-                    app.software.sources[i].state = State::Failed("no answer from archive.org".into());
+                    app.software.sources[i].state = State::Failed(tr("no answer from archive.org").into());
                     app.software.generation += 1;
                 }
                 return;
@@ -599,9 +613,9 @@ fn archive_page(cx: &mut Cx, page: usize) {
             app.software.progress_text = if done {
                 String::new()
             } else if first_time {
-                format!("Loading the Internet Archive's list: {fetched} of {total}…")
+                trf("Loading the Internet Archive's list: {fetched} of {total}…", &[("fetched", &fetched.to_string()), ("total", &total.to_string())])
             } else {
-                "Updating the Internet Archive's list…".into()
+                tr("Updating the Internet Archive's list…").into()
             };
             if done {
                 let kept: Vec<(&str, String)> = app.software.archive_fresh.iter().map(|e| (e.id.as_str(), e.full_title.clone())).collect();
@@ -624,7 +638,7 @@ fn cpc_power_list(cx: &mut Cx) {
             if found.is_empty() {
                 // No answer: the kept list stays; with none, the source says so.
                 if app.software.sources[i].entries.is_empty() {
-                    app.software.sources[i].state = State::Failed("no answer from cpc-power.com".into());
+                    app.software.sources[i].state = State::Failed(tr("no answer from cpc-power.com").into());
                     app.software.generation += 1;
                 }
                 return;
@@ -662,7 +676,7 @@ fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
             keep_list(file, &bytes);
         }
         Err(_) if !source.entries.is_empty() => {}
-        Err(_) if bytes.is_empty() => source.state = State::Failed("no answer from that address".into()),
+        Err(_) if bytes.is_empty() => source.state = State::Failed(tr("no answer from that address").into()),
         Err(error) => source.state = State::Failed(format!("not a DrawnCPC index ({error})")),
     }
     app.software.generation += 1;
@@ -671,7 +685,7 @@ fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
 /// The routes of the Software screens.
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
     shell
-        .titles([("software", "Software"), ("software-item", "Software"), ("software-sources", "Sources")])
+        .titles([("software", tr("Software")), ("software-item", tr("Software")), ("software-sources", tr("Sources"))])
         .route("software", |app: &mut App, _| list_page(app))
         .route("software-item", |app: &mut App, arguments| {
             let text = |key: &str| arguments.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
@@ -738,7 +752,11 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 let total: usize = app.software.groups.iter().map(Vec::len).sum();
                 let titles = app.software.groups.len();
                 if let Some(mut label) = cx.get_mut(app.software.count) {
-                    label.set_text(if total > titles { format!("{titles} titles ({total} versions)") } else { format!("{titles} titles") });
+                    label.set_text(if total > titles {
+                        trf("{titles} titles ({total} versions)", &[("titles", &titles.to_string()), ("total", &total.to_string())])
+                    } else {
+                        trf("{titles} titles", &[("titles", &titles.to_string())])
+                    });
                 }
             }
             let progress = app.software.progress_text.clone();
@@ -1069,7 +1087,7 @@ fn card_template() -> (Build<SkiaShape>, CardHandles) {
         .fill_x()
         .padding(6)
         .accessibility_role(Aria::BUTTON)
-        .accessibility_hint("Shows the title, with Play")
+        .accessibility_hint(tr("Shows the title, with Play"))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(Color::new(if on { CARD_HOVER } else { CARD })))
         .on_tapped(|me, app: &mut App, cx| {
             if let Some(&(s, e)) = me.base().context_index.and_then(|i| app.software.groups.get(i)).and_then(|g| g.first()) {
@@ -1111,7 +1129,7 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
             places.push(name);
         }
     }
-    let versions = if count > 1 { format!(". {count} versions, from {}", places.join(", ")) } else { String::new() };
+    let versions = if count > 1 { trf(". {count} versions, from {places}", &[("count", &count.to_string()), ("places", &places.join(", "))]) } else { String::new() };
     let address = source.resolve(&entry.screenshot);
     let picture = bound_picture(app, &address, h.image);
     app.software.covers.borrow_mut().insert(h.image.into(), (h.cover, h.cover_title, entry.title.clone()));
@@ -1119,7 +1137,7 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
         image.set_source(picture);
     }
     if let Some(mut card) = cx.get_mut(h.card) {
-        card.set_accessibility_label(format!("{}, {}. {}{versions}", entry.title, meta(entry), entry.kind));
+        card.set_accessibility_label(format!("{}, {}. {}{versions}", entry.title, meta(entry), tr_any(&entry.kind)));
     }
     let text = |cx: &mut Cx, label: Handle<SkiaLabel>, text: String| {
         if let Some(mut l) = cx.get_mut(label) {
@@ -1137,7 +1155,7 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
             l.set_text(entry.title.to_uppercase());
         }
     }
-    text(cx, h.kind, entry.kind.clone());
+    text(cx, h.kind, tr_any(&entry.kind).to_owned());
     text(cx, h.count, format!("×{count}"));
     for (chip, on) in [(h.kind_chip, !entry.kind.is_empty()), (h.count_chip, count > 1)] {
         if let Some(mut c) = cx.get_mut(chip) {
@@ -1190,7 +1208,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
         .map(|(filter, handle)| {
             let filter = *filter;
             let on = filter == current;
-            let name = filter.map_or("All".to_owned(), |i| names[i].clone());
+            let name = filter.map_or(tr("All").to_owned(), |i| names[i].clone());
             SkiaButton::new(name)
                 .font_size(13)
                 .text_color(Color::new(TEXT))
@@ -1222,18 +1240,18 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             .spacing(10)
             .fill_x()
             .children((
-                field(app.software.query.clone(), "Search the software", 320.0)
+                field(app.software.query.clone(), tr("Search the software"), 320.0)
                     .assign(&mut app.software.search)
-                    .placeholder_text("Search titles, authors, kinds")
+                    .placeholder_text(tr("Search titles, authors, kinds"))
                     .on_text_changed(|_me, app: &mut App, _cx, text| {
                         app.software.query = text.to_owned();
                         app.software.limit = PAGE_SIZE;
                     })
                     ,
-                button("Sources…", "The places the list comes from; add your own", |app: &mut App, cx| cx.go_to(app.shell, "software-sources", true)).horizontal_options(LayoutOptions::End),
+                button(tr("Sources…"), tr("The places the list comes from; add your own"), |app: &mut App, cx| cx.go_to(app.shell, "software-sources", true)).horizontal_options(LayoutOptions::End),
             ))
             .into(),
-        SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label("Source").children(buttons).into(),
+        SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("Source")).children(buttons).into(),
         SkiaRow::new()
             .spacing(12)
             .children((
@@ -1251,7 +1269,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             SkiaShape::new().fill_x().height_request(1).background_color(Color::new(EDGE)).accessibility_role(Aria::PRESENTATION),
         ));
     let rows: Vec<Detached> = vec![
-        caption("Nothing matches. Try another word, or another source.").is_visible(false).assign(&mut app.software.nothing).into(),
+        caption(tr("Nothing matches. Try another word, or another source.")).is_visible(false).assign(&mut app.software.nothing).into(),
         // Cards for the rows on screen only, bound to the titles there as the list scrolls
         // (as the FiltersCamera gallery): uniform cards, every row measured as the first.
         SkiaLayout::new()
@@ -1262,7 +1280,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             .recycling_template(RecyclingTemplate::Enabled)
             .measure_items_strategy(MeasuringStrategy::MeasureFirst)
             .accessibility_role(Aria::LIST)
-            .accessibility_label("Software")
+            .accessibility_label(tr("Software"))
             .assign(&mut app.software.grid)
             .items(|app: &App| app.software.limit.min(app.software.groups.len()), card_template, bind_card)
             .into(),
@@ -1292,7 +1310,7 @@ fn item_page(app: &mut App) -> Build<SkiaScroll> {
         Some(rows) => page(rows),
         // From a link, before the catalogue has the title: its rows come into this place once it does.
         None => {
-            let text = if app.software.linked.is_some() { "Finding this title in the catalogue…" } else { "This title is gone from its source." };
+            let text = if app.software.linked.is_some() { tr("Finding this title in the catalogue…") } else { tr("This title is gone from its source.") };
             page(vec![SkiaStack::new().spacing(14).fill_x().assign(&mut app.software.item_holder).children(caption(text).assign(&mut app.software.description)).into()])
         }
     }
@@ -1316,18 +1334,18 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
     let mut details: Vec<Detached> = vec![
         tools::page_text(entry.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into(),
         tools::page_text(meta(&entry)).font_size(14).text_color(Color::new(MUTED)).into(),
-        chip(&entry.kind).horizontal_options(LayoutOptions::Start).into(),
+        chip(tr_any(&entry.kind)).horizontal_options(LayoutOptions::Start).into(),
     ];
     let mut buttons: Vec<Detached> = Vec::new();
     app.software.download_buttons.clear();
     app.software.downloads_shown_busy = None;
     if !is_cpc_power {
         let (mut play_handle, mut insert_handle) = (Handle::default(), Handle::default());
-        buttons.push(button("Play", "Downloads the disk, puts it in drive A and starts it", |app: &mut App, cx| {
+        buttons.push(button(tr("Play"), tr("Downloads the disk, puts it in drive A and starts it"), |app: &mut App, cx| {
             app.software.insert = false;
             play(app, cx);
         }).width_request(110).assign(&mut play_handle).into());
-        buttons.push(button("Insert", "Downloads the disk and puts it in drive A, without starting it", |app: &mut App, cx| {
+        buttons.push(button(tr("Insert"), tr("Downloads the disk and puts it in drive A, without starting it"), |app: &mut App, cx| {
             app.software.insert = true;
             play(app, cx);
             // No disk on its way (an error, or a tune player): the next Play starts as usual.
@@ -1337,11 +1355,11 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
         }).assign(&mut insert_handle).into());
         app.software.play_button = play_handle;
         app.software.download_buttons.extend([play_handle, insert_handle]);
-        buttons.push(button("Save as…", "Downloads the title's file in the browser, as it is published", |app: &mut App, cx| save_title(app, cx)).into());
+        buttons.push(button(tr("Save as…"), tr("Downloads the title's file in the browser, as it is published"), |app: &mut App, cx| save_title(app, cx)).into());
     }
     if !page_url.is_empty() {
-        let text = if source.url.is_none() && source.kind == Kind::Index { "Author's page" } else { "Its page" };
-        buttons.push(button(text, "Opens the title's page in the browser", move |_app: &mut App, cx| cx.open_url(page_url.clone())).into());
+        let text = if source.url.is_none() && source.kind == Kind::Index { tr("Author's page") } else { tr("Its page") };
+        buttons.push(button(text, tr("Opens the title's page in the browser"), move |_app: &mut App, cx| cx.open_url(page_url.clone())).into());
     }
     details.push(SkiaRow::new().spacing(10).margin((0, 6, 0, 0)).children(buttons).into());
     details.push(tools::page_text("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.software.status).into());
@@ -1349,13 +1367,13 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
     details.push(SkiaStack::new().spacing(8).fill_x().assign(&mut app.software.extra).into());
     details.push(tools::page_text(entry.description.clone()).font_size(14).line_height(1.3).text_color(Color::new(TEXT)).fill_x().assign(&mut app.software.description).into());
     if !entry.license.is_empty() {
-        details.push(caption(&format!("License: {}", entry.license)).into());
+        details.push(caption(&trf("License: {license}", &[("license", &entry.license)])).into());
     }
-    details.push(caption(&format!("From: {source_name}")).into());
+    details.push(caption(&trf("From: {source}", &[("source", &source_name)])).into());
     let (s0, e0) = app.software.item.unwrap_or((0, 0));
     let others = versions(app, s0, e0);
     if !others.is_empty() {
-        details.push(tools::page_text("Other versions").font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING).into());
+        details.push(tools::page_text(tr("Other versions")).font_size(15).text_color(Color::new(TEXT)).margin((0, 6, 0, 0)).accessibility_role(Aria::HEADING).into());
         for (s, e) in others {
             let source = &app.software.sources[s];
             let entry = &source.entries[e];
@@ -1365,7 +1383,7 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
                     .spacing(8)
                     .fill_x()
                     .children((
-                        button("Open", "Shows this version", move |app: &mut App, cx| show_item(app, cx, s, e)).accessibility_label(format!("Open {text}")),
+                        button(tr("Open"), tr("Shows this version"), move |app: &mut App, cx| show_item(app, cx, s, e)).accessibility_label(trf("Open {name}", &[("name", &text)])),
                         tools::page_text(text).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                     ))
                     .into(),
@@ -1381,7 +1399,7 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
                 if entry.screenshot.is_empty() {
                     Detached::from(SkiaLayer::new().width_request(480).height_request(350).children(cover(28.0, entry.title.to_uppercase(), &mut Handle::default())))
                 } else {
-                    SkiaImage::new(screenshot).width_request(480).height_request(350).aspect(TransformAspect::AspectFit).accessibility_label(format!("{} screenshot", entry.title)).assign(&mut app.software.shot).into()
+                    SkiaImage::new(screenshot).width_request(480).height_request(350).aspect(TransformAspect::AspectFit).accessibility_label(trf("{title} screenshot", &[("title", &entry.title)])).assign(&mut app.software.shot).into()
                 },
                 SkiaStack::new().spacing(10).width_request(420).children(details),
             ))
@@ -1419,7 +1437,7 @@ fn waiting_tick(app: &mut App, cx: &mut Cx) {
     if done {
         app.software.linked = None;
         if let Some(mut label) = cx.get_mut(app.software.description) {
-            label.set_text("This title is gone from its source.");
+            label.set_text(tr("This title is gone from its source."));
         }
     }
 }
@@ -1440,9 +1458,9 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                                 entry.screenshot = shot;
                             }
                             entry.download = disk.unwrap_or_default();
-                            entry.details = if entry.download.is_empty() { Details::Failed("this item holds no disk image".into()) } else { Details::Ready };
+                            entry.details = if entry.download.is_empty() { Details::Failed(tr("this item holds no disk image").into()) } else { Details::Ready };
                         }
-                        None => entry.details = Details::Failed("no answer from archive.org".into()),
+                        None => entry.details = Details::Failed(tr("no answer from archive.org").into()),
                     }
                 })
             }),
@@ -1453,7 +1471,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                         let Some(entry) = app.software.sources.get_mut(s).and_then(|x| x.entries.get_mut(e)) else { return };
                         entry.description = remote::cpc_power_description(&remote::latin1(&page));
                         entry.dumps = remote::cpc_power_dumps(num, &remote::latin1(&dumps));
-                        entry.details = if page.is_empty() { Details::Failed("no answer from cpc-power.com".into()) } else { Details::Ready };
+                        entry.details = if page.is_empty() { Details::Failed(tr("no answer from cpc-power.com").into()) } else { Details::Ready };
                     })
                 });
             }),
@@ -1472,8 +1490,8 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
     app.software.downloads_shown_busy = None;
     if let Some(mut label) = cx.get_mut(app.software.description) {
         label.set_text(match &details {
-            Details::Loading | Details::Wanted => "Reading its details…".to_owned(),
-            Details::Failed(why) if description.is_empty() => format!("Its details cannot be read: {why}."),
+            Details::Loading | Details::Wanted => tr("Reading its details…").to_owned(),
+            Details::Failed(why) if description.is_empty() => trf("Its details cannot be read: {why}.", &[("why", why)]),
             _ => description,
         });
     }
@@ -1501,24 +1519,24 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
     if !app.software.choices.is_empty() {
         let extra = app.software.extra;
         cx.clear_children(extra);
-        cx.add_child(extra, tools::page_text("Disks").font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
+        cx.add_child(extra, tools::page_text(tr("Disks")).font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
         for (name, path) in app.software.choices.clone() {
             cx.add_child(
                 extra,
                 SkiaRow::new().spacing(8).fill_x().children((
-                    button("Play", "Puts this disk in drive A and starts it", {
+                    button(tr("Play"), tr("Puts this disk in drive A and starts it"), {
                         let path = path.clone();
                         move |app: &mut App, cx| play_choice(app, cx, path.clone())
                     })
-                    .accessibility_label(format!("Play {name}")),
-                    button("Insert", "Puts this disk in drive A, without starting it", {
+                    .accessibility_label(trf("Play {name}", &[("name", &name)])),
+                    button(tr("Insert"), tr("Puts this disk in drive A, without starting it"), {
                         let path = path.clone();
                         move |app: &mut App, cx| {
                             app.software.insert = true;
                             play_choice(app, cx, path.clone());
                         }
                     })
-                    .accessibility_label(format!("Insert {name}")),
+                    .accessibility_label(trf("Insert {name}", &[("name", &name)])),
                     tools::page_text(dump_label(&name.to_lowercase())).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                 )),
             );
@@ -1528,7 +1546,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
         let extra = app.software.extra;
         cx.clear_children(extra);
         if details == Details::Ready && dumps.is_empty() {
-            cx.add_child(extra, caption("CPC-Power has no disk or tape image of this title."));
+            cx.add_child(extra, caption(tr("CPC-Power has no disk or tape image of this title.")));
         }
         // Disks first (they load in seconds), then tapes, each side its own line.
         for tapes in [false, true] {
@@ -1536,9 +1554,9 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
             if group.is_empty() {
                 continue;
             }
-            let heading = if tapes { "Tapes" } else { "Disks" };
+            let heading = if tapes { tr("Tapes") } else { tr("Disks") };
             cx.add_child(extra, tools::page_text(heading).font_size(15).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING));
-            let hint = if tapes { "Downloads this tape through CPC-Power's check and starts it" } else { "Downloads this disk through CPC-Power's check and starts it" };
+            let hint = if tapes { tr("Downloads this tape through CPC-Power's check and starts it") } else { tr("Downloads this disk through CPC-Power's check and starts it") };
             for dump in group {
                 let name = dump.name.clone();
                 let (mut play_handle, mut insert_handle) = (Handle::default(), Handle::default());
@@ -1553,9 +1571,9 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
-                        .accessibility_label(format!("Play {name}"))
+                        .accessibility_label(trf("Play {name}", &[("name", &name)]))
                         .assign(&mut play_handle),
-                        button("Insert", if tapes { "Downloads this tape through CPC-Power's check and puts it in the deck, without starting it" } else { "Downloads this disk through CPC-Power's check and puts it in drive A, without starting it" }, {
+                        button(tr("Insert"), if tapes { tr("Downloads this tape through CPC-Power's check and puts it in the deck, without starting it") } else { tr("Downloads this disk through CPC-Power's check and puts it in drive A, without starting it") }, {
                             let dump = dump.clone();
                             move |app: &mut App, cx| {
                                 app.software.insert = true;
@@ -1563,16 +1581,16 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
-                        .accessibility_label(format!("Insert {name}"))
+                        .accessibility_label(trf("Insert {name}", &[("name", &name)]))
                         .assign(&mut insert_handle),
-                        button("Save as…", if tapes { "Downloads this tape through CPC-Power's check and saves it as a file" } else { "Downloads this disk through CPC-Power's check and saves it as a file" }, {
+                        button(tr("Save as…"), if tapes { tr("Downloads this tape through CPC-Power's check and saves it as a file") } else { tr("Downloads this disk through CPC-Power's check and saves it as a file") }, {
                             let dump = dump.clone();
                             move |app: &mut App, cx| {
                                 app.software.save = true;
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
-                        .accessibility_label(format!("Save {name} as a file")),
+                        .accessibility_label(trf("Save {name} as a file", &[("name", &name)])),
                         tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                     )),
                 );
@@ -1612,9 +1630,9 @@ fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
     app.software.pictures = None;
     app.software.letters.clear();
     app.software.check = Some(remote::check_start(cx, num, &dump));
-    let what = if dump.is_tape() { "tape" } else { "disk" };
+    let asking = if dump.is_tape() { tr("Asking CPC-Power for the tape…") } else { tr("Asking CPC-Power for the disk…") };
     app.software.dump = Some(dump);
-    status(app, cx, &format!("Asking CPC-Power for the {what}…"));
+    status(app, cx, asking);
 }
 
 /// The check's answers: its pictures to show, the disk, or wrong letters (a new check then).
@@ -1628,7 +1646,7 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
             app.software.letters.clear();
             app.software.check_round += 1;
             app.software.check_sending = false;
-            status(app, cx, "CPC-Power asks for its letters before the download.");
+            status(app, cx, tr("CPC-Power asks for its letters before the download."));
         }
         remote::Check::Disk(bytes) => {
             app.software.pictures = None;
@@ -1657,7 +1675,7 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
                         let path = path.unwrap_or_else(|| PathBuf::from(&dump.name));
                         start_tape(app, cx, image, path);
                     }
-                    Err(why) => status(app, cx, &format!("Downloaded, but {why}.")),
+                    Err(why) => status(app, cx, &trf("Downloaded, but {why}.", &[("why", tr(why))])),
                 }
                 return;
             }
@@ -1675,11 +1693,11 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
                     let path = path.unwrap_or_else(|| PathBuf::from(&dump.name));
                     start(app, cx, image, path);
                 }
-                Err(why) => status(app, cx, &format!("Downloaded, but {why}.")),
+                Err(why) => status(app, cx, &trf("Downloaded, but {why}.", &[("why", tr(why))])),
             }
         }
         remote::Check::Wrong => {
-            status(app, cx, "Those letters were not right: here is a new check.");
+            status(app, cx, tr("Those letters were not right: here is a new check."));
             if let (Some((_, _, entry)), Some(dump)) = (shown_entry(app), app.software.dump.clone())
                 && let Remote::CpcPower(num) = entry.remote
             {
@@ -1689,7 +1707,7 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
         remote::Check::Failed(why) => {
             app.software.pictures = None;
             set_check_sending(app, cx, false);
-            status(app, cx, &format!("CPC-Power's download did not work: {why}."));
+            status(app, cx, &trf("CPC-Power's download did not work: {why}.", &[("why", &why)]));
         }
     }
 }
@@ -1705,16 +1723,16 @@ fn check_panel(app: &mut App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaSha
         .padding((14, 12))
         .fill_x()
         .accessibility_role(Aria::GROUP)
-        .accessibility_label("CPC-Power's download check")
+        .accessibility_label(tr("CPC-Power's download check"))
         .children(SkiaStack::new().spacing(8).fill_x().children((
-            caption("Type the letters of the first picture in the order the second one gives."),
+            caption(tr("Type the letters of the first picture in the order the second one gives.")),
             picture(&letters, 200.0, 70.0),
             picture(&order, 200.0, 70.0),
             SkiaRow::new().spacing(8).children((
-                field(app.software.letters.clone(), "The letters, in the order asked", 120.0)
+                field(app.software.letters.clone(), tr("The letters, in the order asked"), 120.0)
                     .on_text_changed(|_me, app: &mut App, _cx, text| app.software.letters = text.to_owned())
                     .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx)),
-                button("Send", "Sends the letters; the disk downloads when they are right", send_check).assign(&mut check_send),
+                button(tr("Send"), tr("Sends the letters; the disk downloads when they are right"), send_check).assign(&mut check_send),
             )),
         )));
     app.software.check_send = check_send;
@@ -1728,7 +1746,7 @@ fn send_check(app: &mut App, cx: &mut Cx) {
     }
     set_check_sending(app, cx, true);
     app.software.check = Some(remote::check_answer(cx, app.software.cookie.clone(), letters));
-    status(app, cx, "Checking the letters; the download starts a few seconds after…");
+    status(app, cx, tr("Checking the letters; the download starts a few seconds after…"));
 }
 
 /// Send while CPC-Power checks the letters: off, back on when it answers (right letters, a new
@@ -1800,7 +1818,7 @@ fn play(app: &mut App, cx: &mut Cx) {
         return;
     }
     if entry.download.is_empty() {
-        status(app, cx, "Its disk is not known yet: wait for the details, or open its page.");
+        status(app, cx, tr("Its disk is not known yet: wait for the details, or open its page."));
         return;
     }
     let cached = app.software.cache.as_ref().map(|c| c.join(format!("{}.dsk", safe_name(&entry.id))));
@@ -1820,7 +1838,7 @@ fn play(app: &mut App, cx: &mut Cx) {
     }
     let url = app.software.sources[s].resolve(&entry.download);
     app.software.busy = true;
-    status(app, cx, "Downloading…");
+    status(app, cx, tr("Downloading…"));
     // The tests serve the download through the engine's fetch.
     #[cfg(any(target_os = "emscripten", test))]
     fetch_download(cx, remote::download_addresses(&url), entry, cached);
@@ -1854,17 +1872,17 @@ const NO_CPC_FILE: &str = "the ZIP file holds no CPC file";
 pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u8>)>, &'static str> {
     let readable = |image: Vec<u8>| match drawncpc_core::system::bus::fdc::dsk_file::Disk::load(image.clone(), PathBuf::new()) {
         Ok(disk) if !disk.tracks.is_empty() => Ok(image),
-        _ => Err("it is not a disk image DrawnCPC can read"),
+        _ => Err(n_("it is not a disk image DrawnCPC can read")),
     };
     if bytes.starts_with(b"Rar!") || bytes.starts_with(b"7z\xbc\xaf") {
-        return Err("it is a RAR or 7-Zip archive, which DrawnCPC cannot unpack yet");
+        return Err(n_("it is a RAR or 7-Zip archive, which DrawnCPC cannot unpack yet"));
     }
     if !bytes.starts_with(b"PK") {
         return Ok(vec![(String::new(), readable(bytes.to_vec())?)]);
     }
-    let names = zip::names(bytes).ok_or("the ZIP file cannot be read")?;
+    let names = zip::names(bytes).ok_or(n_("the ZIP file cannot be read"))?;
     let mut disks: Vec<String> = match file {
-        Some(f) => vec![names.iter().find(|n| *n == f).cloned().ok_or("the ZIP file does not hold the disk the source names")?],
+        Some(f) => vec![names.iter().find(|n| *n == f).cloned().ok_or(n_("the ZIP file does not hold the disk the source names"))?],
         None => names.iter().filter(|n| n.to_lowercase().ends_with(".dsk")).cloned().collect(),
     };
     if disks.is_empty() && file.is_none() {
@@ -1887,22 +1905,22 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
             .filter(|n| !n.ends_with('/') && !n.to_lowercase().ends_with(".diz"))
             .map(|n| Some((n.rsplit('/').next().unwrap_or(n).to_owned(), zip::read(bytes, n)?)))
             .collect::<Option<_>>()
-            .ok_or("a file in the ZIP cannot be unpacked")?;
+            .ok_or(n_("a file in the ZIP cannot be unpacked"))?;
         if files.is_empty() {
             return Err(NO_CPC_FILE);
         }
         if !files.iter().any(|(_, bytes)| amsdos_header(bytes)) {
-            return Err("its files are not CPC files but files for a PC program (such as .YM tunes for STSound)");
+            return Err(n_("its files are not CPC files but files for a PC program (such as .YM tunes for STSound)"));
         }
         // More than a disk holds (178 KB): made for a hard disk or an M4 card.
-        let image = crate::disk_start::data_disk(&files).ok_or("this release needs a hard disk or an M4 card (and often a RAM expansion), which DrawnCPC does not support for now")?;
+        let image = crate::disk_start::data_disk(&files).ok_or(n_("this release needs a hard disk or an M4 card (and often a RAM expansion), which DrawnCPC does not support for now"))?;
         return Ok(vec![("files.dsk".into(), image)]);
     }
     disks.sort();
     disks
         .into_iter()
         .map(|name| {
-            let image = zip::read(bytes, &name).ok_or("the disk in the ZIP file cannot be unpacked (an old packing method)")?;
+            let image = zip::read(bytes, &name).ok_or(n_("the disk in the ZIP file cannot be unpacked (an old packing method)"))?;
             Ok((name, readable(image)?))
         })
         .collect()
@@ -1936,9 +1954,9 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
     app.software.busy = false;
     if bytes.is_empty() {
         let why = if cfg!(target_os = "emscripten") {
-            "The file did not come through. Try Play again in a moment, or open its page, download it there, then File > Insert disk or tape."
+            tr("The file did not come through. Try Play again in a moment, or open its page, download it there, then File > Insert disk or tape.")
         } else {
-            "No answer from the site that has it. Check the connection, or open its page."
+            tr("No answer from the site that has it. Check the connection, or open its page.")
         };
         status(app, cx, why);
         return;
@@ -1989,8 +2007,8 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
             };
             start(app, cx, image, path);
         }
-        Err(NO_CPC_FILE) => status(app, cx, "Nothing to start: this title's download holds no disk or tape. Save as… gets the file."),
-        Err(why) => status(app, cx, &format!("Downloaded, but {why}.")),
+        Err(NO_CPC_FILE) => status(app, cx, tr("Nothing to start: this title's download holds no disk or tape. Save as… gets the file.")),
+        Err(why) => status(app, cx, &trf("Downloaded, but {why}.", &[("why", tr(why))])),
     }
 }
 
@@ -1998,7 +2016,7 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
 fn save_title(app: &mut App, cx: &mut Cx) {
     let Some((s, _, entry)) = shown_entry(app) else { return };
     if entry.download.is_empty() {
-        status(app, cx, "Its file is not known yet: wait for the details, or open its page.");
+        status(app, cx, tr("Its file is not known yet: wait for the details, or open its page."));
         return;
     }
     let url = app.software.sources[s].resolve(&entry.download);
@@ -2009,7 +2027,7 @@ fn save_title(app: &mut App, cx: &mut Cx) {
 
 /// The title's disks, each with a Play, under the buttons.
 fn offer_disks(app: &mut App, cx: &mut Cx, choices: Vec<(String, PathBuf)>) {
-    status(app, cx, &format!("It holds {} disks: pick the one to start.", choices.len()));
+    status(app, cx, &trf("It holds {count} disks: pick the one to start.", &[("count", &choices.len().to_string())]));
     app.software.choices = choices;
     app.software.extra_shown = None;
 }
@@ -2019,7 +2037,7 @@ fn play_choice(app: &mut App, cx: &mut Cx, path: PathBuf) {
     let image = app.software.picked.get(&path).cloned().or_else(|| std::fs::read(&path).ok());
     match image {
         Some(image) => start(app, cx, image, path),
-        None => status(app, cx, "That disk is gone from the disk folder: press Play again."),
+        None => status(app, cx, tr("That disk is gone from the disk folder: press Play again.")),
     }
 }
 
@@ -2028,20 +2046,20 @@ fn play_choice(app: &mut App, cx: &mut Cx, path: PathBuf) {
 #[cfg_attr(target_os = "emscripten", allow(dead_code))]
 pub fn tape_from(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     let image = if bytes.starts_with(b"PK") {
-        let names = zip::names(bytes).ok_or("the ZIP file cannot be read")?;
+        let names = zip::names(bytes).ok_or(n_("the ZIP file cannot be read"))?;
         let name = names
             .iter()
             .find(|n| {
                 let n = n.to_lowercase();
                 n.ends_with(".cdt") || n.ends_with(".tzx")
             })
-            .ok_or("the ZIP file holds no tape image")?;
-        zip::read(bytes, name).ok_or("the ZIP file cannot be read")?
+            .ok_or(n_("the ZIP file holds no tape image"))?;
+        zip::read(bytes, name).ok_or(n_("the ZIP file cannot be read"))?
     } else {
         bytes.to_vec()
     };
     if !image.starts_with(b"ZXTape!") {
-        return Err("it is not a tape image DrawnCPC can read");
+        return Err(n_("it is not a tape image DrawnCPC can read"));
     }
     Ok(image)
 }
@@ -2061,7 +2079,7 @@ fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     if std::mem::take(&mut app.software.insert) {
         crate::insert_in_deck(app, cx, Disk { image, path });
         cx.pop_to_root(app.shell);
-        cx.show_toast(app.shell, "The tape is in the deck: type |TAPE then RUN\", or press Play.", 6000.0);
+        cx.show_toast(app.shell, tr("The tape is in the deck: type |TAPE then RUN\", or press Play."), 6000.0);
         return;
     }
     crate::put_in_deck(app, cx, Disk { image, path });
@@ -2075,7 +2093,7 @@ fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     if std::mem::take(&mut app.software.insert) {
         crate::insert_in_drive(app, cx, Disk { image, path });
         cx.pop_to_root(app.shell);
-        cx.show_toast(app.shell, "The disk is in drive A: type CAT to see it, or press Play.", 6000.0);
+        cx.show_toast(app.shell, tr("The disk is in drive A: type CAT to see it, or press Play."), 6000.0);
         return;
     }
     crate::put_in_drive(app, cx, Disk { image, path });
@@ -2084,19 +2102,19 @@ fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
 
 fn state_text(source: &Source) -> String {
     match &source.state {
-        State::Loading => "loading…".into(),
-        State::Ready => format!("{} titles", source.entries.len()),
-        State::Failed(why) => format!("cannot be read: {why}"),
+        State::Loading => tr("loading…").into(),
+        State::Ready => trf("{titles} titles", &[("titles", &source.entries.len().to_string())]),
+        State::Failed(why) => trf("cannot be read: {why}", &[("why", why)]),
     }
 }
 
 fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
     let source = &app.software.sources[i];
     let title = match source.kind {
-        Kind::Archive => format!("{} (built in: archive.org, its CPC software library)", source.name),
-        Kind::CpcPower => format!("{} (built in: cpc-power.com, its database of 20,000 programs)", source.name),
-        Kind::Pouet => format!("{} (built in: pouet.net, the demoscene's prods for the CPC: demos, intros, diskmags, music disks)", source.name),
-        Kind::Genesis => format!("{} (built in: genesis8bit.fr: free and ex-commercial games, demos, disk zines, music, utilities)", source.name),
+        Kind::Archive => trf("{name} (built in: archive.org, its CPC software library)", &[("name", &source.name)]),
+        Kind::CpcPower => trf("{name} (built in: cpc-power.com, its database of 20,000 programs)", &[("name", &source.name)]),
+        Kind::Pouet => trf("{name} (built in: pouet.net, the demoscene's prods for the CPC: demos, intros, diskmags, music disks)", &[("name", &source.name)]),
+        Kind::Genesis => trf("{name} (built in: genesis8bit.fr: free and ex-commercial games, demos, disk zines, music, utilities)", &[("name", &source.name)]),
         _ => source.name.clone(),
     };
     let mut text: Vec<Detached> = vec![
@@ -2109,7 +2127,7 @@ fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
     let mut row: Vec<Detached> = vec![SkiaStack::new().spacing(4).vertical_options(LayoutOptions::Center).children(text).into()];
     if source.url.is_some() {
         row.push(
-            button("Remove", "Removes this source", move |app: &mut App, _cx| {
+            button(tr("Remove"), tr("Removes this source"), move |app: &mut App, _cx| {
                 app.software.sources.remove(i);
                 app.software.save();
             })
@@ -2134,16 +2152,16 @@ fn sources_page(app: &mut App) -> Build<SkiaScroll> {
     app.software.page = Some(Page::Sources);
     app.software.list_shown = None;
     page(vec![
-        caption("A source is a DrawnCPC index file on the web: its name and a list of titles, each with its screenshot, text and disk address.").fill_x().into(),
-        SkiaStack::new().spacing(8).fill_x().accessibility_role(Aria::LIST).accessibility_label("Sources").assign(&mut app.software.list).into(),
+        caption(tr("A source is a DrawnCPC index file on the web: its name and a list of titles, each with its screenshot, text and disk address.")).fill_x().into(),
+        SkiaStack::new().spacing(8).fill_x().accessibility_role(Aria::LIST).accessibility_label(tr("Sources")).assign(&mut app.software.list).into(),
         SkiaRow::new()
             .spacing(8)
             .children((
-                caption("Add"),
-                field(app.software.new_source.clone(), "Address of a source's index file", 420.0)
+                caption(tr("Add")),
+                field(app.software.new_source.clone(), tr("Address of a source's index file"), 420.0)
                     .placeholder_text("https://example.org/cpc/index.json")
                     .on_text_changed(|_me, app: &mut App, _cx, text| app.software.new_source = text.to_owned()),
-                button("Add", "Adds the source and loads its list", add_source),
+                button(tr("Add"), tr("Adds the source and loads its list"), add_source),
             ))
             .into(),
         tools::page_text("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().is_visible(false).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.note).into(),
@@ -2157,13 +2175,13 @@ fn add_source(app: &mut App, cx: &mut Cx) {
         return;
     }
     if app.software.sources.iter().any(|s| s.url.as_deref() == Some(url.as_str())) {
-        set_note(app, cx, "That source is in the list already.");
+        set_note(app, cx, tr("That source is in the list already."));
         return;
     }
     app.software.sources.push(Source { kind: Kind::Index, url: Some(url.clone()), name: url, entries: Vec::new(), state: State::Loading });
     app.software.save();
     load_sources(app, cx);
-    set_note(app, cx, "Added. Its titles show in the list once it has loaded.");
+    set_note(app, cx, tr("Added. Its titles show in the list once it has loaded."));
 }
 
 #[cfg(test)]

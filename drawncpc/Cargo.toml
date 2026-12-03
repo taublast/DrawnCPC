@@ -26,6 +26,8 @@ drawnui-audio = { version = "0.1", default-features = false }
 
 # The native file dialog (Insert disk). The browser build has none yet.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
+# The system's language (the browser asks navigator.language).
+sys-locale = "0.3"
 rfd = "0.17"
 # CPC-Power's download check (a session cookie and a form): already in the build through
 # drawnui's http feature.

@@ -8,6 +8,7 @@ mod disk_start;
 mod drive_sound;
 mod helpers;
 mod hexedit;
+mod i18n;
 mod joystick;
 mod keys;
 mod menu;
@@ -29,6 +30,7 @@ mod tests;
 #[cfg(test)]
 mod shaker;
 
+use crate::i18n::{tr, trf};
 use std::path::PathBuf;
 
 use drawnui::prelude::*;
@@ -203,6 +205,25 @@ pub struct App {
     software: software::Software,
     /// The window is in the background (phones): no sound.
     hidden: bool,
+    /// The language picked in Settings ("": the system's), and where it is kept.
+    pub language: &'static str,
+    language_file: Option<PathBuf>,
+    /// The window is built again before the next frame (a new language).
+    rebuild: bool,
+    /// What holds the window's content, built again on a new language.
+    root: Handle<SkiaLayout>,
+    /// Commands > Screenshot: the folder the desktop saves them in.
+    pub screenshots: Screenshots,
+}
+
+/// Where screenshots go (desktop): the folder picked the first time, kept in a file.
+#[derive(Default)]
+pub struct Screenshots {
+    pub folder: Option<PathBuf>,
+    file: Option<PathBuf>,
+    /// The folder dialog open now, and the picture waiting for its folder (none: Change folder…).
+    #[cfg(not(target_os = "emscripten"))]
+    pick: Option<(std::sync::mpsc::Receiver<Option<PathBuf>>, Option<Vec<u8>>)>,
 }
 
 impl App {
@@ -265,7 +286,20 @@ impl App {
             debugger: debugger::Debugger::default(),
             software: software::Software::load(files),
             hidden: false,
+            language: "",
+            language_file: data.as_ref().map(|d| d.join("language.txt")),
+            rebuild: false,
+            root: Handle::default(),
+            screenshots: Screenshots::default(),
         };
+        // The language comes before the window is built: every text is made in it.
+        let saved = app.language_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+        app.language = i18n::LANGUAGES.iter().map(|(code, _)| *code).find(|code| *code == saved.trim()).unwrap_or("");
+        i18n::set(app.language);
+        if !cfg!(target_os = "emscripten") {
+            app.screenshots.file = data.as_ref().map(|d| d.join("screenshot-folder.txt"));
+            app.screenshots.folder = app.screenshots.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| PathBuf::from(t.trim())).filter(|f| !f.as_os_str().is_empty());
+        }
         // No disk asked for on the command line: the one in drive A last time, if it is still there.
         if app.disk.is_none() {
             app.disk = app.last_disk_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|path| {
@@ -302,11 +336,11 @@ impl App {
         if let Some(tape) = self.tape.as_ref().filter(|_| self.tape_active) {
             let name = tape.path.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
             let at = (self.driver.tape_progress().unwrap_or(0.0) * 100.0) as u32;
-            return format!("Tape: {} · {at}%", short_name(&name));
+            return trf("Tape: {name} · {at}%", &[("name", &short_name(&name)), ("at", &at.to_string())]);
         }
         match &self.disk {
-            Some(disk) => format!("Drive A: {}", short_name(&disk.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
-            None => "Drive A: empty".into(),
+            Some(disk) => trf("Drive A: {name}", &[("name", &short_name(&disk.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()))]),
+            None => tr("Drive A: empty").into(),
         }
     }
 
@@ -485,6 +519,13 @@ impl App {
         }
     }
 
+    /// The window was built again: the screens show everything anew.
+    fn forget_shown(&mut self) {
+        self.software.forget_shown();
+        self.debugger.forget_shown();
+        self.tools.forget_shown();
+    }
+
     pub(crate) fn reset(&mut self) {
         self.keep_written_disk();
         self.held.clear();
@@ -498,6 +539,12 @@ impl App {
 /// One drawn frame: the keys that came in, then the emulated time that passed, then the newest
 /// CPC frame onto the screen.
 fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
+    if std::mem::take(&mut app.rebuild) {
+        cx.postpone_before_draw(rebuild);
+        return;
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    screenshot_tick(app, cx);
     if !app.focused_once {
         app.focused_once = true;
         cx.focus(Some(app.screen));
@@ -534,6 +581,13 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     };
     if lost {
         app.release_all();
+    }
+    // The screenshot key, also while frozen; the CPC never gets it.
+    let shot = app.keymap.screenshot;
+    let shot_pressed = keys.iter().any(|k| matches!(k, KeyInput::Down(c) if Some(*c) == shot));
+    let keys: Vec<KeyInput> = keys.into_iter().filter(|k| !matches!(k, KeyInput::Down(c) | KeyInput::Up(c) if Some(*c) == shot)).collect();
+    if shot_pressed {
+        screenshot(app, cx);
     }
     // Frozen: the CPC takes no keys and does not run.
     let keys = if app.tools.frozen { Vec::new() } else { keys };
@@ -649,10 +703,10 @@ fn open_disk_dialog(app: &mut App) {
     let (answer, answers) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let picked = rfd::FileDialog::new()
-            .set_title("Insert a disk or a tape")
-            .add_filter("CPC disk or tape image", &["dsk", "cdt", "tzx"])
-            .add_filter("CPC disk image", &["dsk"])
-            .add_filter("CPC tape image", &["cdt", "tzx"])
+            .set_title(tr("Insert a disk or a tape"))
+            .add_filter(tr("CPC disk or tape image"), &["dsk", "cdt", "tzx"])
+            .add_filter(tr("CPC disk image"), &["dsk"])
+            .add_filter(tr("CPC tape image"), &["cdt", "tzx"])
             .pick_file();
         let _ = answer.send(picked);
     });
@@ -687,6 +741,115 @@ fn save_disk(app: &mut App) {
     save_file(format!("{stem}.dsk"), disk.image.clone());
 }
 
+/// Commands > Screenshot (and its key): the CPC's picture as a PNG, the app around it left out.
+/// The browser downloads it; the desktop saves it in the screenshots folder, asked for the first
+/// time.
+fn screenshot(app: &mut App, cx: &mut Cx) {
+    let info = ImageInfo::new((SCREEN_BUFFER_WIDTH as i32, SCREEN_BUFFER_HEIGHT as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let Some(png) = images::raster_from_data(&info, Data::new_copy(&app.video.frame), SCREEN_BUFFER_WIDTH * 4)
+        .and_then(|image| image.encode(None, drawnui::skia::EncodedImageFormat::PNG, None))
+    else {
+        return;
+    };
+    let png = png.as_bytes().to_vec();
+    #[cfg(target_os = "emscripten")]
+    {
+        let _ = cx;
+        save_file("DrawnCPC.png".into(), png);
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    match app.screenshots.folder.clone().filter(|f| f.is_dir()) {
+        Some(folder) => save_screenshot(app, cx, &folder, &png),
+        None => pick_screenshot_folder(app, Some(png)),
+    }
+}
+
+/// `png` saved in `folder` under the next free name (DrawnCPC 1.png, DrawnCPC 2.png, …).
+#[cfg(not(target_os = "emscripten"))]
+fn save_screenshot(app: &App, cx: &mut Cx, folder: &std::path::Path, png: &[u8]) {
+    let path = (1..).map(|n| folder.join(format!("DrawnCPC {n}.png"))).find(|p| !p.exists()).expect("a free name");
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match std::fs::write(&path, png) {
+        Ok(()) => cx.show_toast(app.shell(), &trf("Saved {name}", &[("name", &name)]), 3000.0),
+        Err(error) => cx.show_toast(app.shell(), &trf("The screenshot cannot be saved: {why}.", &[("why", &error.to_string())]), 6000.0),
+    }
+}
+
+/// Asks for the screenshots folder (on a thread: the dialog would stop the CPC); `png` is saved
+/// there once it is picked.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn pick_screenshot_folder(app: &mut App, png: Option<Vec<u8>>) {
+    {
+        if app.screenshots.pick.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let title = tr("Folder for screenshots");
+        let start = app.screenshots.folder.clone();
+        std::thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new().set_title(title);
+            if let Some(start) = start {
+                dialog = dialog.set_directory(start);
+            }
+            let _ = tx.send(dialog.pick_folder());
+        });
+        app.screenshots.pick = Some((rx, png));
+    }
+}
+
+/// Every frame: the folder picked for screenshots is kept, and the waiting picture saved there.
+#[cfg(not(target_os = "emscripten"))]
+fn screenshot_tick(app: &mut App, cx: &mut Cx) {
+    let Some(picked) = app.screenshots.pick.as_ref().and_then(|(rx, _)| rx.try_recv().ok()) else { return };
+    let Some((_, png)) = app.screenshots.pick.take() else { return };
+    let Some(folder) = picked else { return };
+    if let Some(file) = &app.screenshots.file {
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(file, folder.to_string_lossy().as_bytes());
+    }
+    app.screenshots.folder = Some(folder.clone());
+    if let Some(png) = png {
+        save_screenshot(app, cx, &folder, &png);
+    }
+}
+
+/// Settings > Language: `code` ("": the system's) is kept and the window speaks it from the next
+/// frame.
+pub(crate) fn set_language(app: &mut App, code: &'static str) {
+    if app.language == code {
+        return;
+    }
+    app.language = code;
+    if let Some(file) = &app.language_file {
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(file, code);
+    }
+    let before = i18n::current();
+    i18n::set(code);
+    // "System" may be the language shown already: the window stays as it is.
+    app.rebuild = i18n::current() != before;
+}
+
+/// The window built again in the new language, on the screen that was open (Settings).
+fn rebuild(app: &mut App, cx: &mut Cx) {
+    menu::window_unfocused(app, cx);
+    let route = app.tools.route.clone();
+    cx.clear_children(app.root);
+    app.forget_shown();
+    let content = content(app);
+    cx.add_child(app.root, content);
+    // The CPC's picture comes back at once, also while it is frozen.
+    app.video.fresh = true;
+    // The shell puts up its root page at its first layout: a route pushed before that is dropped.
+    if !route.is_empty() {
+        cx.after(app.root, 1.0, move |app: &mut App, cx| cx.go_to(app.shell, &route, false));
+    }
+}
+
 /// `bytes` saved as a file named `name`: the desktop asks where; the browser downloads it.
 pub(crate) fn save_file(name: String, bytes: Vec<u8>) {
     #[cfg(target_os = "emscripten")]
@@ -717,7 +880,7 @@ fn put_picked(app: &mut App, cx: &mut Cx, name: String, bytes: Vec<u8>) {
         }
         _ => match software::tape_from(&bytes) {
             Ok(image) => insert_in_deck(app, cx, Disk { image, path }),
-            Err(_) => cx.show_toast(app.shell(), &format!("{name} is no disk or tape image DrawnCPC can read."), 6000.0),
+            Err(_) => cx.show_toast(app.shell(), &trf("{name} is no disk or tape image DrawnCPC can read.", &[("name", &name)]), 6000.0),
         },
     }
 }
@@ -743,7 +906,7 @@ pub(crate) fn insert_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
 /// RUN" (after |TAPE), or presses the green Play.
 pub(crate) fn insert_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
     if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
-        cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
+        cx.show_toast(app.shell(), &trf("This tape cannot be read: {why}.", &[("why", &why)]), 6000.0);
         return;
     }
     remember(app, &tape);
@@ -775,7 +938,7 @@ pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
 /// typed once BASIC is ready, and a key for its "Press PLAY then any key".
 pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
     if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
-        cx.show_toast(app.shell(), &format!("This tape cannot be read: {why}."), 6000.0);
+        cx.show_toast(app.shell(), &trf("This tape cannot be read: {why}.", &[("why", &why)]), 6000.0);
         return;
     }
     remember(app, &tape);
@@ -811,7 +974,7 @@ fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
     let image = std::fs::read(&path).ok().or_else(|| app.recent_media.kept(&path));
     let Some(image) = image else {
         app.recent_media.remove(&path);
-        cx.show_toast(app.shell(), "That file is gone: it is off the Recent list.", 5000.0);
+        cx.show_toast(app.shell(), tr("That file is gone: it is off the Recent list."), 5000.0);
         return;
     };
     // It keeps its name on the list.
@@ -1030,6 +1193,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
         #[cfg(target_os = "emscripten")]
         Action::InsertDisk => web_pick::open(),
         Action::Reset => app.reset(),
+        Action::Screenshot => screenshot(app, cx),
         #[cfg(not(target_os = "emscripten"))]
         Action::Exit => {
             app.keep_written_disk();
@@ -1095,8 +1259,8 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
 /// What screen readers call the CPC screen: where the keys go, and how the menus are reached.
 fn screen_label(app: &App) -> String {
     match app.keymap.menu {
-        Some(key) => format!("Amstrad CPC screen. Keys go to the CPC; {} opens the menu", joystick::key_label(key)),
-        None => "Amstrad CPC screen. Keys go to the CPC".to_owned(),
+        Some(key) => trf("Amstrad CPC screen. Keys go to the CPC; {key} opens the menu", &[("key", &joystick::key_label(key))]),
+        None => tr("Amstrad CPC screen. Keys go to the CPC").to_owned(),
     }
 }
 
@@ -1114,8 +1278,8 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("CPC keyboard")
-        .tooltip("CPC keyboard")
+        .accessibility_label(tr("CPC keyboard"))
+        .tooltip(tr("CPC keyboard"))
         .observe(|me, app: &App| me.set_accessibility_is_pressed(Some(app.keymap.shown)))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
@@ -1146,9 +1310,9 @@ fn catalog_button() -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Find software")
-        .accessibility_hint("Opens the catalog of games, demos and music")
-        .tooltip("Find software")
+        .accessibility_label(tr("Find software"))
+        .accessibility_hint(tr("Opens the catalog of games, demos and music"))
+        .tooltip(tr("Find software"))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
             menu::leave_bar(app, cx);
@@ -1213,7 +1377,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                     .stroke_color(Color::new(0xFF000000))
                     .stroke_width(1)
                     .vertical_options(LayoutOptions::Center)
-                    .tooltip("Disk drive activity")
+                    .tooltip(tr("Disk drive activity"))
                     .assign(&mut app.led),
             ))),
             )),
@@ -1232,8 +1396,8 @@ fn play_button() -> Build<SkiaShape> {
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Autostart")
-        .tooltip("Autostart")
+        .accessibility_label(tr("Autostart"))
+        .tooltip(tr("Autostart"))
         .observe(|me, app: &App| {
             let can_start = app.disk.is_some() || app.tape_active();
             me.set_opacity(if can_start { 1.0 } else { 0.35 });
@@ -1260,8 +1424,8 @@ fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
     let shape = shape
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
-        .accessibility_label("Insert a disk or a tape")
-        .tooltip("Insert disk or tape…")
+        .accessibility_label(tr("Insert a disk or a tape"))
+        .tooltip(tr("Insert disk or tape…"))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
             menu::leave_bar(app, cx);
@@ -1276,9 +1440,14 @@ fn led_glow() -> SkiaShadow {
 }
 
 fn build(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new().fill().assign(&mut app.root).children(content(app))
+}
+
+/// The window's content: built at the start, and again on a new language.
+fn content(app: &mut App) -> Build<SkiaLayout> {
     // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
     let shell = settings::routes(software::routes(tools::routes(SkiaShell::new())))
-        .titles([("music", "Music")])
+        .titles([("music", tr("Music"))])
         .route("music", |app: &mut App, _| music::page(app))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
         .nav_bar_color(Color::new(tools::NAV))

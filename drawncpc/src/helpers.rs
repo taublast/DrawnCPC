@@ -2,6 +2,7 @@
 //! fetched (once, then kept with the other disks), started from drive A, and once it has loaded
 //! the music disk goes back into drive A, where the program reads it.
 
+use crate::i18n::{n_, tr, trf};
 use std::path::PathBuf;
 
 use drawnui::prelude::*;
@@ -55,7 +56,7 @@ pub const SOUNDTRAKKER: Helper = Helper {
     name: "CPC-Soundtrakker 128",
     zip: "https://www.genesis8bit.fr/frontend/music/st-128.zip",
     disk: "ST128.DSK",
-    how: "Space opens DISKOP and Space reads the disk (GET DIR). Right to LOAD SONG, Space, pick a song with the arrows, Space. Then Esc, Right four times to SONG, and Space plays it.",
+    how: n_("Space opens DISKOP and Space reads the disk (GET DIR). Right to LOAD SONG, Space, pick a song with the arrows, Space. Then Esc, Right four times to SONG, and Space plays it."),
 };
 
 /// Tom & Jerry's player of compiled music (Soundtrakker, AMC, AY and game tunes).
@@ -63,7 +64,7 @@ pub const PLAYER: Helper = Helper {
     name: "The Soundtrakker Player",
     zip: "https://www.genesis8bit.fr/frontend/music/tsp14.zip",
     disk: "TSP14.DSK",
-    how: "Press a key, then L lists the tunes: pick one with the arrows, Enter loads it, P plays it.",
+    how: n_("Press a key, then L lists the tunes: pick one with the arrows, Enter loads it, P plays it."),
 };
 
 /// The program a disk needs to be used: none when it has a program of its own. `music`: its
@@ -99,13 +100,13 @@ pub fn run(app: &mut App, cx: &mut Cx, helper: &'static Helper, disk: Disk) {
         launch(app, cx, helper, Disk { image, path: kept.unwrap() }, disk);
         return;
     }
-    toast(app, cx, &format!("Downloading **{}** to play this disk…", helper.name), 4000.0);
+    toast(app, cx, &trf("Downloading **{name}** to play this disk…", &[("name", helper.name)]), 4000.0);
     cx.fetch_bytes(helper.zip, move |cx, bytes| {
         cx.postpone_before_draw(move |app: &mut App, cx| {
             let image = crate::software::disks_from(&bytes, None).ok().and_then(|disks| disks.into_iter().find(|(n, _)| n.eq_ignore_ascii_case(helper.disk)).map(|(_, i)| i));
             let Some(image) = image else {
-                let why = if cfg!(target_os = "emscripten") { "its site does not let a browser page download it" } else { "its site did not answer" };
-                toast(app, cx, &format!("**{}** cannot be downloaded: {why}.", helper.name), 6000.0);
+                let why = if cfg!(target_os = "emscripten") { tr("its site does not let a browser page download it") } else { tr("its site did not answer") };
+                toast(app, cx, &trf("**{name}** cannot be downloaded: {why}.", &[("name", helper.name), ("why", why)]), 6000.0);
                 return;
             };
             let path = match kept {
@@ -129,8 +130,8 @@ fn launch(app: &mut App, cx: &mut Cx, helper: &'static Helper, program: Disk, di
     let joystick_was_on = app.joystick_off();
     crate::put_in_drive(app, cx, program);
     app.helper_swap = Some(Swap { disk, music, helper, motor_seen: false, frames: 0 });
-    let joystick = if joystick_was_on { " The joystick is off so the arrows reach it (Settings > Joystick switches it back)." } else { "" };
-    toast(app, cx, &format!("Starting **{}**; the music disk goes back in drive A once it has loaded.{joystick}", helper.name), 6000.0);
+    let joystick = if joystick_was_on { tr(" The joystick is off so the arrows reach it (Settings > Joystick switches it back).") } else { "" };
+    toast(app, cx, &trf("Starting **{name}**; the music disk goes back in drive A once it has loaded.{joystick}", &[("name", helper.name), ("joystick", joystick)]), 6000.0);
 }
 
 /// Every frame: once the program has loaded (the drive ran, then stopped), the music disk goes in.
@@ -144,7 +145,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
     }
     let swap = app.helper_swap.take().unwrap();
     app.insert_only(cx, swap.disk, swap.music);
-    toast(app, cx, &format!("The music disk is in drive A. In **{}**: {}", swap.helper.name, swap.helper.how), 15000.0);
+    toast(app, cx, &trf("The music disk is in drive A. In **{name}**: {how}", &[("name", swap.helper.name), ("how", tr(swap.helper.how))]), 15000.0);
 }
 
 fn toast(app: &App, cx: &mut Cx, text: &str, ms: f32) {

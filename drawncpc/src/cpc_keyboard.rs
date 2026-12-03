@@ -4,6 +4,7 @@
 //! them go. It fits its width; on a phone-wide window (`COMPACT_BELOW`) the main block fills the
 //! width with taller keys, and the function and cursor keys line up in a row of their own below it.
 
+use crate::i18n::{tr, trf};
 use drawnui::Detached;
 use drawnui::prelude::*;
 
@@ -192,11 +193,11 @@ fn legend(key: &Key) -> (String, String) {
 /// What screen readers call a key.
 fn spoken(key: &Key) -> String {
     match key.key {
-        "Space" => "Space".into(),
-        "ArrowUp" => "Cursor up".into(),
-        "ArrowDown" => "Cursor down".into(),
-        "ArrowLeft" => "Cursor left".into(),
-        "ArrowRight" => "Cursor right".into(),
+        "Space" => tr("Space").into(),
+        "ArrowUp" => tr("Cursor up").into(),
+        "ArrowDown" => tr("Cursor down").into(),
+        "ArrowLeft" => tr("Cursor left").into(),
+        "ArrowRight" => tr("Cursor right").into(),
         _ => {
             let (main, shifted) = legend(key);
             if shifted.is_empty() || shifted == " " { main } else { format!("{main} {shifted}") }
@@ -349,10 +350,10 @@ fn key_view(index: usize, key: &'static Key, compact: bool) -> Build<SkiaShape> 
     let legend = if name == "Enter" { legend.vertical_options(LayoutOptions::End).margin((0.0, 0.0, 0.0, (UNIT * row - GAP) / 2.0 - 7.0)) } else { legend.vertical_options(LayoutOptions::Center) };
     key_face(index, name, base, place(key, compact))
         .accessibility_role(Aria::BUTTON)
-        .accessibility_label(format!("{} key", spoken(key)))
+        .accessibility_label(trf("{key} key", &[("key", &spoken(key))]))
         .observe(move |me, app: &App| {
             if follows {
-                me.set_accessibility_label(format!("{} key", spoken(key)));
+                me.set_accessibility_label(trf("{key} key", &[("key", &spoken(key))]));
             }
             if is_modifier(name) {
                 me.set_accessibility_is_pressed(Some(app.drawn_keys.latched.contains(&name)));
@@ -396,7 +397,7 @@ pub fn view(app: &mut App) -> Build<SkiaLayout> {
         .height_request(MAX_HEIGHT)
         .background_color(Color::new(PANEL))
         .accessibility_role(Aria::GROUP)
-        .accessibility_label("CPC keyboard")
+        .accessibility_label(tr("CPC keyboard"))
         .observe(|me, app: &App| me.set_is_visible(app.keymap.shown))
         // A press that ends off its key still lets the key go.
         .consume_gestures(|_me, app: &mut App, _cx, g| {

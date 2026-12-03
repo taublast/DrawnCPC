@@ -3,6 +3,7 @@
 //! disk is read. The emulator reports what the drive does; the sound runs on the audio thread.
 //! Every part has a setting, tuned by ear against the real drive.
 
+use crate::i18n::n_;
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -19,16 +20,16 @@ pub struct Knob {
 
 /// The settings, in the order of the sound: the motor first, then the head, then reading.
 pub const KNOBS: [Knob; 10] = [
-    Knob { name: "Motor pitch", unit: "Hz", min: 40.0, max: 250.0, step: 1.0, default: 110.0 },
-    Knob { name: "Motor hum", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 20.0 },
-    Knob { name: "Motor whine", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 6.0 },
-    Knob { name: "Spin-up", unit: "ms", min: 50.0, max: 1500.0, step: 10.0, default: 430.0 },
-    Knob { name: "Step tick", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 40.0 },
-    Knob { name: "Tick tone", unit: "Hz", min: 300.0, max: 5000.0, step: 10.0, default: 350.0 },
-    Knob { name: "Tick brass", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 55.0 },
-    Knob { name: "Tick length", unit: "ms", min: 1.0, max: 30.0, step: 0.5, default: 20.0 },
-    Knob { name: "Step rate", unit: "ms", min: 2.0, max: 30.0, step: 1.0, default: 12.0 },
-    Knob { name: "Read rustle", unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 6.0 },
+    Knob { name: n_("Motor pitch"), unit: "Hz", min: 40.0, max: 250.0, step: 1.0, default: 110.0 },
+    Knob { name: n_("Motor hum"), unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 20.0 },
+    Knob { name: n_("Motor whine"), unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 6.0 },
+    Knob { name: n_("Spin-up"), unit: "ms", min: 50.0, max: 1500.0, step: 10.0, default: 430.0 },
+    Knob { name: n_("Step tick"), unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 40.0 },
+    Knob { name: n_("Tick tone"), unit: "Hz", min: 300.0, max: 5000.0, step: 10.0, default: 350.0 },
+    Knob { name: n_("Tick brass"), unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 55.0 },
+    Knob { name: n_("Tick length"), unit: "ms", min: 1.0, max: 30.0, step: 0.5, default: 20.0 },
+    Knob { name: n_("Step rate"), unit: "ms", min: 2.0, max: 30.0, step: 1.0, default: 12.0 },
+    Knob { name: n_("Read rustle"), unit: "%", min: 0.0, max: 100.0, step: 1.0, default: 6.0 },
 ];
 
 const PITCH: usize = 0;

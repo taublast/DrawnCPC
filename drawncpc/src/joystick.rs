@@ -3,6 +3,7 @@
 //! typing; switched off, the arrows are the CPC's cursor keys again. Kept in the app data folder;
 //! set in Settings > Joystick.
 
+use crate::i18n::{n_, tr, trf};
 use std::path::PathBuf;
 
 use drawnui::KEY_CODES;
@@ -44,12 +45,12 @@ pub const INPUTS: usize = 6;
 pub fn actions() -> [(&'static str, &'static str, InputKey); INPUTS] {
     let fire = fire();
     [
-        ("Up", "JoystickUp", "ArrowUp"),
-        ("Down", "JoystickDown", "ArrowDown"),
-        ("Left", "JoystickLeft", "ArrowLeft"),
-        ("Right", "JoystickRight", "ArrowRight"),
-        ("Fire 1", "JoystickFire1", fire[0]),
-        ("Fire 2", "JoystickFire2", fire[1]),
+        (n_("Up"), "JoystickUp", "ArrowUp"),
+        (n_("Down"), "JoystickDown", "ArrowDown"),
+        (n_("Left"), "JoystickLeft", "ArrowLeft"),
+        (n_("Right"), "JoystickRight", "ArrowRight"),
+        (n_("Fire 1"), "JoystickFire1", fire[0]),
+        (n_("Fire 2"), "JoystickFire2", fire[1]),
     ]
 }
 
@@ -126,37 +127,37 @@ impl Joystick {
 /// A key as people call it.
 pub fn key_label(code: &str) -> String {
     let named = match code {
-        "ArrowUp" => "Up arrow",
-        "ArrowDown" => "Down arrow",
-        "ArrowLeft" => "Left arrow",
-        "ArrowRight" => "Right arrow",
-        "ShiftLeft" => "Left Shift",
-        "ShiftRight" => "Right Shift",
-        "ControlLeft" => "Left Ctrl",
-        "ControlRight" => "Right Ctrl",
-        "AltLeft" if mac() => "Left Option",
-        "AltRight" if mac() => "Right Option",
-        "AltLeft" => "Left Alt",
-        "AltRight" => "Right Alt",
-        "MetaLeft" if mac() => "Left Command",
-        "MetaRight" if mac() => "Right Command",
-        "MetaLeft" | "MetaRight" => "Windows key",
-        "Space" => "Space",
-        "Enter" => "Enter",
-        "NumpadEnter" => "Numpad Enter",
-        "CapsLock" => "Caps Lock",
-        "PageUp" => "Page Up",
-        "PageDown" => "Page Down",
+        "ArrowUp" => n_("Up arrow"),
+        "ArrowDown" => n_("Down arrow"),
+        "ArrowLeft" => n_("Left arrow"),
+        "ArrowRight" => n_("Right arrow"),
+        "ShiftLeft" => n_("Left Shift"),
+        "ShiftRight" => n_("Right Shift"),
+        "ControlLeft" => n_("Left Ctrl"),
+        "ControlRight" => n_("Right Ctrl"),
+        "AltLeft" if mac() => n_("Left Option"),
+        "AltRight" if mac() => n_("Right Option"),
+        "AltLeft" => n_("Left Alt"),
+        "AltRight" => n_("Right Alt"),
+        "MetaLeft" if mac() => n_("Left Command"),
+        "MetaRight" if mac() => n_("Right Command"),
+        "MetaLeft" | "MetaRight" => n_("Windows key"),
+        "Space" => n_("Space"),
+        "Enter" => n_("Enter"),
+        "NumpadEnter" => n_("Numpad Enter"),
+        "CapsLock" => n_("Caps Lock"),
+        "PageUp" => n_("Page Up"),
+        "PageDown" => n_("Page Down"),
         _ => "",
     };
     if !named.is_empty() {
-        return named.into();
+        return tr(named).into();
     }
     if let Some(rest) = code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")) {
         return rest.into();
     }
     if let Some(rest) = code.strip_prefix("Numpad") {
-        return format!("Numpad {rest}");
+        return trf("Numpad {key}", &[("key", rest)]);
     }
     code.into()
 }

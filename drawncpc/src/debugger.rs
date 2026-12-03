@@ -3,6 +3,7 @@
 //! controller), each with the breakpoints of its own kind. They read drawncpc-core's debug views; a
 //! breakpoint that hits freezes the CPC where it stopped.
 
+use crate::i18n::{n_, tr, trf};
 use std::collections::HashMap;
 
 use drawnui::Detached;
@@ -64,6 +65,14 @@ pub struct Debugger {
     /// The flag buttons and the F they show.
     flags: Vec<Handle<SkiaButton>>,
     flags_shown: Option<u8>,
+}
+
+impl Debugger {
+    /// The window was built again: every part is shown anew.
+    pub fn forget_shown(&mut self) {
+        self.list_shown = None;
+        self.flags_shown = None;
+    }
 }
 
 /// Which breakpoints a screen lists: the debugger all of them, a chip screen its own.
@@ -224,8 +233,8 @@ fn status_text(app: &mut App) -> String {
     }
     let pc = app.driver.debug_view().cpu.register_pc;
     match &app.debugger.stopped {
-        Some(why) => format!("Stopped at &{pc:04X}: {why}."),
-        None => format!("Frozen at &{pc:04X}."),
+        Some(why) => trf("Stopped at {address}: {why}.", &[("address", &format!("&{pc:04X}")), ("why", why)]),
+        None => trf("Frozen at {address}.", &[("address", &format!("&{pc:04X}"))]),
     }
 }
 
@@ -253,7 +262,7 @@ pub fn tick(app: &mut App, cx: &mut Cx, view: View) {
         let parent = app.debugger.list;
         cx.clear_children(parent);
         if list.is_empty() {
-            cx.add_child(parent, caption("None yet."));
+            cx.add_child(parent, caption(tr("None yet.")));
         }
         for (id, text, on) in list {
             cx.add_child(parent, breakpoint_row(id, text, on));
@@ -293,20 +302,20 @@ fn hardware_color(index: u8) -> Color {
 
 fn breakpoint_row(id: BreakpointId, text: String, on: bool) -> Build<SkiaLayout> {
     SkiaRow::new().spacing(8).fill_x().children((
-        button(if on { "On" } else { "Off" }, "Switches the breakpoint on or off", move |app: &mut App, _cx| {
+        button(if on { tr("On") } else { tr("Off") }, tr("Switches the breakpoint on or off"), move |app: &mut App, _cx| {
             app.driver.breakpoint_manager().enable_breakpoint(id, !on);
         })
         .width_request(52)
-        .accessibility_label(format!("{text}: {}", if on { "on" } else { "off" })),
+        .accessibility_label(format!("{text}: {}", if on { tr("on") } else { tr("off") })),
         tools::page_text(text.clone())
             .font_family(MONO)
             .font_size(13)
             .text_color(Color::new(if on { TEXT } else { MUTED }))
             .vertical_options(LayoutOptions::Center),
-        button("Remove", "Removes the breakpoint", move |app: &mut App, _cx| {
+        button(tr("Remove"), tr("Removes the breakpoint"), move |app: &mut App, _cx| {
             app.driver.breakpoint_manager().remove_breakpoint(id);
         })
-        .accessibility_label(format!("Remove {text}"))
+        .accessibility_label(trf("Remove {name}", &[("name", &text)]))
         .horizontal_options(LayoutOptions::End),
     ))
 }
@@ -341,7 +350,7 @@ fn add(app: &mut App, cx: &mut Cx, breakpoint: Option<AnyBreakpoint>, error: &st
         Some(b) => {
             let text = describe(&b);
             app.driver.breakpoint_manager().add_breakpoint(b);
-            set_note(app, cx, &format!("Stops on {text}."));
+            set_note(app, cx, &trf("Stops on {name}.", &[("name", &text)]));
         }
         None => set_note(app, cx, error),
     }
@@ -423,14 +432,14 @@ fn set_register(app: &mut App, name: &str, value: &str) -> bool {
 }
 
 /// The flags one can switch: their bit in F and name.
-const FLAGS: [(u8, &str, &str); 6] = [(0x80, "S", "Sign"), (0x40, "Z", "Zero"), (0x10, "H", "Half carry"), (0x04, "P/V", "Parity / overflow"), (0x02, "N", "Subtract"), (0x01, "C", "Carry")];
+const FLAGS: [(u8, &str, &str); 6] = [(0x80, "S", n_("Sign")), (0x40, "Z", n_("Zero")), (0x10, "H", n_("Half carry")), (0x04, "P/V", n_("Parity / overflow")), (0x02, "N", n_("Subtract")), (0x01, "C", n_("Carry"))];
 
 /// The flag buttons, lit for the flags set in F.
 fn flag_buttons(app: &mut App) -> Build<SkiaLayout> {
     let f = app.driver.debug_view().cpu.register_f;
     app.debugger.flags = vec![Handle::default(); FLAGS.len()];
     app.debugger.flags_shown = Some(f);
-    let mut children: Vec<Detached> = vec![caption("Flags").into()];
+    let mut children: Vec<Detached> = vec![caption(tr("Flags")).into()];
     for ((bit, name, long), handle) in FLAGS.iter().zip(app.debugger.flags.iter_mut()) {
         let (bit, on) = (*bit, f & *bit != 0);
         children.push(
@@ -446,9 +455,9 @@ fn flag_buttons(app: &mut App) -> Build<SkiaLayout> {
                 .padding((4, 0))
                 .width_request(60)
                 .accessibility_role(Aria::SWITCH)
-                .accessibility_label(format!("{long} flag"))
+                .accessibility_label(trf("{name} flag", &[("name", tr(long))]))
                 .accessibility_is_pressed(Some(on))
-                .tooltip(format!("{long}: click to switch"))
+                .tooltip(trf("{name}: click to switch", &[("name", tr(long))]))
                 .on_hovered(move |me, app: &mut App, _cx, hover| {
                     let on = app.debugger.flags_shown.is_some_and(|f| f & bit != 0);
                     me.set_background_color(Color::new(if on { tools::SELECTED } else if hover { crate::menu::BUTTON_HOVER } else { tools::BUTTON }));
@@ -522,7 +531,7 @@ pub fn stopped(app: &mut App, cx: &mut Cx) {
         .filter(|(_, b)| b.triggered().is_some() && !b.one_shot())
         .map(|(_, b)| describe(b))
         .collect();
-    let why = if hits.is_empty() { "step done".to_owned() } else { format!("breakpoint {}", hits.join(", ")) };
+    let why = if hits.is_empty() { tr("step done").to_owned() } else { trf("breakpoint {names}", &[("names", &hits.join(", "))]) };
     tools::set_frozen(app, cx, true);
     app.debugger.stopped = Some(why);
     tools::badge_text(app, cx);
@@ -547,9 +556,9 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
     if view == View::Cpu {
         rows.push(
             row(vec![
-                button("Step into", "Runs one instruction", |app: &mut App, cx| step(app, cx, Step::Into)).into(),
-                button("Step over", "Runs one instruction, a CALL with all of its routine", |app: &mut App, cx| step(app, cx, Step::Over)).into(),
-                button("Step out", "Runs until the routine returns", |app: &mut App, cx| step(app, cx, Step::Out)).into(),
+                button(tr("Step into"), tr("Runs one instruction"), |app: &mut App, cx| step(app, cx, Step::Into)).into(),
+                button(tr("Step over"), tr("Runs one instruction, a CALL with all of its routine"), |app: &mut App, cx| step(app, cx, Step::Over)).into(),
+                button(tr("Step out"), tr("Runs until the routine returns"), |app: &mut App, cx| step(app, cx, Step::Out)).into(),
             ])
             .into(),
         );
@@ -563,10 +572,10 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
             .text_color(Color::new(TEXT))
             .fill_x()
             .accessibility_label(match view {
-                View::Cpu => "Registers",
-                View::Crtc => "CRTC registers and counters",
-                View::GateArray => "Gate Array state",
-                _ => "Disk controller state",
+                View::Cpu => tr("Registers"),
+                View::Crtc => tr("CRTC registers and counters"),
+                View::GateArray => tr("Gate Array state"),
+                _ => tr("Disk controller state"),
             })
             .assign(&mut app.debugger.values)
             .into(),
@@ -575,15 +584,15 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
         rows.push(flag_buttons(app).into());
         rows.push(
             row(vec![
-                caption("Set").into(),
-                input(app, "set_reg", "Register to set: A, HL, PC, BC' and so on", "HL", 120.0).into(),
-                input(app, "set_value", "New value, in hex", "&4000", 90.0).into(),
-                button("Set", "Puts the value in the register", |app: &mut App, cx| {
+                caption(tr("Set")).into(),
+                input(app, "set_reg", tr("Register to set: A, HL, PC, BC' and so on"), "HL", 120.0).into(),
+                input(app, "set_value", tr("New value, in hex"), "&4000", 90.0).into(),
+                button(tr("Set"), tr("Puts the value in the register"), |app: &mut App, cx| {
                     let (name, value) = (text_of(app, "set_reg"), text_of(app, "set_value"));
                     if set_register(app, &name, &value) {
-                        set_note(app, cx, &format!("{} set to {}.", name.trim().to_ascii_uppercase(), value.trim()));
+                        set_note(app, cx, &trf("{register} set to {value}.", &[("register", &name.trim().to_ascii_uppercase()), ("value", value.trim())]));
                     } else {
-                        set_note(app, cx, "Type a register (A to L, I, R, IXH to IYL, AF to PC, AF' to HL') and a value in hex that fits it.");
+                        set_note(app, cx, tr("Type a register (A to L, I, R, IXH to IYL, AF to PC, AF' to HL') and a value in hex that fits it."));
                     }
                 })
                 .into(),
@@ -592,18 +601,18 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
         );
     }
     if view == View::GateArray {
-        rows.push(section("Palette").into());
+        rows.push(section(tr("Palette")).into());
         rows.push(palette(app).into());
     }
-    rows.push(section("Stop when").into());
+    rows.push(section(tr("Stop when")).into());
     rows.extend(forms(app, view));
-    rows.push(section(if view == View::Cpu { "Breakpoints (all)" } else { "Breakpoints" }).into());
+    rows.push(section(if view == View::Cpu { tr("Breakpoints (all)") } else { tr("Breakpoints") }).into());
     rows.push(SkiaStack::new().spacing(6).fill_x().assign(&mut app.debugger.list).into());
     if view == View::Cpu {
         rows.push(
-            button("Remove all", "Removes every breakpoint", |app: &mut App, cx| {
+            button(tr("Remove all"), tr("Removes every breakpoint"), |app: &mut App, cx| {
                 app.driver.breakpoint_manager().clear_all();
-                set_note(app, cx, "All breakpoints removed.");
+                set_note(app, cx, tr("All breakpoints removed."));
             })
             .horizontal_options(LayoutOptions::Start)
             .into(),
@@ -621,7 +630,7 @@ fn palette(app: &mut App) -> Build<SkiaLayout> {
         .enumerate()
         .zip(app.debugger.swatches.iter_mut())
         .map(|((i, color), handle)| {
-            let name = if i == 16 { "Border".to_owned() } else { i.to_string() };
+            let name = if i == 16 { tr("Border").to_owned() } else { i.to_string() };
             SkiaStack::new()
                 .spacing(4)
                 .width_request(44)
@@ -634,7 +643,7 @@ fn palette(app: &mut App) -> Build<SkiaLayout> {
                         .stroke_color(Color::new(EDGE))
                         .stroke_width(1)
                         .background_color(hardware_color(*color))
-                        .accessibility_label(format!("Pen {name}: hardware color {color}"))
+                        .accessibility_label(trf("Pen {name}: hardware color {color}", &[("name", &name), ("color", &color.to_string())]))
                         .assign(handle),
                     SkiaLabel::new(name).font_size(11).text_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
                 ))
@@ -658,35 +667,35 @@ fn forms(app: &mut App, view: View) -> Vec<Detached> {
     match view {
         View::Cpu => vec![
             row(vec![
-                caption("Address").into(),
-                input(app, "pc", "Stop at this address, in hex", "&4000", 90.0).into(),
+                caption(tr("Address")).into(),
+                input(app, "pc", tr("Stop at this address, in hex"), "&4000", 90.0).into(),
                 add_button(
-                    "Add",
-                    "Stops before the instruction at the address runs",
+                    tr("Add"),
+                    tr("Stops before the instruction at the address runs"),
                     |app| Some(AnyBreakpoint::pc_breakpoint(parse_hex(&text_of(app, "pc")).filter(|a| *a <= 0xFFFF)? as u16)),
-                    "Type an address in hex, as &4000.",
+                    tr("Type an address in hex, as &4000."),
                 )
                 .into(),
             ])
             .into(),
             row(vec![
-                caption("Memory").into(),
-                input(app, "mem", "Memory address, in hex", "&C000", 90.0).into(),
-                input(app, "mem_value", "Value, in hex (empty: any)", any, 70.0).into(),
-                add_button("Read", "Stops when the CPU reads the address", |app| memory(app, true, false), "Type an address in hex, and a value from &00 to &FF or nothing.").into(),
-                add_button("Write", "Stops when the CPU writes the address", |app| memory(app, false, true), "Type an address in hex, and a value from &00 to &FF or nothing.").into(),
-                add_button("Either", "Stops when the CPU reads or writes the address", |app| memory(app, true, true), "Type an address in hex, and a value from &00 to &FF or nothing.").into(),
+                caption(tr("Memory")).into(),
+                input(app, "mem", tr("Memory address, in hex"), "&C000", 90.0).into(),
+                input(app, "mem_value", tr("Value, in hex (empty: any)"), any, 70.0).into(),
+                add_button(tr("Read"), tr("Stops when the CPU reads the address"), |app| memory(app, true, false), tr("Type an address in hex, and a value from &00 to &FF or nothing.")).into(),
+                add_button(tr("Write"), tr("Stops when the CPU writes the address"), |app| memory(app, false, true), tr("Type an address in hex, and a value from &00 to &FF or nothing.")).into(),
+                add_button(tr("Either"), tr("Stops when the CPU reads or writes the address"), |app| memory(app, true, true), tr("Type an address in hex, and a value from &00 to &FF or nothing.")).into(),
             ])
             .into(),
             row(vec![
-                caption("Register").into(),
-                input(app, "reg", "Register: A, HL, PC, BC' and so on", "A, HL, BC'", 120.0).into(),
-                input(app, "reg_value", "Value, in hex (empty: any write)", any, 70.0).into(),
+                caption(tr("Register")).into(),
+                input(app, "reg", tr("Register: A, HL, PC, BC' and so on"), "A, HL, BC'", 120.0).into(),
+                input(app, "reg_value", tr("Value, in hex (empty: any write)"), any, 70.0).into(),
                 add_button(
-                    "Add",
-                    "Stops when the register is written (with the value, when given)",
+                    tr("Add"),
+                    tr("Stops when the register is written (with the value, when given)"),
                     |app| register_breakpoint(&text_of(app, "reg"), optional(&text_of(app, "reg_value"), true)?),
-                    "Type a register (A to L, I, R, IXH to IYL, AF to PC, AF' to HL') and a value in hex or nothing.",
+                    tr("Type a register (A to L, I, R, IXH to IYL, AF to PC, AF' to HL') and a value in hex or nothing."),
                 )
                 .into(),
             ])
@@ -694,12 +703,12 @@ fn forms(app: &mut App, view: View) -> Vec<Detached> {
         ],
         View::Crtc => vec![
             row(vec![
-                caption("Register written").into(),
-                input(app, "crtc_reg", "Register number 0 to 17 (empty: any)", "R12", 70.0).into(),
-                input(app, "crtc_value", "Value (empty: any)", any, 70.0).into(),
+                caption(tr("Register written")).into(),
+                input(app, "crtc_reg", tr("Register number 0 to 17 (empty: any)"), "R12", 70.0).into(),
+                input(app, "crtc_value", tr("Value (empty: any)"), any, 70.0).into(),
                 add_button(
-                    "Add",
-                    "Stops when a program writes the register",
+                    tr("Add"),
+                    tr("Stops when a program writes the register"),
                     |app| {
                         let number = text_of(app, "crtc_reg");
                         let register = match optional(number.trim().trim_start_matches(['R', 'r']), false)? {
@@ -710,49 +719,49 @@ fn forms(app: &mut App, view: View) -> Vec<Detached> {
                         let value = optional(&text_of(app, "crtc_value"), false)?.map(|v| u8::try_from(v).ok()).map_or(Some(None), |v| v.map(Some))?;
                         Some(AnyBreakpoint::crtc_register_write_breakpoint(register, value))
                     },
-                    "Type a register from 0 to 17 and a value from 0 to 255, or leave them empty.",
+                    tr("Type a register from 0 to 17 and a value from 0 to 255, or leave them empty."),
                 )
                 .into(),
             ])
             .into(),
             row(vec![
-                caption("Counters").into(),
-                input(app, "crtc_row", "Character row (empty: any)", "row", 60.0).into(),
-                input(app, "crtc_scan", "Scan line (empty: any)", "line", 60.0).into(),
-                input(app, "crtc_h", "Horizontal counter (empty: any)", "column", 70.0).into(),
+                caption(tr("Counters")).into(),
+                input(app, "crtc_row", tr("Character row (empty: any)"), tr("row"), 60.0).into(),
+                input(app, "crtc_scan", tr("Scan line (empty: any)"), tr("line"), 60.0).into(),
+                input(app, "crtc_h", tr("Horizontal counter (empty: any)"), tr("column"), 70.0).into(),
                 add_button(
-                    "Add",
-                    "Stops when the counters reach these values",
+                    tr("Add"),
+                    tr("Stops when the counters reach these values"),
                     |app| {
                         let byte = |key: &str| optional(&text_of(app, key), false).and_then(|v| v.map(|v| u8::try_from(v).ok()).map_or(Some(None), |v| v.map(Some)));
                         Some(AnyBreakpoint::crtc_counters_breakpoint(byte("crtc_row")?, byte("crtc_scan")?, byte("crtc_h")?))
                     },
-                    "Type numbers from 0 to 255, or leave them empty.",
+                    tr("Type numbers from 0 to 255, or leave them empty."),
                 )
                 .into(),
             ])
             .into(),
             row(vec![
-                caption("Screen address").into(),
-                input(app, "crtc_addr", "Address the CRTC reads, in hex", "&3000", 90.0).into(),
-                add_button("Add", "Stops when the CRTC reaches the address", |app| Some(AnyBreakpoint::crtc_address_breakpoint(Some(parse_hex(&text_of(app, "crtc_addr"))? as usize))), "Type an address in hex, as &3000.").into(),
+                caption(tr("Screen address")).into(),
+                input(app, "crtc_addr", tr("Address the CRTC reads, in hex"), "&3000", 90.0).into(),
+                add_button(tr("Add"), tr("Stops when the CRTC reaches the address"), |app| Some(AnyBreakpoint::crtc_address_breakpoint(Some(parse_hex(&text_of(app, "crtc_addr"))? as usize))), tr("Type an address in hex, as &3000.")).into(),
             ])
             .into(),
             row(vec![
-                add_button("HSYNC starts", "Stops when horizontal sync starts", |_| Some(AnyBreakpoint::crtc_horizontal_sync_breakpoint(true, false)), "").into(),
-                add_button("VSYNC starts", "Stops when vertical sync starts (each frame)", |_| Some(AnyBreakpoint::crtc_vertical_sync_breakpoint(true, false)), "").into(),
-                add_button("Display starts", "Stops when the visible picture starts", |_| Some(AnyBreakpoint::crtc_dispaly_enable_breakpoint(true, false)), "").into(),
-                add_button("Display ends", "Stops when the visible picture ends", |_| Some(AnyBreakpoint::crtc_dispaly_enable_breakpoint(false, true)), "").into(),
+                add_button(tr("HSYNC starts"), tr("Stops when horizontal sync starts"), |_| Some(AnyBreakpoint::crtc_horizontal_sync_breakpoint(true, false)), "").into(),
+                add_button(tr("VSYNC starts"), tr("Stops when vertical sync starts (each frame)"), |_| Some(AnyBreakpoint::crtc_vertical_sync_breakpoint(true, false)), "").into(),
+                add_button(tr("Display starts"), tr("Stops when the visible picture starts"), |_| Some(AnyBreakpoint::crtc_dispaly_enable_breakpoint(true, false)), "").into(),
+                add_button(tr("Display ends"), tr("Stops when the visible picture ends"), |_| Some(AnyBreakpoint::crtc_dispaly_enable_breakpoint(false, true)), "").into(),
             ])
             .into(),
         ],
         View::GateArray => vec![
             row(vec![
-                caption("Screen mode").into(),
-                input(app, "ga_mode", "Mode 0, 1 or 2 (empty: any change)", any, 60.0).into(),
+                caption(tr("Screen mode")).into(),
+                input(app, "ga_mode", tr("Mode 0, 1 or 2 (empty: any change)"), any, 60.0).into(),
                 add_button(
-                    "Add",
-                    "Stops when the screen mode changes",
+                    tr("Add"),
+                    tr("Stops when the screen mode changes"),
                     |app| {
                         let mode = optional(&text_of(app, "ga_mode"), false)?;
                         let mode = match mode {
@@ -762,18 +771,18 @@ fn forms(app: &mut App, view: View) -> Vec<Detached> {
                         };
                         Some(AnyBreakpoint::gate_array_screen_mode_breakpoint(mode, true))
                     },
-                    "Type a mode from 0 to 2, or leave it empty.",
+                    tr("Type a mode from 0 to 2, or leave it empty."),
                 )
                 .into(),
             ])
             .into(),
             row(vec![
-                caption("Ink set").into(),
-                input(app, "ga_pen", "Pen 0 to 15, 16 the border (empty: any)", "pen", 60.0).into(),
-                input(app, "ga_color", "Hardware color 0 to 31 (empty: any)", "color", 60.0).into(),
+                caption(tr("Ink set")).into(),
+                input(app, "ga_pen", tr("Pen 0 to 15, 16 the border (empty: any)"), tr("pen"), 60.0).into(),
+                input(app, "ga_color", tr("Hardware color 0 to 31 (empty: any)"), tr("color"), 60.0).into(),
                 add_button(
-                    "Add",
-                    "Stops when a pen gets a color",
+                    tr("Add"),
+                    tr("Stops when a pen gets a color"),
                     |app| {
                         let pen = match optional(&text_of(app, "ga_pen"), false)? {
                             Some(p) if p <= 16 => Some(p as usize),
@@ -787,27 +796,27 @@ fn forms(app: &mut App, view: View) -> Vec<Detached> {
                         };
                         Some(AnyBreakpoint::gate_array_pen_color_breakpoint(pen, color))
                     },
-                    "Type a pen from 0 to 16 and a color from 0 to 31, or leave them empty.",
+                    tr("Type a pen from 0 to 16 and a color from 0 to 31, or leave them empty."),
                 )
                 .into(),
             ])
             .into(),
-            row(vec![add_button("Interrupt", "Stops when the Gate Array asks for an interrupt (300 a second)", |_| Some(AnyBreakpoint::gate_array_interrupt_breakpoint()), "").into()]).into(),
+            row(vec![add_button(tr("Interrupt"), tr("Stops when the Gate Array asks for an interrupt (300 a second)"), |_| Some(AnyBreakpoint::gate_array_interrupt_breakpoint()), "").into()]).into(),
         ],
         View::Fdc => vec![
             row(vec![
-                caption("Phase starts").into(),
-                add_button("Command", "Stops when the controller starts taking a command", |_| Some(AnyBreakpoint::fdc_phase_breakpoint(Some(FdcPhase::Command), true, false)), "").into(),
-                add_button("Execution", "Stops when the controller starts running a command", |_| Some(AnyBreakpoint::fdc_phase_breakpoint(Some(FdcPhase::Execution), true, false)), "").into(),
-                add_button("Result", "Stops when the controller starts giving a result", |_| Some(AnyBreakpoint::fdc_phase_breakpoint(Some(FdcPhase::Result), true, false)), "").into(),
+                caption(tr("Phase starts")).into(),
+                add_button(tr("Command"), tr("Stops when the controller starts taking a command"), |_| Some(AnyBreakpoint::fdc_phase_breakpoint(Some(FdcPhase::Command), true, false)), "").into(),
+                add_button(tr("Execution"), tr("Stops when the controller starts running a command"), |_| Some(AnyBreakpoint::fdc_phase_breakpoint(Some(FdcPhase::Execution), true, false)), "").into(),
+                add_button(tr("Result"), tr("Stops when the controller starts giving a result"), |_| Some(AnyBreakpoint::fdc_phase_breakpoint(Some(FdcPhase::Result), true, false)), "").into(),
             ])
             .into(),
             row(vec![
-                caption("Register").into(),
-                add_button("Status read", "Stops when a program reads the main status", |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::MainStatus), None, true, false)), "").into(),
-                add_button("Data read", "Stops when a program reads a data byte", |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::Data), None, true, false)), "").into(),
-                add_button("Data write", "Stops when a program writes a data byte", |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::Data), None, false, true)), "").into(),
-                add_button("Motor write", "Stops when a program switches the motor", |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::MotorControl), None, false, true)), "").into(),
+                caption(tr("Register")).into(),
+                add_button(tr("Status read"), tr("Stops when a program reads the main status"), |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::MainStatus), None, true, false)), "").into(),
+                add_button(tr("Data read"), tr("Stops when a program reads a data byte"), |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::Data), None, true, false)), "").into(),
+                add_button(tr("Data write"), tr("Stops when a program writes a data byte"), |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::Data), None, false, true)), "").into(),
+                add_button(tr("Motor write"), tr("Stops when a program switches the motor"), |_| Some(AnyBreakpoint::fdc_register_breakpoint(Some(FdcRegister::MotorControl), None, false, true)), "").into(),
             ])
             .into(),
         ],

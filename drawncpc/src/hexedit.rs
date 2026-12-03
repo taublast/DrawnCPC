@@ -3,6 +3,7 @@
 //! between the hex and the text column, where a typed character writes its code. The app reads
 //! the writes (`writes`) and gives the grid the bytes to show (`bytes`) every frame.
 
+use crate::i18n::trf;
 use std::cell::Cell;
 use std::collections::HashSet;
 
@@ -81,10 +82,12 @@ impl HexGrid {
 
     /// What a screen reader says: where the cursor is and the byte there.
     pub fn describe(&self) -> String {
-        let column = if self.text_side { "text" } else { "hex" };
-        match self.byte(self.cursor) {
-            Some(b) => format!("Hex editor, &{:04X} is &{b:02X}, {column} column", self.cursor),
-            None => format!("Hex editor, &{:04X}, {column} column", self.cursor),
+        let address = format!("&{:04X}", self.cursor);
+        match (self.byte(self.cursor), self.text_side) {
+            (Some(b), true) => trf("Hex editor, {address} is {byte}, text column", &[("address", &address), ("byte", &format!("&{b:02X}"))]),
+            (Some(b), false) => trf("Hex editor, {address} is {byte}, hex column", &[("address", &address), ("byte", &format!("&{b:02X}"))]),
+            (None, true) => trf("Hex editor, {address}, text column", &[("address", &address)]),
+            (None, false) => trf("Hex editor, {address}, hex column", &[("address", &address)]),
         }
     }
 

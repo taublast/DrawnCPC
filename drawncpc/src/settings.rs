@@ -3,6 +3,7 @@
 //! or off and its keys. Sound: the CPC's and the drive's, and the drive sound's tuning. About.
 //! Every key button works the same way: click it, press the new key; Escape keeps the old one.
 
+use crate::i18n::{n_, tr, trf};
 use drawnui::Detached;
 use drawnui::prelude::*;
 
@@ -27,16 +28,26 @@ pub enum Section {
     Keyboard,
     Joystick,
     Sound,
+    Screenshot,
+    Language,
 }
 
-/// In the order people look for them: the keys first.
-const SECTIONS: [(Section, &str); 3] = [(Section::Keyboard, "Keyboard"), (Section::Joystick, "Joystick"), (Section::Sound, "Sound")];
+/// In the order people look for them: the keys first, the language (set once) last.
+const SECTIONS: [(Section, &str); 5] = [
+    (Section::Keyboard, n_("Keyboard")),
+    (Section::Joystick, n_("Joystick")),
+    (Section::Sound, n_("Sound")),
+    (Section::Screenshot, n_("Screenshot")),
+    (Section::Language, n_("Language")),
+];
 
 /// A setting that takes a PC key.
 #[derive(Clone, Copy, PartialEq)]
 pub enum KeySetting {
     /// The key that takes the keyboard to the menu bar.
     Menu,
+    /// The key that saves a screenshot.
+    Screenshot,
     /// Row `i` of `keys::KEYS`.
     Cpc(usize),
     /// Input `i` of the joystick.
@@ -59,6 +70,7 @@ pub struct Settings {
 fn current(app: &App, setting: KeySetting) -> Option<InputKey> {
     match setting {
         KeySetting::Menu => app.keymap.menu,
+        KeySetting::Screenshot => app.keymap.screenshot,
         KeySetting::Cpc(i) => app.keymap.keys[i],
         KeySetting::Joystick(i) => app.joystick.keys[i],
     }
@@ -76,6 +88,10 @@ fn assign(app: &mut App, setting: KeySetting, key: InputKey) {
         KeySetting::Menu => {
             app.joystick.free(key);
             app.keymap.assign(None, Some(key));
+        }
+        KeySetting::Screenshot => {
+            app.joystick.free(key);
+            app.keymap.assign_screenshot(Some(key));
         }
         KeySetting::Cpc(i) => {
             app.joystick.free(key);
@@ -111,7 +127,7 @@ pub fn open_page(app: &mut App, cx: &mut Cx, route: &str) {
 
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
     shell
-        .titles([("settings", "Settings"), ("help", "How to use"), ("about", "About")])
+        .titles([("settings", tr("Settings")), ("help", tr("How to use")), ("about", tr("About"))])
         .route("settings", |app: &mut App, _| page(app))
         .route("help", |_app: &mut App, _| text_page(help_page()))
         .route("about", |_app: &mut App, _| text_page(about_section()))
@@ -202,45 +218,47 @@ const ICON_CHECK: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M9 16.17
 /// Help > How to use: in the order of a first session (find something, start it, type, play).
 fn help_page() -> Build<SkiaLayout> {
     SkiaStack::new().spacing(14).fill_x().children((
-        hero("How to use DrawnCPC", "From finding a game to looking inside the CPC, in the order you meet it."),
-        topic(ICON_CLOUD, "Find software", &[
-            "File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts.",
-            "Insert, next to Play, puts the title in drive A without starting it: type CAT to see what is on it, or press the green Play.",
-            "Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one) puts it in without starting it. Green Play in the top bar starts what you put in last; File > Recent puts the last ones back.",
+        hero(tr("How to use DrawnCPC"), tr("From finding a game to looking inside the CPC, in the order you meet it.")),
+        topic(ICON_CLOUD, tr("Find software"), &[
+            tr("File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts."),
+            tr("Insert, next to Play, puts the title in drive A without starting it: type CAT to see what is on it, or press the green Play."),
+            tr("Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one) puts it in without starting it. Green Play in the top bar starts what you put in last; File > Recent puts the last ones back."),
         ]),
-        topic(ICON_KEYBOARD, "Type", &[
-            &format!("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on {}, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.", key_label("AltLeft")),
-            "Settings > Keyboard picks the CPC: English 6128 (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).",
+        topic(ICON_KEYBOARD, tr("Type"), &[
+            &trf("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on {key}, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.", &[("key", &key_label("AltLeft"))]),
+            tr("Settings > Keyboard picks the CPC: English 6128 (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD)."),
         ]),
-        topic(ICON_COPY, "Copy text from the screen", &[
-            "Hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter.",
+        topic(ICON_COPY, tr("Copy text from the screen"), &[
+            tr("Hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter."),
         ]),
-        topic(ICON_MENU, "Menus from the keyboard", &[
-            "F10 takes the keyboard to the menus: arrows and Enter move through them, a title's first letter opens it, Escape gives the keyboard back to the CPC.",
+        topic(ICON_MENU, tr("Menus from the keyboard"), &[
+            tr("F10 takes the keyboard to the menus: arrows and Enter move through them, a title's first letter opens it, Escape gives the keyboard back to the CPC."),
         ]),
-        topic(ICON_SCREEN_KEYS, "CPC keyboard on screen", &[
-            "The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up.",
+        topic(ICON_SCREEN_KEYS, tr("CPC keyboard on screen"), &[
+            tr("The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up."),
         ]),
-        topic(ICON_GAMEPAD, "Joystick", &[
+        topic(ICON_GAMEPAD, tr("Joystick"), &[
             &format!(
-                "Arrows move the CPC's joystick and {} and {} fire, as long as it is on. Settings > Joystick switches it off (arrows are then cursor keys) and puts it on other keys.{}",
-                key_label(joystick::fire()[0]),
-                key_label(joystick::fire()[1]),
-                if joystick::mac() { " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops." } else { "" }
+                "{}{}",
+                trf(
+                    "Arrows move the CPC's joystick and {fire1} and {fire2} fire, as long as it is on. Settings > Joystick switches it off (arrows are then cursor keys) and puts it on other keys.",
+                    &[("fire1", &key_label(joystick::fire()[0])), ("fire2", &key_label(joystick::fire()[1]))]
+                ),
+                if joystick::mac() { tr(" Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops.") } else { "" }
             ),
         ]),
-        topic(ICON_CODE, "Commands", &[
-            "Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately.",
+        topic(ICON_CODE, tr("Commands"), &[
+            tr("Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately."),
         ]),
-        topic(ICON_SAVE, "Saving", &[
-            "SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit.",
-            "File > Save disk as… saves the disk in drive A as a .dsk file of your own, with everything written to it: the browser downloads it, the desktop asks where.",
+        topic(ICON_SAVE, tr("Saving"), &[
+            tr("SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit."),
+            tr("File > Save disk as… saves the disk in drive A as a .dsk file of your own, with everything written to it: the browser downloads it, the desktop asks where."),
         ]),
-        topic(ICON_PLAY, "Tapes", &[
-            "A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is.",
+        topic(ICON_PLAY, tr("Tapes"), &[
+            tr("A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is."),
         ]),
-        topic(ICON_BUG, "Debug", &[
-            "Debug > Hard Pause stops the CPC where it is. The debugger, hex editor, disassembler, BASIC listing and chips' screens show and change what is inside.",
+        topic(ICON_BUG, tr("Debug"), &[
+            tr("Debug > Hard Pause stops the CPC where it is. The debugger, hex editor, disassembler, BASIC listing and chips' screens show and change what is inside."),
         ]),
     ))
 }
@@ -260,12 +278,14 @@ fn page(app: &mut App) -> Build<SkiaLayout> {
                 keyboard_section(app).observe(show(Section::Keyboard)),
                 joystick_section(app).observe(show(Section::Joystick)),
                 sound_section(app).observe(show(Section::Sound)),
+                screenshot_section(app).observe(show(Section::Screenshot)),
+                language_section().observe(show(Section::Language)),
             )),
     );
     let nav = SkiaLayout::new()
         .accessibility_role(Aria::RADIO_GROUP)
-        .accessibility_label("Settings sections")
-        .children(SECTIONS.iter().map(|(s, title)| nav_item(*s, title, narrow)).collect::<Vec<_>>());
+        .accessibility_label(tr("Settings sections"))
+        .children(SECTIONS.iter().map(|(s, title)| nav_item(*s, tr(title), narrow)).collect::<Vec<_>>());
     if narrow {
         // The sections in a row above the options.
         SkiaGrid::new().fill().row_definitions("Auto, *").row_spacing(0).background_color(Color::new(tools::PAGE)).children((
@@ -369,9 +389,9 @@ fn choice_row<T: Copy + PartialEq + 'static, const N: usize>(name: &'static str,
 /// The text of a key button.
 fn key_text(app: &App, setting: KeySetting) -> String {
     match (app.settings.capturing == Some(setting), current(app, setting)) {
-        (true, _) => "Press a key…".into(),
+        (true, _) => tr("Press a key…").into(),
         (_, Some(key)) => key_label(key),
-        (_, None) => "None".into(),
+        (_, None) => tr("None").into(),
     }
 }
 
@@ -389,7 +409,7 @@ fn key_button(setting: KeySetting, name: String) -> Build<SkiaButton> {
         .padding((12, 0))
         .horizontal_options(LayoutOptions::End)
         .vertical_options(LayoutOptions::Center)
-        .accessibility_hint("Press it, then press the key that should do this")
+        .accessibility_hint(tr("Press it, then press the key that should do this"))
         .observe(move |me, app: &App| {
             let capturing = app.settings.capturing == Some(setting);
             let text = key_text(app, setting);
@@ -430,7 +450,7 @@ const CLEAR_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M6.4 5L1
 
 /// A small × that leaves `setting` with no key, shown while it has one.
 fn clear_button(setting: KeySetting, name: String) -> Build<SkiaShape> {
-    let hint = format!("{name}: no key");
+    let hint = trf("{name}: no key", &[("name", &name)]);
     SkiaShape::new()
         .corner_radius(6)
         .width_request(30)
@@ -439,13 +459,14 @@ fn clear_button(setting: KeySetting, name: String) -> Build<SkiaShape> {
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
         .accessibility_label(hint.clone())
-        .tooltip("No key")
+        .tooltip(tr("No key"))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .children(SkiaSvg::from_string(CLEAR_ICON).width_request(14).height_request(14).tint_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center))
         .on_tapped(move |_me, app: &mut App, _cx| {
         app.release_all();
         match setting {
             KeySetting::Menu => app.keymap.assign(None, None),
+            KeySetting::Screenshot => app.keymap.assign_screenshot(None),
             KeySetting::Cpc(i) => app.keymap.assign(Some(i), None),
             KeySetting::Joystick(i) => {
                 if let Some(key) = app.joystick.keys[i] {
@@ -510,18 +531,18 @@ fn switch_row_following(app: &mut App, name: &'static str, on: bool, set: impl F
 fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
     let shown = app.keymap.shown;
     let mut rows: Vec<Detached> = vec![
-        heading("Keyboard").into(),
-        sub_heading("The CPC").into(),
+        heading(tr("Keyboard")).into(),
+        sub_heading(tr("The CPC")).into(),
         choice_row(
-            "CPC model",
-            [("English 6128 (QWERTY)", Model::English), ("French 6128 (AZERTY)", Model::French)],
+            tr("CPC model"),
+            [(tr("English 6128 (QWERTY)"), Model::English), (tr("French 6128 (AZERTY)"), Model::French)],
             |app| app.keymap.model,
             |app, model| app.set_model(model),
         )
         .into(),
-        note("The French 6128 has its own ROMs: an AZERTY keyboard and its accented letters (é, è, à, ù, ç). Changing the model restarts the CPC.").into(),
+        note(tr("The French 6128 has its own ROMs: an AZERTY keyboard and its accented letters (é, è, à, ù, ç). Changing the model restarts the CPC.")).into(),
         choice_row(
-            "CRTC type",
+            tr("CRTC type"),
             [
                 ("0 (HD6845S, UM6845)", CrtcType::Type0),
                 ("1 (UM6845R)", CrtcType::Type1),
@@ -532,10 +553,10 @@ fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
             |app, crtc| app.set_crtc(crtc),
         )
         .into(),
-        note("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.").into(),
+        note(tr("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.")).into(),
         choice_row(
-            "PC keys go by",
-            [("What they type", false), ("Where they sit", true)],
+            tr("PC keys go by"),
+            [(tr("What they type"), false), (tr("Where they sit"), true)],
             |app| app.keymap.by_place,
             |app, by_place| {
                 app.release_all();
@@ -543,27 +564,27 @@ fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
             },
         )
         .into(),
-        note("What they type: the CPC gets the character your PC types, whatever its layout. Where they sit: the CPC key in the same place, for games that read keys by place (QAOP, WASD).").into(),
-        sub_heading("On screen").into(),
-        switch_row_following(app, "CPC keyboard on screen", shown, |app, on| app.keymap.set_shown(on), |app| Some(app.keymap.shown)).into(),
-        note("The 6128's keyboard under the CPC screen, also shown and hidden by the keyboard button in the top bar.").into(),
-        sub_heading("Menu bar").into(),
-        note("This key takes the keyboard from the CPC to the menus; Escape gives it back.").into(),
-        key_row(app, KeySetting::Menu, "Menu bar").into(),
-        sub_heading("CPC keys").into(),
-        note("These CPC keys type no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.").into(),
+        note(tr("What they type: the CPC gets the character your PC types, whatever its layout. Where they sit: the CPC key in the same place, for games that read keys by place (QAOP, WASD).")).into(),
+        sub_heading(tr("On screen")).into(),
+        switch_row_following(app, tr("CPC keyboard on screen"), shown, |app, on| app.keymap.set_shown(on), |app| Some(app.keymap.shown)).into(),
+        note(tr("The 6128's keyboard under the CPC screen, also shown and hidden by the keyboard button in the top bar.")).into(),
+        sub_heading(tr("Menu bar")).into(),
+        note(tr("This key takes the keyboard from the CPC to the menus; Escape gives it back.")).into(),
+        key_row(app, KeySetting::Menu, tr("Menu bar")).into(),
+        sub_heading(tr("CPC keys")).into(),
+        note(tr("These CPC keys type no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.")).into(),
     ];
     for (i, (name, _, _)) in KEYS.iter().enumerate() {
         if *name == "f0" {
-            rows.push(sub_heading("Function keys").into());
-            rows.push(note("f0 to f9 are also the PC's numeric pad.").into());
+            rows.push(sub_heading(tr("Function keys")).into());
+            rows.push(note(tr("f0 to f9 are also the PC's numeric pad.")).into());
         }
         rows.push(key_row(app, KeySetting::Cpc(i), name).into());
     }
     rows.push(
         SkiaRow::new()
             .margin((0, 12, 0, 0))
-            .children(small_button("Reset to defaults", "Puts every key of this page back where it started", |app: &mut App, _cx| {
+            .children(small_button(tr("Reset to defaults"), tr("Puts every key of this page back where it started"), |app: &mut App, _cx| {
                 app.release_all();
                 app.keymap.reset();
                 app.settings.capturing = None;
@@ -576,23 +597,23 @@ fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
 fn joystick_section(app: &mut App) -> Build<SkiaLayout> {
     let on = app.joystick.on;
     let mut rows: Vec<Detached> = vec![
-        heading("Joystick").into(),
-        note("While it is on, these keys move the CPC's joystick instead of typing; off, the arrows are the CPC's cursor keys.").into(),
-        switch_row(app, "Use joystick", on, |app, on| {
+        heading(tr("Joystick")).into(),
+        note(tr("While it is on, these keys move the CPC's joystick instead of typing; off, the arrows are the CPC's cursor keys.")).into(),
+        switch_row(app, tr("Use joystick"), on, |app, on| {
             // Keys held now were pressed under the other places.
             app.release_all();
             app.joystick.set_on(on);
         })
         .into(),
-        sub_heading("Keys").into(),
+        sub_heading(tr("Keys")).into(),
     ];
     for (i, (name, _, _)) in joystick::actions().iter().enumerate() {
-        rows.push(key_row(app, KeySetting::Joystick(i), name).into());
+        rows.push(key_row(app, KeySetting::Joystick(i), tr(name)).into());
     }
     rows.push(
         SkiaRow::new()
             .margin((0, 12, 0, 0))
-            .children(small_button("Reset to defaults", &format!("Puts the arrows, {} and {} back", key_label(joystick::fire()[0]), key_label(joystick::fire()[1])), |app: &mut App, _cx| {
+            .children(small_button(tr("Reset to defaults"), &trf("Puts the arrows, {fire1} and {fire2} back", &[("fire1", &key_label(joystick::fire()[0])), ("fire2", &key_label(joystick::fire()[1]))]), |app: &mut App, _cx| {
                 app.release_all();
                 for (_, _, key) in joystick::actions() {
                     app.keymap.free(key);
@@ -605,19 +626,64 @@ fn joystick_section(app: &mut App) -> Build<SkiaLayout> {
     SkiaStack::new().spacing(6).fill_x().children(rows)
 }
 
+fn screenshot_section(app: &mut App) -> Build<SkiaLayout> {
+    let mut rows: Vec<Detached> = vec![
+        heading(tr("Screenshot")).into(),
+        note(tr("Saves the CPC's picture as a PNG file, without the window around it. Commands > Screenshot does it too.")).into(),
+        key_row(app, KeySetting::Screenshot, tr("Take a screenshot")).into(),
+    ];
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        rows.push(sub_heading(tr("Folder")).into());
+        rows.push(
+            note("")
+                .observe(|me, app: &App| {
+                    me.set_text(match &app.screenshots.folder {
+                        Some(folder) => folder.display().to_string(),
+                        None => tr("Not chosen yet: the first screenshot asks where to keep them.").to_owned(),
+                    })
+                })
+                .into(),
+        );
+        rows.push(
+            SkiaRow::new()
+                .margin((0, 4, 0, 0))
+                .children(small_button(tr("Change folder…"), tr("Picks the folder screenshots are saved in"), |app: &mut App, _cx| crate::pick_screenshot_folder(app, None)))
+                .into(),
+        );
+    }
+    #[cfg(target_os = "emscripten")]
+    rows.push(note(tr("The browser downloads each screenshot.")).into());
+    SkiaStack::new().spacing(10).fill_x().maximum_width_request(CONTENT_WIDTH).children(rows)
+}
+
+/// The languages: the system's first, then each by its own name, so anyone finds theirs.
+fn language_section() -> Build<SkiaLayout> {
+    let system: &'static str = Box::leak(trf("System ({language})", &[("language", crate::i18n::native_name(crate::i18n::system()))]).into_boxed_str());
+    let mut options = [("", ""); crate::i18n::LANGUAGES.len() + 1];
+    options[0] = (system, "");
+    for (i, (code, name)) in crate::i18n::LANGUAGES.iter().enumerate() {
+        options[i + 1] = (*name, *code);
+    }
+    SkiaStack::new().spacing(10).fill_x().maximum_width_request(CONTENT_WIDTH).children((
+        heading(tr("Language")),
+        choice_row(tr("Language of DrawnCPC"), options, |app| app.language, |app, code| crate::set_language(app, code)),
+    ))
+}
+
 fn sound_section(app: &mut App) -> Build<SkiaLayout> {
     let (chip, drive) = (app.sound.chip_on, app.sound.drive_on);
-    let chip = switch_row(app, "CPC sound", chip, |app, on| app.sound.set_chip_on(on));
-    let drive = switch_row(app, "Drive sound", drive, |app, on| app.sound.set_drive_on(on));
+    let chip = switch_row(app, tr("CPC sound"), chip, |app, on| app.sound.set_chip_on(on));
+    let drive = switch_row(app, tr("Drive sound"), drive, |app, on| app.sound.set_drive_on(on));
     SkiaStack::new().spacing(6).fill_x().children((
-        heading("Sound"),
+        heading(tr("Sound")),
         chip,
-        volume_row(app, "CPC volume", |app| app.sound.chip_on, |app| app.sound.chip_volume, |app, v| app.sound.set_chip_volume(v)),
+        volume_row(app, tr("CPC volume"), |app| app.sound.chip_on, |app| app.sound.chip_volume, |app, v| app.sound.set_chip_volume(v)),
         drive,
-        volume_row(app, "Drive volume", |app| app.sound.drive_on, |app| app.sound.drive_volume, |app, v| app.sound.set_drive_volume(v)),
-        note("The disk drive's motor and head, as a real drive sounds."),
+        volume_row(app, tr("Drive volume"), |app| app.sound.drive_on, |app| app.sound.drive_volume, |app, v| app.sound.set_drive_volume(v)),
+        note(tr("The disk drive's motor and head, as a real drive sounds.")),
         SkiaRow::new().margin((0, 8, 0, 0)).children(
-            small_button("Tune drive sound…", "Opens the drive sound's tuning", |app: &mut App, cx| {
+            small_button(tr("Tune drive sound…"), tr("Opens the drive sound's tuning"), |app: &mut App, cx| {
                 let anchor = app.settings.tune_button.into();
                 crate::tune::open(app, cx, anchor);
             })
@@ -673,7 +739,7 @@ fn credit(name: &str, what: &str, link: Option<(&'static str, &'static str)>) ->
         .children((tools::page_text(name).font_size(14).text_color(Color::new(TEXT)), note(what)))
         .into()];
     if let Some((label, url)) = link {
-        row.push(small_button(label, &format!("Opens {url} in the browser"), move |_app: &mut App, cx| cx.open_url(url)).into());
+        row.push(small_button(label, &trf("Opens {url} in the browser", &[("url", url)]), move |_app: &mut App, cx| cx.open_url(url)).into());
     }
     SkiaRow::new().spacing(12).fill_x().children(row)
 }
@@ -689,32 +755,32 @@ fn about_section() -> Build<SkiaLayout> {
                     .padding((10, 3))
                     .background_color(Color::new(SELECTED))
                     .horizontal_options(LayoutOptions::Center)
-                    .children(tools::page_text(&format!("Version {}", env!("CARGO_PKG_VERSION"))).font_size(12).text_color(Color::new(ACCENT))),
-                tools::page_text("Amstrad CPC 6128 for desktop and browser with apps catalog")
+                    .children(tools::page_text(&trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(12).text_color(Color::new(ACCENT))),
+                tools::page_text(tr("Amstrad CPC 6128 for desktop and browser with apps catalog"))
                     .font_size(16)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::Center),
             )),
         ),
         card(SkiaStack::new().spacing(10).fill_x().children((
-            sub_heading("What's inside").margin(0),
-            feature("Games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net, or your own disks and tapes."),
-            feature("Autostart: Play types the command that starts each disk or tape for you."),
-            feature("Built-in music player for .YM chip tunes."),
-            feature("6128 keyboard on screen, and a joystick on any keys."),
-            feature("A Z80 that passes ZEXALL, z80test and Z80 Full Test, flags and timing included."),
-            feature("CRTC and Gate Array counted as the chips count: overscan, split screens, rasters and interlace, with CRTC types 0, 1, 2 and 4."),
-            feature("Debugger, hex editor, disassembler and BASIC listing, live on the running CPC."),
-            feature("Whole interface drawn with DrawnUI for Rust."),
+            sub_heading(tr("What's inside")).margin(0),
+            feature(tr("Games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net, or your own disks and tapes.")),
+            feature(tr("Autostart: Play types the command that starts each disk or tape for you.")),
+            feature(tr("Built-in music player for .YM chip tunes.")),
+            feature(tr("6128 keyboard on screen, and a joystick on any keys.")),
+            feature(tr("A Z80 that passes ZEXALL, z80test and Z80 Full Test, flags and timing included.")),
+            feature(tr("CRTC and Gate Array counted as the chips count: overscan, split screens, rasters and interlace, with CRTC types 0, 1, 2 and 4.")),
+            feature(tr("Debugger, hex editor, disassembler and BASIC listing, live on the running CPC.")),
+            feature(tr("Whole interface drawn with DrawnUI for Rust.")),
         ))),
         card(SkiaStack::new().spacing(14).fill_x().children((
-            sub_heading("Credits").margin(0),
-            credit("Emulation core", "Emulation core based on Ronald by Marc Dominik Migge (MIT license), reworked and enhanced.", Some(("Ronald", "https://github.com/mdm/ronald"))),
-            credit("DrawnUI for Rust", "The interface.", Some(("DrawnUI for Rust", "https://github.com/DrawnUi/DrawnUi.Rust"))),
-            credit("Amstrad CPC CRTC Compendium", "How the CRTC and Gate Array behave. Longshot, CC BY-NC-ND.", None),
-            credit("ST-Sound", ".YM tune player. Arnaud Carré, MIT license.", None),
-            credit("psg crate", "AY sound chip.", None),
-            credit("Amstrad", "Allows the CPC ROMs to be shipped with emulators.", None),
+            sub_heading(tr("Credits")).margin(0),
+            credit(tr("Emulation core"), tr("Emulation core based on Ronald by Marc Dominik Migge (MIT license), reworked and enhanced."), Some(("Ronald", "https://github.com/mdm/ronald"))),
+            credit("DrawnUI for Rust", tr("The interface."), Some(("DrawnUI for Rust", "https://github.com/DrawnUi/DrawnUi.Rust"))),
+            credit("Amstrad CPC CRTC Compendium", tr("How the CRTC and Gate Array behave. Longshot, CC BY-NC-ND."), None),
+            credit("ST-Sound", tr(".YM tune player. Arnaud Carré, MIT license."), None),
+            credit(tr("psg crate"), tr("AY sound chip."), None),
+            credit("Amstrad", tr("Allows the CPC ROMs to be shipped with emulators."), None),
         ))),
         SkiaRow::new()
             .spacing(8)
