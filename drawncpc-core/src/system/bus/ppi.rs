@@ -102,6 +102,12 @@ impl PeripheralInterface {
             0 => {
                 if self.direction_a == Direction::Output {
                     psg.write_byte(value);
+                    // The PSG's latches follow its bus while port C holds it in "latch address"
+                    // or "write": a value put on port A after the mode was set still counts.
+                    let function = (self.port_c >> 6) & 0x03;
+                    if self.direction_c_upper == Direction::Output && function >= 2 {
+                        psg.perform_function(keyboard, function);
+                    }
                 }
             }
             1 => (),
@@ -214,5 +220,31 @@ mod tests {
         write(&mut ppi, 0xf700, 0x0f);
         write(&mut ppi, 0xf700, 0x0e);
         assert_eq!(psg.register(7), 0x3e);
+    }
+
+    #[test]
+    fn a_register_number_put_on_port_a_after_latch_address_is_set_selects_it() {
+        let mut ppi = PeripheralInterface::default();
+        let (mut keyboard, mut psg, mut tape) = (
+            Keyboard::default(),
+            SoundGenerator::default(),
+            TapeController::default(),
+        );
+        let mut write = |ppi: &mut PeripheralInterface, port: u16, value: u8| {
+            ppi.write_byte(&mut keyboard, &mut psg, &mut tape, port, value)
+        };
+        write(&mut ppi, 0xf700, 0x82);
+        // A music player's order: latch address first, then the register's number on port A,
+        // inactive, the value on port A, write, and straight to latch address for the next one.
+        for (register, value) in [(3u8, 0x0fu8), (9, 0x0e), (0, 0x55)] {
+            write(&mut ppi, 0xf600, 0xc0);
+            write(&mut ppi, 0xf400, register);
+            write(&mut ppi, 0xf600, 0x00);
+            write(&mut ppi, 0xf400, value);
+            write(&mut ppi, 0xf600, 0x80);
+        }
+        write(&mut ppi, 0xf600, 0xc0);
+        write(&mut ppi, 0xf600, 0x00);
+        assert_eq!((psg.register(3), psg.register(9), psg.register(0)), (0x0f, 0x0e, 0x55));
     }
 }
