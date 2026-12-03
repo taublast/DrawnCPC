@@ -530,7 +530,7 @@ fn start_disk_on_a_real_image() {
 fn file_recent_keeps_the_last_five_disks_and_tapes_newest_first() {
     let folder = std::env::temp_dir().join(format!("drawncpc-recent-{}", std::process::id()));
     let file = folder.join("recent-media.txt");
-    let mut recent = crate::RecentMedia::load(Some(file.clone()));
+    let mut recent = crate::RecentMedia::load(Some(file.clone()), None);
     for i in 0..7 {
         recent.add(std::path::Path::new(&format!("d{i}.dsk")), &format!("Disk {i}"));
     }
@@ -539,8 +539,30 @@ fn file_recent_keeps_the_last_five_disks_and_tapes_newest_first() {
     let names: Vec<&str> = recent.items.iter().map(|(_, n)| n.as_str()).collect();
     assert_eq!(names, ["Disk 3", "Disk 6", "Disk 5", "Disk 4", "Disk 2"]);
     // Kept across runs.
-    let again = crate::RecentMedia::load(Some(file));
+    let again = crate::RecentMedia::load(Some(file), None);
     assert_eq!(again.items, recent.items);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn file_recent_in_the_browser_keeps_its_images_across_runs() {
+    let folder = std::env::temp_dir().join(format!("drawncpc-recent-store-{}", std::process::id()));
+    let (file, store) = (folder.join("recent-media.txt"), folder.join("recent"));
+    let mut recent = crate::RecentMedia::load(Some(file.clone()), Some(store.clone()));
+    let first = std::path::Path::new("pouet-1.dsk");
+    recent.add(first, "Demo");
+    recent.keep(first, b"MV - CPC image");
+    // A new run reads the image back from the store.
+    let again = crate::RecentMedia::load(Some(file.clone()), Some(store.clone()));
+    assert_eq!(again.kept(first).as_deref(), Some(&b"MV - CPC image"[..]));
+    // Pushed off the list: its image goes too.
+    for i in 0..5 {
+        let path = std::path::PathBuf::from(format!("d{i}.dsk"));
+        recent.add(&path, "Disk");
+        recent.keep(&path, b"x");
+    }
+    assert!(recent.kept(first).is_none());
+    assert_eq!(std::fs::read_dir(&store).unwrap().count(), 5);
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -626,7 +648,7 @@ fn a_submenu_follows_its_line_in_menus_drawn_in_windows_of_their_own() {
 
 #[test]
 fn file_recent_keeps_this_sessions_images_for_files_it_cannot_read() {
-    let mut recent = crate::RecentMedia::load(None);
+    let mut recent = crate::RecentMedia::load(None, None);
     recent.add(std::path::Path::new("web.dsk"), "Web disk");
     recent.keep(std::path::Path::new("web.dsk"), b"DSK");
     assert_eq!(recent.kept(std::path::Path::new("web.dsk")).as_deref(), Some(&b"DSK"[..]));

@@ -209,8 +209,8 @@ impl App {
     /// `data`: the folder the recent lines and the sound settings are kept in (`None`: nothing is
     /// kept); `audio`: the sound output (`None`: silent).
     fn new(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Self {
-        // The browser keeps the settings and the typed lines only: its disks have no paths to
-        // come back to, and its pictures load from addresses, not files.
+        // The browser keeps the settings, the typed lines and File > Recent (with its images) only:
+        // its other disks have no paths to come back to, and its pictures load from addresses.
         let files = if cfg!(target_os = "emscripten") { None } else { data.clone() };
         // The CPC model comes first: it picks the ROMs and the keyboard.
         let keymap = keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt")));
@@ -238,7 +238,10 @@ impl App {
             typer: Typer::default(),
             recorder: LineRecorder::default(),
             recent: Recent::load(data.as_ref().map(|d| d.join("recent.txt"))),
-            recent_media: RecentMedia::load(files.as_ref().map(|d| d.join("recent-media.txt"))),
+            recent_media: RecentMedia::load(
+                data.as_ref().map(|d| d.join("recent-media.txt")),
+                data.as_ref().filter(|_| cfg!(target_os = "emscripten")).map(|d| d.join("recent")),
+            ),
             next_name: None,
             led: Handle::default(),
             led_lit: false,
@@ -820,37 +823,52 @@ fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
 }
 
 /// The disks and tapes put in last, newest first, with the names File > Recent shows; kept in a
-/// file on the desktop ("path<TAB>name" lines).
+/// file ("path<TAB>name" lines). In the browser their images are kept as files too (`store`): its
+/// disks have no file to read again.
 #[derive(Default)]
 pub struct RecentMedia {
     pub items: Vec<(PathBuf, String)>,
     file: Option<PathBuf>,
     /// The images of the ones put in this session, for where their file cannot be read again.
     images: Vec<(PathBuf, Vec<u8>)>,
+    /// Where the images of the list are kept across sessions (the browser), one file each.
+    store: Option<PathBuf>,
 }
 
 const RECENT_MEDIA_MAX: usize = 5;
 
 impl RecentMedia {
-    fn load(file: Option<PathBuf>) -> Self {
+    fn load(file: Option<PathBuf>, store: Option<PathBuf>) -> Self {
         let items = file
             .as_ref()
             .and_then(|f| std::fs::read_to_string(f).ok())
             .map(|text| text.lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (PathBuf::from(p), n.to_owned())).take(RECENT_MEDIA_MAX).collect())
             .unwrap_or_default();
-        RecentMedia { items, file, images: Vec::new() }
+        RecentMedia { items, file, images: Vec::new(), store }
     }
 
-    /// Keeps the image of one on the list, for this session.
+    /// The file `path`'s image is kept in, in the store.
+    fn stored(&self, path: &std::path::Path) -> Option<PathBuf> {
+        let name: String = path.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+        self.store.as_ref().map(|store| store.join(name))
+    }
+
+    /// Keeps the image of one on the list: for this session, and in the store.
     fn keep(&mut self, path: &std::path::Path, image: &[u8]) {
         self.images.retain(|(p, _)| p != path);
         self.images.insert(0, (path.to_owned(), image.to_vec()));
         let items = &self.items;
         self.images.retain(|(p, _)| items.iter().any(|(q, _)| q == p));
+        if let Some(file) = self.stored(path) {
+            if let Some(folder) = file.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::write(file, image);
+        }
     }
 
     fn kept(&self, path: &std::path::Path) -> Option<Vec<u8>> {
-        self.images.iter().find(|(p, _)| p == path).map(|(_, image)| image.clone())
+        self.images.iter().find(|(p, _)| p == path).map(|(_, image)| image.clone()).or_else(|| std::fs::read(self.stored(path)?).ok())
     }
 
     fn add(&mut self, path: &std::path::Path, name: &str) {
@@ -872,6 +890,17 @@ impl RecentMedia {
         }
         let text: String = self.items.iter().map(|(p, n)| format!("{}\t{n}\n", p.display())).collect();
         let _ = std::fs::write(file, text);
+        // The images of ones off the list go.
+        if let Some(store) = &self.store
+            && let Ok(files) = std::fs::read_dir(store)
+        {
+            let keep: Vec<PathBuf> = self.items.iter().filter_map(|(p, _)| self.stored(p)).collect();
+            for f in files.flatten() {
+                if !keep.contains(&f.path()) {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+        }
     }
 }
 
