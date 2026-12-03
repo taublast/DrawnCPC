@@ -501,6 +501,11 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     #[cfg(not(target_os = "emscripten"))]
     disk_dialog_answer(app, cx);
+    // The page's file input took the page focus: the keyboard goes back to the CPC screen.
+    #[cfg(target_os = "emscripten")]
+    if web_pick::closed() {
+        cx.focus(Some(app.screen));
+    }
     #[cfg(target_os = "emscripten")]
     if let Some((name, bytes)) = web_pick::take() {
         put_picked(app, cx, name, bytes);

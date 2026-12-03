@@ -3,6 +3,7 @@
 
 use std::ffi::{CString, c_char};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 unsafe extern "C" {
     fn emscripten_run_script(script: *const c_char);
@@ -10,6 +11,9 @@ unsafe extern "C" {
 
 /// A file the page handed over, until the next frame takes it: its name and its bytes.
 static PICKED: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+
+/// The picker closed, with a file or without: the keyboard goes back to the CPC screen.
+static CLOSED: AtomicBool = AtomicBool::new(false);
 
 /// What the picker offers: disks, tapes, and the ZIPs they come in.
 const ACCEPT: &str = ".dsk,.cdt,.tzx,.zip";
@@ -29,9 +33,10 @@ pub fn open() {
           input.style.cssText = 'position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';
           document.querySelectorAll('input[data-drawncpc-pick]').forEach((old) => old.remove());
           input.dataset.drawncpcPick = '1'; document.body.appendChild(input);
-          input.oncancel = () => input.remove();
+          const closed = () => {{ input.remove(); window.focus(); _drawncpc_picker_closed(); }};
+          input.oncancel = closed;
           input.onchange = async () => {{
-            const file = input.files && input.files[0]; input.remove(); if (!file) return;
+            const file = input.files && input.files[0]; closed(); if (!file) return;
             const bytes = new Uint8Array(await file.arrayBuffer());
             const name = new TextEncoder().encode(file.name);
             const at = _drawncpc_alloc(bytes.length); HEAPU8.set(bytes, at);
@@ -62,6 +67,17 @@ pub fn save(name: &str, bytes: &[u8]) {
 }
 
 /// The file picked since the last call.
+/// Whether the picker closed since the last call.
+pub fn closed() -> bool {
+    CLOSED.swap(false, Relaxed)
+}
+
+/// For the page: the picker closed (a file was picked or the picker was cancelled).
+#[unsafe(no_mangle)]
+pub extern "C" fn drawncpc_picker_closed() {
+    CLOSED.store(true, Relaxed);
+}
+
 pub fn take() -> Option<(String, Vec<u8>)> {
     PICKED.lock().ok()?.take()
 }
