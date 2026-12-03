@@ -37,8 +37,6 @@ const LOAD_MORE_OFFSET: f32 = 1200.0;
 /// A card's width and the room between cards: the columns follow from the window's width.
 const CARD_WIDTH: f32 = 252.0;
 const CARD_GAP: f32 = 14.0;
-/// Pictures downloaded at once: what a browser does for one site, never a burst.
-const PICTURES_AT_ONCE: usize = 4;
 
 /// Where a title of a big archive is there, to read its details when it is opened.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -170,12 +168,6 @@ pub struct Software {
     /// Where the added sources' addresses are kept, and the downloaded disks.
     file: Option<PathBuf>,
     cache: Option<PathBuf>,
-    /// Pictures from the web, kept on disk (desktop): `thumbs` in the data folder.
-    pictures_folder: Option<PathBuf>,
-    /// Pictures being fetched or waiting: by address, the images that show them.
-    waiting: std::collections::HashMap<String, Vec<Handle<SkiaImage>>>,
-    queue: std::collections::VecDeque<String>,
-    in_flight: usize,
     /// Addresses that gave nothing this run: not asked again.
     missing: std::collections::HashSet<String>,
     pub page: Option<Page>,
@@ -186,9 +178,7 @@ pub struct Software {
     nothing: Handle<SkiaLabel>,
     /// The grid's columns now.
     columns: i32,
-    /// Pictures the cards bound this frame ask for (the bind sees the app read-only), and the
-    /// picture each card image waits for now: a recycled card takes only its current title's.
-    wanted: std::cell::RefCell<Vec<(String, Handle<SkiaImage>)>>,
+    /// The picture each card image shows now: a recycled card takes only its current title's.
     bound: std::cell::RefCell<std::collections::HashMap<ControlId, String>>,
     /// Each card image's title cover (the cover and its label) and the title it shows now: a
     /// picture that cannot be had shows the cover instead.
@@ -394,8 +384,7 @@ impl Software {
                 });
             }
         }
-        let pictures_folder = if cfg!(target_os = "emscripten") { None } else { data.as_ref().map(|d| d.join("thumbs")) };
-        Software { sources, file, cache: data.map(|d| d.join("disks")), pictures_folder, lists_folder, limit: PAGE_SIZE, pouet_date, cpc_power_day, ..Default::default() }
+        Software { sources, file, cache: data.map(|d| d.join("disks")), lists_folder, limit: PAGE_SIZE, pouet_date, cpc_power_day, ..Default::default() }
     }
 
     fn save(&self) {
@@ -739,11 +728,6 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 app.software.grid_shown = Some(key);
                 app.software.groups = visible(app);
                 app.software.limit = app.software.limit.max(PAGE_SIZE);
-                // Pictures of cards no longer shown are not waited for any more.
-                app.software.queue.clear();
-                for images in app.software.waiting.values_mut() {
-                    images.clear();
-                }
                 cx.items_reset(grid);
                 let empty = app.software.groups.is_empty();
                 if let Some(mut label) = cx.get_mut(app.software.nothing) {
@@ -773,10 +757,6 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 if let Some(mut layout) = cx.get_mut(grid) {
                     layout.set_split(columns);
                 }
-            }
-            let wanted = std::mem::take(&mut *app.software.wanted.borrow_mut());
-            for (url, image) in wanted {
-                ask_picture(app, cx, url, image);
             }
             if app.software.filter_shown != Some(app.software.filter) {
                 app.software.filter_shown = Some(app.software.filter);
@@ -870,135 +850,18 @@ fn versions(app: &App, s: usize, e: usize) -> Vec<(usize, usize)> {
     list
 }
 
-/// Where picture `url` is kept on disk: a stable hash of its address (FNV-1a).
-fn picture_file(folder: &std::path::Path, url: &str) -> PathBuf {
-    let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
-    folder.join(format!("{hash:016x}.img"))
-}
-
-/// The picture a card image shows for `source`, from the bind (the app read-only): the kept file,
-/// the address itself where pictures are not kept (the browser loads it), or nothing yet, the
-/// download asked for on the frame (`tick`).
+/// The picture a card image shows for `source`: its address (the engine downloads it, holds
+/// loads back while the list flings and keeps pictures on disk between starts), nothing when it
+/// gave no picture this run.
 fn bound_picture(app: &App, source: &str, image: Handle<SkiaImage>) -> String {
     app.software.bound.borrow_mut().insert(image.into(), source.to_owned());
-    if app.software.missing.contains(source) {
-        return String::new();
-    }
-    let Some(folder) = app.software.pictures_folder.as_ref().filter(|_| source.starts_with("http")) else {
-        return remote::via(source);
-    };
-    let file = picture_file(folder, source);
-    if file.is_file() {
-        return file.to_string_lossy().into_owned();
-    }
-    if !app.software.missing.contains(source) {
-        app.software.wanted.borrow_mut().push((source.to_owned(), image));
-    }
-    String::new()
+    shown_picture(app, source)
 }
 
-/// A card image waits for picture `url`: queued once, however many cards ask.
-fn ask_picture(app: &mut App, cx: &mut Cx, url: String, image: Handle<SkiaImage>) {
-    let waiting = app.software.waiting.entry(url.clone()).or_default();
-    if waiting.is_empty() {
-        app.software.queue.push_back(url);
-    }
-    if !waiting.iter().any(|w| ControlId::from(*w) == ControlId::from(image)) {
-        waiting.push(image);
-    }
-    fetch_pictures(app, cx);
-}
-
-/// What an image shows for picture `source`: the kept file when there is one; else, for a web
-/// address, nothing yet: it is downloaded (a few at a time), kept, and `image` shows it when it
-/// arrives. Files of the app and the browser (which loads web addresses itself) go as they are.
-fn picture_source(app: &mut App, cx: &mut Cx, source: &str, image: Handle<SkiaImage>) -> String {
-    let Some(folder) = app.software.pictures_folder.clone().filter(|_| source.starts_with("http")) else {
-        return remote::via(source);
-    };
-    let file = picture_file(&folder, source);
-    if file.is_file() {
-        return file.to_string_lossy().into_owned();
-    }
-    if app.software.missing.contains(source) {
-        return String::new();
-    }
-    let waiting = app.software.waiting.entry(source.to_owned()).or_default();
-    if waiting.is_empty() {
-        app.software.queue.push_back(source.to_owned());
-    }
-    waiting.push(image);
-    fetch_pictures(app, cx);
-    String::new()
-}
-
-/// The address a picture is shown from now, as a card shows it: the kept file on the desktop
-/// (empty while it is not kept yet), through the helper in the browser.
+/// The address a picture is shown from (through the helper in the browser); nothing when it gave
+/// no picture this run.
 fn shown_picture(app: &App, source: &str) -> String {
-    match app.software.pictures_folder.as_ref().filter(|_| source.starts_with("http")) {
-        Some(folder) => {
-            let file = picture_file(folder, source);
-            if file.is_file() { file.to_string_lossy().into_owned() } else { String::new() }
-        }
-        None if app.software.missing.contains(source) => String::new(),
-        None => remote::via(source),
-    }
-}
-
-/// Starts the waiting downloads, up to `PICTURES_AT_ONCE`.
-fn fetch_pictures(app: &mut App, cx: &mut Cx) {
-    while app.software.in_flight < PICTURES_AT_ONCE {
-        let Some(url) = app.software.queue.pop_front() else { return };
-        // Cards recycled to another title (a fast scroll) no longer wait: a picture no card
-        // shows now is not downloaded, so the ones on screen are not held behind it.
-        let software = &mut app.software;
-        let bound = software.bound.borrow();
-        let waiting = software.waiting.entry(url.clone()).or_default();
-        waiting.retain(|image| bound.get(&ControlId::from(*image)) == Some(&url));
-        drop(bound);
-        if waiting.is_empty() {
-            software.waiting.remove(&url);
-            continue;
-        }
-        app.software.in_flight += 1;
-        let asked = url.clone();
-        cx.fetch_bytes(&remote::via(&url), move |cx, bytes| {
-            cx.postpone_before_draw(move |app: &mut App, cx| picture_arrived(app, cx, &asked, bytes));
-        });
-    }
-}
-
-fn picture_arrived(app: &mut App, cx: &mut Cx, url: &str, bytes: Vec<u8>) {
-    app.software.in_flight = app.software.in_flight.saturating_sub(1);
-    let images = app.software.waiting.remove(url).unwrap_or_default();
-    let decodes = drawnui::skia::Image::from_encoded(drawnui::skia::Data::new_copy(&bytes)).is_some();
-    match app.software.pictures_folder.clone() {
-        Some(folder) if decodes => {
-            let file = picture_file(&folder, url);
-            let _ = std::fs::create_dir_all(&folder);
-            if std::fs::write(&file, &bytes).is_ok() {
-                let path = file.to_string_lossy().into_owned();
-                // A recycled card image shows it only while its title still wants it; images of
-                // pages gone meanwhile skip.
-                for image in images {
-                    let current = app.software.bound.borrow().get(&ControlId::from(image)).cloned();
-                    if current.as_deref().is_some_and(|c| c != url) {
-                        continue;
-                    }
-                    if let Some(mut image) = cx.get_mut(image) {
-                        image.set_source(path.clone());
-                    }
-                }
-            }
-        }
-        _ => {
-            app.software.missing.insert(url.to_owned());
-            for image in images {
-                show_cover_for(app, cx, image, url);
-            }
-        }
-    }
-    fetch_pictures(app, cx);
+    if app.software.missing.contains(source) { String::new() } else { remote::via(source) }
 }
 
 /// A card image whose picture cannot be had (none at the address, or not a picture): the address
@@ -1507,7 +1370,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
         });
     }
     let shot = app.software.shot;
-    let shown = picture_source(app, cx, &screenshot, shot);
+    let shown = shown_picture(app, &screenshot);
     // A new picture (the full screenshot once the details came) replaces the shown one only once
     // it has loaded: the page never goes blank in between.
     if !shown.is_empty() && shown != app.software.shot_source {
@@ -2413,60 +2276,6 @@ mod tests {
         run_ms(&mut h, 100.0);
         assert_eq!(items(&h), 2, "the new list takes its place");
         let _ = std::fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn web_pictures_are_downloaded_once_kept_and_read_from_disk_after() {
-        let folder = std::env::temp_dir().join(format!("drawncpc-thumbs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        let mut h = host(1100, 820);
-        h.ui.state.software.pictures_folder = Some(folder.clone());
-        open_software(&mut h);
-        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
-        run_ms(&mut h, 100.0);
-        let url = "https://archive.org/services/img/Boulder_Dash_III_1986_Prism_Leisure";
-        assert!(h.ui.state.software.waiting.get(url).is_some_and(|w| !w.is_empty()), "the card waits for its picture");
-        // The picture arrives (the second asset load): kept, and the card shows the kept file.
-        let png = std::fs::read("assets/app-icon.png").unwrap();
-        h.ui.asset(FIRST_LOAD + 4, png.clone());
-        run_ms(&mut h, 100.0);
-        let kept = picture_file(&folder, url);
-        assert_eq!(std::fs::read(&kept).unwrap(), png);
-        assert_eq!(items(&h), 1);
-        run_ms(&mut h, 100.0);
-        let asked = h.deliver_images(|source| std::fs::read(source).ok());
-        assert!(asked.iter().any(|r| std::path::Path::new(&r.source) == kept), "the card loads the kept file: {:?}", asked.iter().map(|r| &r.source).collect::<Vec<_>>());
-        // Next run: the kept file straight away, nothing downloaded.
-        let mut h = host(1100, 820);
-        h.ui.state.software.pictures_folder = Some(folder.clone());
-        open_software(&mut h);
-        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
-        run_ms(&mut h, 100.0);
-        assert!(h.ui.state.software.waiting.is_empty() && h.ui.state.software.in_flight == 0, "nothing fetched again");
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn a_picture_no_card_shows_any_more_is_never_downloaded() {
-        let folder = std::env::temp_dir().join(format!("drawncpc-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        let mut h = host(1100, 820);
-        h.ui.state.software.pictures_folder = Some(folder.clone());
-        open_software(&mut h);
-        h.ui.asset(FIRST_LOAD, archive_page(&THREE[..1]));
-        run_ms(&mut h, 100.0);
-        let url = "https://archive.org/services/img/Boulder_Dash_III_1986_Prism_Leisure";
-        let card = h.ui.state.software.waiting[url][0];
-        // A fast scroll queued a picture for this card, then recycled the card to its title now.
-        let stale = "https://archive.org/services/img/scrolled_past".to_owned();
-        h.ui.state.software.waiting.insert(stale.clone(), vec![card]);
-        h.ui.state.software.queue.push_back(stale.clone());
-        h.ui.asset(FIRST_LOAD + 4, std::fs::read("assets/app-icon.png").unwrap());
-        run_ms(&mut h, 100.0);
-        let software = &h.ui.state.software;
-        assert_eq!((software.in_flight, software.queue.len()), (0, 0), "the stale picture was downloaded");
-        assert!(!software.waiting.contains_key(&stale));
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

@@ -1,4 +1,6 @@
 {
+ "Back": "Voltar",
+ "Home": "Início",
  " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops.": " O disparo fica em Command e não em Ctrl, porque o macOS reserva Ctrl + seta para o Mission Control e a troca de mesa.",
  " The joystick is off so the arrows reach it (Settings > Joystick switches it back).": " O joystick está desligado para as setas chegarem lá (Definições > Joystick volta a ligá-lo).",
  "**{name}** cannot be downloaded: {why}.": "**{name}** não pode ser descarregado: {why}.",

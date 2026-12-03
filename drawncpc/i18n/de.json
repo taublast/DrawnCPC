@@ -1,4 +1,6 @@
 {
+ "Back": "Zurück",
+ "Home": "Start",
  " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops.": " Feuer liegt auf Command statt Ctrl, weil macOS Ctrl + Pfeil für Mission Control und den Wechsel der Schreibtische nutzt.",
  " The joystick is off so the arrows reach it (Settings > Joystick switches it back).": " Der Joystick ist aus, damit die Pfeile dort ankommen (Einstellungen > Joystick schaltet ihn wieder ein).",
  "**{name}** cannot be downloaded: {why}.": "**{name}** lässt sich nicht laden: {why}.",

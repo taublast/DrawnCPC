@@ -805,7 +805,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drawncpc"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "cc",
  "drawncpc-core",
@@ -833,9 +833,9 @@ dependencies = [
 
 [[package]]
 name = "drawnui"
-version = "1.4.2"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98d7f08639675958deeed853022159a30a830eb4ecb8f3d63104b25dc965ac07"
+checksum = "2837843616ac39d7db92aab095d791a42b584160ff06ba9d8e4129312742d497"
 dependencies = [
  "accesskit",
  "accesskit_winit",

@@ -1452,11 +1452,15 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 
 /// The window's content: built at the start, and again on a new language.
 fn content(app: &mut App) -> Build<SkiaLayout> {
+    // The Copy button over a touch selection, in the window's language.
+    SkiaLabel::set_copy_button_text(tr("Copy"));
     // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
     let shell = settings::routes(software::routes(tools::routes(SkiaShell::new())))
         .titles([("music", tr("Music"))])
         .route("music", |app: &mut App, _| music::page(app))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
+        .back_text(format!("‹  {}", tr("Back")))
+        .home_text(tr("Home"))
         .nav_bar_color(Color::new(tools::NAV))
         .page_background_color(Color::new(tools::PAGE))
         .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
