@@ -613,6 +613,7 @@ fn sound_section(app: &mut App) -> Build<SkiaLayout> {
         heading("Sound"),
         chip,
         drive,
+        drive_volume_row(app),
         note("The disk drive's motor and head, as a real drive sounds."),
         SkiaRow::new().margin((0, 8, 0, 0)).children(
             small_button("Tune drive sound…", "Opens the drive sound's tuning", |app: &mut App, cx| {
@@ -622,6 +623,36 @@ fn sound_section(app: &mut App) -> Build<SkiaLayout> {
             .assign(&mut app.settings.tune_button),
         ),
     ))
+}
+
+/// The drive sound's volume: its name and value over a slider, shown while the drive sound is on.
+fn drive_volume_row(app: &App) -> Build<SkiaLayout> {
+    let percent = |v: f32| format!("{v:.0} %");
+    SkiaStack::new()
+        .spacing(2)
+        .fill_x()
+        .is_visible(app.sound.drive_on)
+        .observe(|me, app: &App| me.set_is_visible(app.sound.drive_on))
+        .children((
+            SkiaLayer::new().fill_x().children((
+                SkiaLabel::new("Drive volume").font_size(14).text_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION),
+                SkiaLabel::new(percent(app.sound.drive_volume))
+                    .font_size(14)
+                    .text_color(Color::new(MUTED))
+                    .horizontal_options(LayoutOptions::End)
+                    .accessibility_role(Aria::PRESENTATION)
+                    .observe(move |me, app: &App| me.set_text(percent(app.sound.drive_volume))),
+            )),
+            SkiaSlider::new()
+                .min(0.0)
+                .max(100.0)
+                .step(1.0)
+                .end(app.sound.drive_volume)
+                .fill_x()
+                .track_selected_color(Color::new(ACCENT))
+                .accessibility_label("Drive volume")
+                .on_end_changed(|_me, app: &mut App, _cx, value| app.sound.set_drive_volume(value)),
+        ))
 }
 
 /// One line of What's inside: a check and the line.

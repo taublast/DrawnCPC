@@ -21,6 +21,8 @@ pub struct Sound {
     drive_voice: Option<AudioGenerator>,
     pub chip_on: bool,
     pub drive_on: bool,
+    /// The drive sound's volume, 0 to 100 %.
+    pub drive_volume: f32,
     file: Option<PathBuf>,
     /// The chip's queue after the last frame's steps, to see whether the device takes samples.
     queued_after: f32,
@@ -35,7 +37,7 @@ impl Sound {
     pub fn new(audio: Option<Audio>, file: Option<PathBuf>) -> Self {
         let drive = DriveState::new();
         let tune = Arc::new(Mutex::new(None::<Tune>));
-        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, drive_on: true, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None };
+        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, drive_on: true, drive_volume: 100.0, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None };
         if let Some(audio) = &sound.audio {
             let rate = audio.sample_rate() as f32;
             let chip = audio.stream(Layout::Mono, 100);
@@ -60,6 +62,7 @@ impl Sound {
             match line.split_once('=') {
                 Some(("CPC sound", v)) => self.chip_on = v.trim() != "0",
                 Some(("Drive sound", v)) => self.drive_on = v.trim() != "0",
+                Some(("Drive volume", v)) => self.drive_volume = v.trim().parse::<f32>().map_or(100.0, |v| v.clamp(0.0, 100.0)),
                 _ => {}
             }
         }
@@ -71,7 +74,7 @@ impl Sound {
         if let Some(folder) = file.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let text = format!("CPC sound={}\nDrive sound={}\n{}", self.chip_on as u8, self.drive_on as u8, self.drive.save_text());
+        let text = format!("CPC sound={}\nDrive sound={}\nDrive volume={}\n{}", self.chip_on as u8, self.drive_on as u8, self.drive_volume, self.drive.save_text());
         let _ = std::fs::write(file, text);
     }
 
@@ -82,7 +85,7 @@ impl Sound {
             chip.set_volume(if self.chip_on && !tune { CHIP_VOLUME } else { 0.0 });
         }
         if let Some(voice) = &self.drive_voice {
-            voice.set_volume(if self.drive_on { 1.0 } else { 0.0 });
+            voice.set_volume(if self.drive_on { self.drive_volume / 100.0 } else { 0.0 });
         }
     }
 
@@ -112,6 +115,12 @@ impl Sound {
 
     pub fn set_drive_on(&mut self, on: bool) {
         self.drive_on = on;
+        self.apply();
+        self.save();
+    }
+
+    pub fn set_drive_volume(&mut self, volume: f32) {
+        self.drive_volume = volume;
         self.apply();
         self.save();
     }
@@ -174,5 +183,22 @@ impl AudioSink for ChipSink<'_> {
         if let Some(stream) = self.stream {
             stream.push(sample);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_drive_volume_is_kept_and_read_back() {
+        let file = std::env::temp_dir().join(format!("drawncpc-sound-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(Sound::new(None, Some(file.clone())).drive_volume, 100.0);
+        Sound::new(None, Some(file.clone())).set_drive_volume(40.0);
+        let again = Sound::new(None, Some(file.clone()));
+        assert_eq!(again.drive_volume, 40.0);
+        assert!(again.drive_on);
+        let _ = std::fs::remove_file(&file);
     }
 }
