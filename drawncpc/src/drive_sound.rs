@@ -38,11 +38,15 @@ const STEP_RATE: usize = 5;
 /// One head step, measured on a real drive: the stepper tooth hits, bounces and settles (time in
 /// ms, strength), each hit ringing the drive's body at these modes (Hz, strength, decay in ms),
 /// with a short noise click on top.
-const HITS: [(f32, f32); 5] = [(0.0, 0.80), (2.4, 0.90), (4.6, 1.00), (8.4, 0.25), (13.8, 0.10)];
-const MODES: [(f32, f32, f32); 13] = [
-    (3281.0, 1.00, 8.0), (2953.0, 0.60, 6.0), (3516.0, 0.60, 6.0), (1453.0, 0.55, 9.0),
-    (1688.0, 0.35, 6.0), (1922.0, 0.35, 6.0), (2484.0, 0.40, 5.0), (2578.0, 0.35, 5.0),
-    (422.0, 0.40, 10.0), (190.0, 0.30, 10.0), (560.0, 0.30, 5.0), (800.0, 0.30, 5.0), (1100.0, 0.25, 5.0),
+/// It decays in two stages: a short knock, then a ringing tail about 15 dB under it.
+const HITS: [(f32, f32); 5] = [(0.0, 0.80), (2.4, 0.90), (4.6, 1.00), (8.4, 0.12), (13.8, 0.05)];
+const MODES: [(f32, f32, f32); 20] = [
+    (3281.0, 1.00, 3.0), (2953.0, 0.60, 3.0), (3516.0, 0.60, 3.0), (1453.0, 0.55, 3.5),
+    (1688.0, 0.35, 3.0), (1922.0, 0.35, 3.0), (2200.0, 0.40, 3.0), (2484.0, 0.45, 3.0),
+    (2578.0, 0.40, 3.0), (4300.0, 0.30, 2.5), (4800.0, 0.25, 2.5), (422.0, 0.40, 4.0),
+    (190.0, 0.30, 4.0), (560.0, 0.30, 3.0), (800.0, 0.30, 3.0), (1100.0, 0.25, 3.0),
+    // The tail.
+    (3281.0, 0.14, 19.0), (1453.0, 0.10, 19.0), (2953.0, 0.08, 19.0), (422.0, 0.08, 19.0),
 ];
 /// A step lasts 60 ms; a few variants, picked in turn at random, so a seek never sounds looped.
 const STEP_MS: f32 = 60.0;
@@ -150,7 +154,7 @@ fn head_step(rate: f32, noise: &mut Noise) -> Vec<f32> {
     }
     let peak = click.iter().fold(0.0f32, |m, v| m.max(v.abs())).max(1e-9);
     for (v, c) in ring.iter_mut().zip(&click) {
-        *v += 1.9 * c / peak;
+        *v += 1.8 * c / peak;
     }
     // The hits, each ringing from where it lands.
     let mut step = vec![0.0f32; n];

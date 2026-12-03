@@ -612,8 +612,9 @@ fn sound_section(app: &mut App) -> Build<SkiaLayout> {
     SkiaStack::new().spacing(6).fill_x().children((
         heading("Sound"),
         chip,
+        volume_row(app, "CPC volume", |app| app.sound.chip_on, |app| app.sound.chip_volume, |app, v| app.sound.set_chip_volume(v)),
         drive,
-        drive_volume_row(app),
+        volume_row(app, "Drive volume", |app| app.sound.drive_on, |app| app.sound.drive_volume, |app, v| app.sound.set_drive_volume(v)),
         note("The disk drive's motor and head, as a real drive sounds."),
         SkiaRow::new().margin((0, 8, 0, 0)).children(
             small_button("Tune drive sound…", "Opens the drive sound's tuning", |app: &mut App, cx| {
@@ -625,33 +626,33 @@ fn sound_section(app: &mut App) -> Build<SkiaLayout> {
     ))
 }
 
-/// The drive sound's volume: its name and value over a slider, shown while the drive sound is on.
-fn drive_volume_row(app: &App) -> Build<SkiaLayout> {
+/// A volume: its name and value over a slider, shown while its sound is `on`.
+fn volume_row(app: &App, name: &'static str, on: fn(&App) -> bool, volume: fn(&App) -> f32, set: fn(&mut App, f32)) -> Build<SkiaLayout> {
     let percent = |v: f32| format!("{v:.0} %");
     SkiaStack::new()
         .spacing(2)
         .fill_x()
-        .is_visible(app.sound.drive_on)
-        .observe(|me, app: &App| me.set_is_visible(app.sound.drive_on))
+        .is_visible(on(app))
+        .observe(move |me, app: &App| me.set_is_visible(on(app)))
         .children((
             SkiaLayer::new().fill_x().children((
-                SkiaLabel::new("Drive volume").font_size(14).text_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION),
-                SkiaLabel::new(percent(app.sound.drive_volume))
+                SkiaLabel::new(name).font_size(14).text_color(Color::new(TEXT)).accessibility_role(Aria::PRESENTATION),
+                SkiaLabel::new(percent(volume(app)))
                     .font_size(14)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::End)
                     .accessibility_role(Aria::PRESENTATION)
-                    .observe(move |me, app: &App| me.set_text(percent(app.sound.drive_volume))),
+                    .observe(move |me, app: &App| me.set_text(percent(volume(app)))),
             )),
             SkiaSlider::new()
                 .min(0.0)
                 .max(100.0)
                 .step(1.0)
-                .end(app.sound.drive_volume)
+                .end(volume(app))
                 .fill_x()
                 .track_selected_color(Color::new(ACCENT))
-                .accessibility_label("Drive volume")
-                .on_end_changed(|_me, app: &mut App, _cx, value| app.sound.set_drive_volume(value)),
+                .accessibility_label(name)
+                .on_end_changed(move |_me, app: &mut App, _cx, value| set(app, value)),
         ))
 }
 
