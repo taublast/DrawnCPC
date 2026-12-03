@@ -240,6 +240,11 @@ pub struct Software {
     pub busy: bool,
     /// The next disk or tape the catalog gets goes in without starting (Insert, not Play).
     insert: bool,
+    /// The next file CPC-Power's check gives is saved, not started (Save as…).
+    save: bool,
+    /// A title's file on its way (desktop: read on a thread): its title and where its disk is kept.
+    #[cfg(not(target_os = "emscripten"))]
+    download: Option<(std::sync::mpsc::Receiver<Vec<u8>>, Entry, Option<PathBuf>)>,
     list: Handle<SkiaLayout>,
     list_shown: Option<String>,
     new_source: String,
@@ -703,6 +708,12 @@ pub fn open(app: &mut App, cx: &mut Cx) {
 /// Every frame on a Software screen: the grid and the source list follow the sources.
 pub fn tick(app: &mut App, cx: &mut Cx) {
     check_tick(app, cx);
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(bytes) = app.software.download.as_ref().and_then(|(rx, _, _)| rx.try_recv().ok())
+        && let Some((_, entry, cached)) = app.software.download.take()
+    {
+        downloaded(app, cx, &entry, cached, bytes);
+    }
     pouet_arrived(app);
     match app.software.page {
         Some(Page::List) => {
@@ -1326,6 +1337,7 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
         }).assign(&mut insert_handle).into());
         app.software.play_button = play_handle;
         app.software.download_buttons.extend([play_handle, insert_handle]);
+        buttons.push(button("Save as…", "Downloads the title's file in the browser, as it is published", |app: &mut App, cx| save_title(app, cx)).into());
     }
     if !page_url.is_empty() {
         let text = if source.url.is_none() && source.kind == Kind::Index { "Author's page" } else { "Its page" };
@@ -1537,6 +1549,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                             let dump = dump.clone();
                             move |app: &mut App, cx| {
                                 app.software.insert = false;
+                                app.software.save = false;
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
@@ -1546,11 +1559,20 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                             let dump = dump.clone();
                             move |app: &mut App, cx| {
                                 app.software.insert = true;
+                                app.software.save = false;
                                 start_check(app, cx, num, dump.clone());
                             }
                         })
                         .accessibility_label(format!("Insert {name}"))
                         .assign(&mut insert_handle),
+                        button("Save as…", if tapes { "Downloads this tape through CPC-Power's check and saves it as a file" } else { "Downloads this disk through CPC-Power's check and saves it as a file" }, {
+                            let dump = dump.clone();
+                            move |app: &mut App, cx| {
+                                app.software.save = true;
+                                start_check(app, cx, num, dump.clone());
+                            }
+                        })
+                        .accessibility_label(format!("Save {name} as a file")),
                         tools::page_text(dump_label(&name)).font_size(13).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).fill_x(),
                     )),
                 );
@@ -1568,12 +1590,19 @@ fn dump_label(name: &str) -> String {
     name.trim_end_matches(".dsk").trim_end_matches(".cdt").to_owned()
 }
 
+/// The name a file from CPC-Power's check is saved under: the disk's, or .zip when it came zipped.
+fn save_name(name: &str, bytes: &[u8]) -> String {
+    if bytes.starts_with(b"PK") { format!("{}.zip", dump_label(name)) } else { name.to_owned() }
+}
+
 /// CPC-Power's download check for disk `dump` of title `num` (desktop: its two pictures shown).
 fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
     let cached = dump_file(app, num, &dump);
     app.software.dump = Some(dump.clone());
     if let Some(image) = cached.as_ref().and_then(|p| std::fs::read(p).ok()) {
-        if dump.is_tape() {
+        if std::mem::take(&mut app.software.save) {
+            crate::save_file(dump.name.clone(), image);
+        } else if dump.is_tape() {
             start_tape(app, cx, image, cached.unwrap());
         } else {
             start(app, cx, image, cached.unwrap());
@@ -1610,6 +1639,11 @@ fn check_tick(app: &mut App, cx: &mut Cx) {
                 _ => return,
             };
             let Some(dump) = app.software.dump.clone() else { return };
+            if std::mem::take(&mut app.software.save) {
+                crate::save_file(save_name(&dump.name, &bytes), bytes);
+                status(app, cx, "");
+                return;
+            }
             if dump.is_tape() {
                 match tape_from(&bytes) {
                     Ok(image) => {
@@ -1787,10 +1821,17 @@ fn play(app: &mut App, cx: &mut Cx) {
     let url = app.software.sources[s].resolve(&entry.download);
     app.software.busy = true;
     status(app, cx, "Downloading…");
+    #[cfg(target_os = "emscripten")]
     fetch_download(cx, remote::download_addresses(&url), entry, cached);
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        app.software.download = Some((remote::download_start(remote::download_addresses(&url)), entry, cached));
+    }
 }
 
-/// The download from the first address that answers.
+/// The download from the first address that answers (the browser: a large ZIP is cut down to its
+/// CPC files by the helper).
+#[cfg(target_os = "emscripten")]
 fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached: Option<PathBuf>) {
     let url = addresses.remove(0);
     cx.fetch_bytes(&remote::via_file(&url), move |cx, bytes| {
@@ -1805,6 +1846,8 @@ fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached:
 fn safe_name(id: &str) -> String {
     id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
+
+const NO_CPC_FILE: &str = "the ZIP file holds no CPC file";
 
 /// The disks in `bytes`, with their names: a DSK, or the DSKs of a ZIP (the one `file` names).
 pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u8>)>, &'static str> {
@@ -1845,7 +1888,7 @@ pub fn disks_from(bytes: &[u8], file: Option<&str>) -> Result<Vec<(String, Vec<u
             .collect::<Option<_>>()
             .ok_or("a file in the ZIP cannot be unpacked")?;
         if files.is_empty() {
-            return Err("the ZIP file holds no CPC file");
+            return Err(NO_CPC_FILE);
         }
         if !files.iter().any(|(_, bytes)| amsdos_header(bytes)) {
             return Err("its files are not CPC files but files for a PC program (such as .YM tunes for STSound)");
@@ -1945,7 +1988,21 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
             };
             start(app, cx, image, path);
         }
+        Err(NO_CPC_FILE) => status(app, cx, "Nothing to start: this title's download holds no disk or tape. Save as… gets the file."),
         Err(why) => status(app, cx, &format!("Downloaded, but {why}.")),
+    }
+}
+
+/// Save as… of a title: its file from where it is published, downloaded by the browser as usual.
+fn save_title(app: &mut App, cx: &mut Cx) {
+    let Some((s, _, entry)) = shown_entry(app) else { return };
+    if entry.download.is_empty() {
+        status(app, cx, "Its file is not known yet: wait for the details, or open its page.");
+        return;
+    }
+    let url = app.software.sources[s].resolve(&entry.download);
+    if let Some(first) = remote::download_addresses(&url).into_iter().next() {
+        cx.open_url(first);
     }
 }
 

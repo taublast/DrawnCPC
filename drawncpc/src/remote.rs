@@ -51,12 +51,102 @@ pub fn via(url: &str) -> String {
 /// The address a title's file is downloaded from: in the browser, a host off the allow-list goes
 /// through the helper too (pouet.net links to files on many sites that a page may not read
 /// directly); archive.org lets a page read its files itself. The desktop reads every site itself.
+#[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
 pub fn via_file(url: &str) -> String {
     let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("");
     match PROXY {
         Some(proxy) if !proxied_host(url) && host != "archive.org" && !host.ends_with(".archive.org") => format!("{proxy}?file=1&url={}", percent(url)),
         _ => via(url),
     }
+}
+
+/// A ZIP larger than this is not downloaded whole when its host serves parts of a file: only its
+/// CPC files are (the browser's CORS helper does the same).
+pub const WHOLE_ZIP_LIMIT: u64 = 16 << 20;
+
+/// Whether a file in a ZIP is one DrawnCPC reads: a disk, a tape, a tune, or a ZIP holding them.
+fn cpc_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [".dsk", ".cdt", ".tzx", ".ym", ".zip"].iter().any(|x| name.ends_with(x))
+}
+
+/// The CPC files of a ZIP of `size` bytes, read in parts (`part(from, to)`, both included): its
+/// directory from its end, then those files, put together as a ZIP of their own (none: an empty
+/// ZIP).
+pub fn cpc_files_of_zip(size: u64, mut part: impl FnMut(u64, u64) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    let u16le = |b: &[u8], at: usize| b.get(at..at + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as usize);
+    let u32le = |b: &[u8], at: usize| b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+    let bad = || "the ZIP's directory cannot be read".to_string();
+    let tail_from = size.saturating_sub(65_557);
+    let tail = part(tail_from, size - 1)?;
+    let end = (0..tail.len().saturating_sub(21)).rev().find(|&i| u32le(&tail, i) == Some(0x0605_4b50)).ok_or_else(bad)?;
+    let dir_size = u32le(&tail, end + 12).ok_or_else(bad)? as u64;
+    let dir_at = u32le(&tail, end + 16).ok_or_else(bad)? as u64;
+    let dir = if dir_at >= tail_from {
+        tail.get((dir_at - tail_from) as usize..(dir_at - tail_from + dir_size) as usize).ok_or_else(bad)?.to_vec()
+    } else {
+        part(dir_at, dir_at + dir_size - 1)?
+    };
+    let (mut locals, mut centrals, mut total) = (Vec::<Vec<u8>>::new(), Vec::<Vec<u8>>::new(), 0u64);
+    let mut at = 0;
+    while u32le(&dir, at) == Some(0x0201_4b50) {
+        let compressed = u32le(&dir, at + 20).ok_or_else(bad)? as u64;
+        let name_length = u16le(&dir, at + 28).ok_or_else(bad)?;
+        let length = 46 + name_length + u16le(&dir, at + 30).ok_or_else(bad)? + u16le(&dir, at + 32).ok_or_else(bad)?;
+        let name = String::from_utf8_lossy(dir.get(at + 46..at + 46 + name_length).ok_or_else(bad)?).into_owned();
+        if cpc_name(&name) && total + compressed <= WHOLE_ZIP_LIMIT {
+            let offset = u32le(&dir, at + 42).ok_or_else(bad)? as u64;
+            let head = part(offset, offset + 29)?;
+            let data_at = 30 + u16le(&head, 26).ok_or_else(bad)? as u64 + u16le(&head, 28).ok_or_else(bad)? as u64;
+            let mut central = dir.get(at..at + length).ok_or_else(bad)?.to_vec();
+            let written = locals.iter().map(Vec::len).sum::<usize>() as u32;
+            central[42..46].copy_from_slice(&written.to_le_bytes());
+            locals.push(part(offset, offset + data_at + compressed - 1)?);
+            centrals.push(central);
+            total += compressed;
+        }
+        at += length;
+    }
+    let (written, central_size) = (locals.iter().map(Vec::len).sum::<usize>() as u32, centrals.iter().map(Vec::len).sum::<usize>() as u32);
+    let mut zip: Vec<u8> = locals.concat();
+    zip.extend(centrals.concat());
+    zip.extend(b"PK\x05\x06\0\0\0\0");
+    zip.extend((centrals.len() as u16).to_le_bytes());
+    zip.extend((centrals.len() as u16).to_le_bytes());
+    zip.extend(central_size.to_le_bytes());
+    zip.extend(written.to_le_bytes());
+    zip.extend([0, 0]);
+    Ok(zip)
+}
+
+/// A title's file, on a thread: from the first address that answers; a ZIP over
+/// `WHOLE_ZIP_LIMIT` from a host that serves parts of a file gives its CPC files only. Empty when
+/// none answers.
+#[cfg(not(target_os = "emscripten"))]
+pub fn download_start(addresses: Vec<String>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let get = |url: &str| -> Result<Vec<u8>, String> {
+            let mut response = ureq::get(url).header("User-Agent", "Mozilla/5.0 DrawnCPC").call().map_err(|e| e.to_string())?;
+            let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+            let size = header("content-length").parse::<u64>().unwrap_or(0);
+            let zip = url.split(['?', '#']).next().unwrap_or("").to_lowercase().ends_with(".zip") || header("content-type").contains("zip");
+            if size > WHOLE_ZIP_LIMIT && zip && header("accept-ranges") == "bytes" {
+                drop(response);
+                return cpc_files_of_zip(size, |from, to| {
+                    let mut answer = ureq::get(url).header("User-Agent", "Mozilla/5.0 DrawnCPC").header("Range", &format!("bytes={from}-{to}")).call().map_err(|e| e.to_string())?;
+                    if answer.status() != 206 {
+                        return Err("the site does not serve parts of the file".into());
+                    }
+                    answer.body_mut().with_config().limit(to - from + 1).read_to_vec().map_err(|e| e.to_string())
+                });
+            }
+            response.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| e.to_string())
+        };
+        let bytes = addresses.iter().find_map(|url| get(url).ok().filter(|b| !b.is_empty())).unwrap_or_default();
+        let _ = tx.send(bytes);
+    });
+    rx
 }
 
 /// Through the helper: `url` read in a session (`cookie`), with a form sent (`form`).
@@ -805,6 +895,27 @@ pub fn check_answer(cx: &mut drawnui::prelude::Cx, cookie: String, letters: Stri
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_large_zip_read_in_parts_gives_only_its_cpc_files() {
+        let zip = crate::zip::stored(&[("video.mp4", &[7u8; 5000]), ("game.dsk", b"MV - CPC disk"), ("readme.txt", b"hi"), ("tape.cdt", b"ZXTape!")]);
+        let mut parts = 0;
+        let small = cpc_files_of_zip(zip.len() as u64, |from, to| {
+            parts += 1;
+            Ok(zip[from as usize..=to as usize].to_vec())
+        })
+        .unwrap();
+        assert_eq!(crate::zip::names(&small).unwrap(), ["game.dsk", "tape.cdt"]);
+        assert_eq!(crate::zip::read(&small, "game.dsk").unwrap(), b"MV - CPC disk");
+        assert_eq!(crate::zip::read(&small, "tape.cdt").unwrap(), b"ZXTape!");
+        assert!(small.len() < 1000, "the video came along: {} bytes", small.len());
+        // Its end, then a header and the file for each.
+        assert_eq!(parts, 5);
+        // None: an empty ZIP.
+        let none = crate::zip::stored(&[("video.mp4", &[7u8; 100])]);
+        let empty = cpc_files_of_zip(none.len() as u64, |from, to| Ok(none[from as usize..=to as usize].to_vec())).unwrap();
+        assert_eq!(crate::zip::names(&empty).unwrap(), Vec::<String>::new());
+    }
+
     /// GENESIS_PAGES_DIR=<folder with the pages saved as <page>.html>: every page reads, each row
     /// with a title and a download.
     /// POUET_DUMP=<a prods dump, .json.gz>: the CPC's prods, and how long reading takes.
@@ -959,6 +1070,20 @@ mod real_pages {
 
 #[cfg(all(test, not(target_os = "emscripten")))]
 mod live {
+    /// DRAWNCPC_LIVE=1: a 667 MB ZIP holding no CPC file comes as an empty ZIP, read in parts; a
+    /// small one comes whole.
+    #[test]
+    fn a_large_zip_is_read_in_parts() {
+        if std::env::var("DRAWNCPC_LIVE").is_err() {
+            return;
+        }
+        let get = |url: &str| super::download_start(vec![url.to_owned()]).recv().unwrap();
+        let large = get("https://ftp.untergrund.net/users/raft/cpc_prods/Amstair/amstair_TRSi.zip");
+        assert_eq!(crate::zip::names(&large).unwrap(), Vec::<String>::new());
+        let small = get("https://ftp.untergrund.net/users/optimus/cpcarchive/demos/2002/croc.zip");
+        assert_eq!(crate::zip::names(&small).unwrap(), ["CrocoChanel.dsk"]);
+    }
+
     /// DRAWNCPC_LIVE=1: one request to each archive, read by the parsers (needs the network).
     #[test]
     fn live() {
