@@ -193,9 +193,9 @@ impl DriveSynth {
 
             // Reading: a soft band of noise while the controller works.
             self.rustle += (rustle_target - self.rustle) * 0.002;
-            self.rustle_low += (white - self.rustle_low) * 0.2;
-            self.rustle_band += ((white - self.rustle_low) - self.rustle_band) * 0.3;
-            let read = self.rustle * rustle_level * self.rustle_band * 0.6;
+            self.rustle_low += (white - self.rustle_low) * 0.02;
+            self.rustle_band += ((white - self.rustle_low) - self.rustle_band) * 0.25;
+            let read = self.rustle * rustle_level * self.rustle_band * 0.485;
 
             *out = motor + tick * click + read;
         }
