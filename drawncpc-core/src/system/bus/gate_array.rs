@@ -97,14 +97,18 @@ impl Amstrad40007 {
         generate_interrupt
     }
 
-    /// A mode written takes effect on the 3rd µs from an HSYNC's start, when that HSYNC lasted 2 µs
-    /// or more (a 2 µs HSYNC has ended by then).
-    /// An HSYNC of 2 µs, or one still on in its 3rd µs: one cut by R3.JIT in its 2nd µs changes
-    /// nothing. The new mode starts at the 6th pixel of that microsecond.
+    /// The Gate Array takes a mode written before or during its HSYNC-GA (at most 6 µs) at the end
+    /// of each of its microseconds from the 2nd: a mode written by then takes effect on the 3rd µs,
+    /// one written in the HSYNC-GA's 3rd to 6th µs on the next. An HSYNC under 2 µs, or one cut by
+    /// R3.JIT in its 2nd µs, changes nothing. The new mode starts at the 6th pixel of that
+    /// microsecond.
     fn update_screen_mode(&mut self, crtc: &impl crtc::CrtController) {
         self.mode_switch_from = None;
-        if self.since_hsync == 3
-            && (self.hsync_us >= 3 || (self.hsync_us == 2 && !crtc.read_hsync_cut()))
+        // The HSYNC-GA ran through the previous microsecond.
+        let taken = (3..=7).contains(&self.since_hsync)
+            && self.hsync_us >= self.since_hsync - 1
+            && !(self.hsync_us == 2 && crtc.read_hsync_cut());
+        if taken
             && let Some(requested) = self.requested_screen_mode.take()
         {
             let was = self.current_screen_mode;
@@ -479,3 +483,57 @@ const MODE2_PEN_LUT: [[u8; 8]; 256] = {
     }
     t
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::bus::crtc::{CrtController, HitachiHd6845s};
+    use crate::system::bus::screen::Screen;
+    use crate::system::memory::Ram;
+
+    struct NullVideo;
+
+    impl VideoSink for NullVideo {
+        fn draw_frame(&mut self, _buffer: &[u8]) {}
+    }
+
+    /// The mode shown after the first HSYNC (R2 = 46, R3 = 14) when mode 2 is written over mode 1
+    /// `after` µs into that HSYNC (0: before it starts).
+    fn mode_after_hsync(after: u8) -> u8 {
+        let mut crtc = HitachiHd6845s::default();
+        for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 0x8e), (4, 38), (6, 25), (7, 30), (9, 7)] {
+            crtc.write_byte(0xbc00, register);
+            crtc.write_byte(0xbd00, value);
+        }
+        let mut gate_array = Amstrad40007 { current_screen_mode: 1, ..Default::default() };
+        let mut memory = Ram::new(0x10000);
+        let mut screen = Screen::default();
+        let mut written = false;
+        let mut hsync_seen = false;
+        for _ in 0..64 * 3 {
+            crtc.step(MasterClockTick::default());
+            gate_array.step(&crtc, &mut memory, &mut screen, &mut NullVideo, MasterClockTick::default());
+            if crtc.read_horizontal_sync() {
+                hsync_seen = true;
+            }
+            if !written && (after == 0 || (hsync_seen && gate_array.since_hsync == after)) {
+                gate_array.write_byte(&mut memory, 0x7f00, 0x8c | 2);
+                written = true;
+            }
+            if hsync_seen && gate_array.since_hsync == 20 {
+                return gate_array.current_screen_mode;
+            }
+        }
+        unreachable!("no HSYNC")
+    }
+
+    #[test]
+    fn a_mode_written_up_to_the_hsync_gas_6th_microsecond_switches_that_line() {
+        // CRTC Compendium 9.3.2: with R3 = 14 the HSYNC-GA lasts 6 µs; a write in any of them
+        // still changes the mode after this HSYNC, a later one only after the next.
+        for after in 0..=6 {
+            assert_eq!(mode_after_hsync(after), 2, "written {after} µs into the HSYNC");
+        }
+        assert_eq!(mode_after_hsync(7), 1, "written 7 µs into the HSYNC");
+    }
+}
