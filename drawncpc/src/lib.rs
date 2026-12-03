@@ -616,7 +616,7 @@ fn emulate_step(app: &mut App) -> (bool, bool) {
     // Lit for a frame in which the controller ran a command: it flickers with the commands as
     // the real LED does. Taken every step, so a command never lights the next frame too.
     let active = app.driver.take_disk_activity();
-    report_drive(app, active);
+    report_drive(app);
     for held in &mut app.held {
         held.age_us += STEP_US;
     }
@@ -965,18 +965,18 @@ fn key_up(app: &mut App, code: InputKey) {
 }
 
 /// What the drive does goes to its sound; the tuning panel's Play test stands in for three seconds.
-fn report_drive(app: &mut App, active: bool) {
+fn report_drive(app: &mut App) {
     let motor = app.driver.disk_motor_on();
     let steps = app.driver.take_head_steps();
     match app.drive_test {
         Some(ms) => {
             let ms = ms + STEP_US as f32 / 1000.0;
-            // A seek out over 40 tracks, reading, a seek back.
+            // A seek out over 40 tracks, the disk spinning, a seek back.
             let steps = if ms == 300.0 || ms == 1600.0 { 40 } else { 0 };
-            app.sound.drive.report(true, (700.0..1500.0).contains(&ms), steps);
+            app.sound.drive.report(true, steps);
             app.drive_test = (ms < 3000.0).then_some(ms);
         }
-        None => app.sound.drive.report(motor, active, steps),
+        None => app.sound.drive.report(motor, steps),
     }
 }
 
