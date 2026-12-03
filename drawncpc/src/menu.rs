@@ -401,7 +401,8 @@ pub fn hamburger(app: &mut App) -> Build<SkiaShape> {
             SkiaSvg::from_string(HAMBURGER_ICON)
                 .width_request(20)
                 .height_request(20)
-                .tint_color(Color::new(TEXT))
+                .tint_color(Color::new(MUTED))
+                .observe(|me, app: &App| me.set_tint_color(Color::new(if app.menu.open == Some(HAMBURGER) { TEXT } else { MUTED })))
                 .horizontal_options(LayoutOptions::Center)
                 .vertical_options(LayoutOptions::Center),
         )
@@ -483,7 +484,12 @@ fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
         .children(
             SkiaLabel::new("")
                 .font_size(14)
-                .text_color(Color::new(TEXT))
+                .text_color(Color::new(MUTED))
+                // At rest the color of the bar's icons; bright while its menu is open or lit.
+                .observe(move |me, app: &App| {
+                    let active = app.menu.open == Some(index) || app.menu.bar_title == Some(index);
+                    me.set_text_color(Color::new(if active { TEXT } else { MUTED }));
+                })
                 .accessibility_role(Aria::PRESENTATION)
                 .spans({
                     // The access letter underlined, wherever it sits in the title.
