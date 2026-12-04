@@ -176,6 +176,16 @@ mod tests {
         used
     }
 
+    /// No translation holds control characters: they draw as empty boxes.
+    #[test]
+    fn translations_hold_no_control_characters() {
+        for (lang, _) in LANGUAGES.iter().skip(1) {
+            for (english, text) in table(lang) {
+                assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{lang}: {english}");
+            }
+        }
+    }
+
     /// Every text the code passes to `tr` / `trf` / `n_` is in every language, with the same
     /// `{values}`, and no language has texts the code no longer uses.
     #[test]
