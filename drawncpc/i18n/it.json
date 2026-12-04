@@ -500,5 +500,6 @@
  "CPC pixels: 384x280 with the border, 768x280 when the picture holds mode 2's thin pixels. Doubled: each CPC pixel drawn 2x2, as the screen shows it.": "Pixel del CPC: 384x280 con il bordo, 768x280 se l'immagine contiene i pixel sottili del modo 2. Doppia: ogni pixel del CPC disegnato 2x2, come sullo schermo.",
  "Digits and symbols": "Numeri e simboli",
  "Starting with {letter}": "Inizia con {letter}",
- "First letter": "Lettera iniziale"
+ "First letter": "Lettera iniziale",
+ "1 title": "1 titolo"
 }

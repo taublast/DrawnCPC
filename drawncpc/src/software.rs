@@ -745,7 +745,9 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 let total: usize = app.software.groups.iter().map(Vec::len).sum();
                 let titles = app.software.groups.len();
                 if let Some(mut label) = cx.get_mut(app.software.count) {
-                    label.set_text(if total > titles {
+                    label.set_text(if total == 1 {
+                        tr("1 title").to_owned()
+                    } else if total > titles {
                         trf("{titles} titles ({total} versions)", &[("titles", &titles.to_string()), ("total", &total.to_string())])
                     } else {
                         trf("{titles} titles", &[("titles", &titles.to_string())])
@@ -1130,6 +1132,8 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 .corner_radius(6)
                 .width_request(30)
                 .height_request(30)
+                // The button's own side padding leaves no room for a letter in 30 px.
+                .padding(0)
                 .accessibility_role(Aria::RADIO)
                 .accessibility_label(label)
                 .accessibility_is_pressed(Some(on))
@@ -2233,6 +2237,29 @@ mod tests {
         run_ms(&mut h, 100.0);
         assert!(h.ui.state.software.check.is_some(), "Send sent nothing");
         assert_eq!(takes(&h), Some(false), "Send stays on while the letters are checked");
+    }
+
+    #[test]
+    fn a_letter_shows_its_titles_and_taps_off() {
+        let mut h = drawnui::testing::Headless::new(crate::ui(None, None, None), 1100, 820, 1.0);
+        h.ui.set_history_enabled(true);
+        drawnui::App::location(&mut h.ui, "#/software", None);
+        h.frame();
+        h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+        h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+        run_ms(&mut h, 500.0);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 300.0);
+        // 0, then A to Z: G is the eighth.
+        let g = h.ui.state.software.letter_buttons[7].1;
+        click(&mut h, g);
+        run_ms(&mut h, 200.0);
+        assert_eq!(h.ui.state.software.letter, Some('G'));
+        assert_eq!(h.ui.state.software.groups.len(), 1, "Gryzor only");
+        click(&mut h, g);
+        run_ms(&mut h, 200.0);
+        assert_eq!(h.ui.state.software.letter, None, "the chosen letter taps off");
+        assert_eq!(h.ui.state.software.groups.len(), 3);
     }
 
     #[test]
