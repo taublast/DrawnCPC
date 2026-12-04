@@ -1486,6 +1486,8 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         DrawnGame::new()
             .fill()
             .start_loop(0.0)
+            // Minimized or in a hidden tab the CPC runs on in real time (its music plays); nothing is drawn.
+            .allow_in_background(InBackground::Loop)
             .on_game_loop(|_me, app: &mut App, cx, delta| tick(app, cx, delta))
             .children((shell.root(cpc), toolbar(app), menu::drawer_layer(app))),
     )
@@ -1507,9 +1509,9 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);
         })
-        // Phones: no sound while the app is in the background.
+        // Phones: no sound while the app is in the background. Desktop and browser play on.
         .on_visibility_changed(|app: &mut App, visible, _cx| {
-            app.hidden = !visible;
+            app.hidden = cfg!(any(target_os = "android", target_os = "ios")) && !visible;
             app.apply_paused();
         })
         .on_window_focus(|app: &mut App, focused, cx| {
