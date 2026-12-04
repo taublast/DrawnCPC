@@ -184,7 +184,7 @@ pub struct Software {
     /// picture that cannot be had shows the cover instead.
     covers: std::cell::RefCell<std::collections::HashMap<ControlId, (Handle<SkiaShape>, Handle<SkiaLabel>, String)>>,
     /// What the grid shows now: search, source filter, sources' state and page size.
-    grid_shown: Option<(String, Option<usize>, u64)>,
+    grid_shown: Option<(String, Option<usize>, Option<char>, u64)>,
     /// The cards' groups for what the grid shows (the grid has `limit` of them at most).
     groups: Vec<Vec<(usize, usize)>>,
     /// The sources changed (titles came in): the grid builds again.
@@ -193,6 +193,12 @@ pub struct Software {
     pub filter: Option<usize>,
     filters: Vec<(Option<usize>, Handle<SkiaButton>)>,
     filter_shown: Option<Option<usize>>,
+    /// The first letter the grid shows (`None`: any; '0': digits and symbols), and its buttons;
+    /// kept in `letter_file` for the next run.
+    pub letter: Option<char>,
+    letter_file: Option<PathBuf>,
+    letter_buttons: Vec<(char, Handle<SkiaButton>)>,
+    letter_shown: Option<Option<char>>,
     limit: usize,
     count: Handle<SkiaLabel>,
     archive_asked: bool,
@@ -269,6 +275,7 @@ impl Software {
     pub fn forget_shown(&mut self) {
         self.grid_shown = None;
         self.filter_shown = None;
+        self.letter_shown = None;
         self.extra_shown = None;
         self.downloads_shown_busy = None;
         self.list_shown = None;
@@ -375,6 +382,8 @@ impl Software {
             pouet_date = kept_pouet.date;
         }
         let file = data.as_ref().map(|d| d.join("sources.txt"));
+        let letter_file = data.as_ref().map(|d| d.join("software-letter.txt"));
+        let letter = letter_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().chars().next()).filter(|c| *c == '0' || c.is_ascii_uppercase());
         if let Some(text) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for url in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
                 let index = kept(&source_list(url)).and_then(|b| serde_json::from_slice::<Index>(&b).ok());
@@ -384,7 +393,7 @@ impl Software {
                 });
             }
         }
-        Software { sources, file, cache: data.map(|d| d.join("disks")), lists_folder, limit: PAGE_SIZE, pouet_date, cpc_power_day, ..Default::default() }
+        Software { sources, file, letter, letter_file, cache: data.map(|d| d.join("disks")), lists_folder, limit: PAGE_SIZE, pouet_date, cpc_power_day, ..Default::default() }
     }
 
     fn save(&self) {
@@ -722,7 +731,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
         Some(Page::List) => {
             // Opened from a link, not from the menu: the sources are asked for here (once).
             load_sources(app, cx);
-            let key = (app.software.query.clone(), app.software.filter, app.software.generation);
+            let key = (app.software.query.clone(), app.software.filter, app.software.letter, app.software.generation);
             let grid = app.software.grid;
             if app.software.grid_shown.as_ref() != Some(&key) {
                 app.software.grid_shown = Some(key);
@@ -769,6 +778,17 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                     }
                 }
             }
+            if app.software.letter_shown != Some(app.software.letter) {
+                app.software.letter_shown = Some(app.software.letter);
+                for (letter, handle) in app.software.letter_buttons.clone() {
+                    let on = app.software.letter == Some(letter);
+                    if let Some(mut b) = cx.get_mut(handle) {
+                        b.set_background_color(Color::new(if on { tools::SELECTED } else { tools::BUTTON }));
+                        b.set_stroke_color(if on { Color::new(tools::ACCENT) } else { Color::TRANSPARENT });
+                        b.set_accessibility_is_pressed(Some(on));
+                    }
+                }
+            }
         }
         Some(Page::Item) if app.software.linked.is_some() => waiting_tick(app, cx),
         Some(Page::Item) => item_tick(app, cx),
@@ -797,6 +817,9 @@ fn visible(app: &App) -> Vec<Vec<(usize, usize)>> {
             continue;
         }
         for (e, entry) in source.entries.iter().enumerate() {
+            if app.software.letter.is_some_and(|l| first_letter(&entry.title) != l) {
+                continue;
+            }
             let text = format!("{} {} {} {}", entry.title, entry.author, entry.kind, entry.description).to_lowercase();
             if query.split_whitespace().all(|word| text.contains(word)) {
                 list.push((s, e));
@@ -822,6 +845,23 @@ fn visible(app: &App) -> Vec<Vec<(usize, usize)>> {
         }
     }
     groups
+}
+
+/// The letter a title is listed under: its first character, A to Z (accents dropped), or '0'
+/// for one that starts with a digit or a symbol.
+pub(crate) fn first_letter(title: &str) -> char {
+    let c = title.trim_start().chars().next().unwrap_or('0');
+    let base = match c.to_ascii_uppercase() {
+        'À'..='Å' | 'à'..='å' => 'A',
+        'Ç' | 'ç' => 'C',
+        'È'..='Ë' | 'è'..='ë' => 'E',
+        'Ì'..='Ï' | 'ì'..='ï' => 'I',
+        'Ñ' | 'ñ' => 'N',
+        'Ò'..='Ö' | 'ò'..='ö' => 'O',
+        'Ù'..='Ü' | 'ù'..='ü' => 'U',
+        other => other,
+    };
+    if base.is_ascii_uppercase() { base } else { '0' }
 }
 
 /// A title as it compares with the same title elsewhere: letters and digits only, lower case,
@@ -1070,6 +1110,48 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
     app.software.grid_shown = None;
     app.software.limit = PAGE_SIZE;
     app.software.filter_shown = None;
+    app.software.letter_shown = None;
+    app.software.letter_buttons = std::iter::once('0').chain('A'..='Z').map(|c| (c, Handle::default())).collect();
+    let current_letter = app.software.letter;
+    let letter_buttons: Vec<Detached> = app
+        .software
+        .letter_buttons
+        .iter_mut()
+        .map(|(letter, handle)| {
+            let letter = *letter;
+            let on = current_letter == Some(letter);
+            let label = if letter == '0' { tr("Digits and symbols").to_owned() } else { trf("Starting with {letter}", &[("letter", &letter.to_string())]) };
+            SkiaButton::new(letter.to_string())
+                .font_size(13)
+                .text_color(Color::new(TEXT))
+                .background_color(Color::new(if on { tools::SELECTED } else { tools::BUTTON }))
+                .stroke_color(if on { Color::new(tools::ACCENT) } else { Color::TRANSPARENT })
+                .stroke_width(1)
+                .corner_radius(6)
+                .width_request(30)
+                .height_request(30)
+                .accessibility_role(Aria::RADIO)
+                .accessibility_label(label)
+                .accessibility_is_pressed(Some(on))
+                .on_hovered(move |me, app: &mut App, _cx, hover| {
+                    let on = app.software.letter == Some(letter);
+                    me.set_background_color(Color::new(if on { tools::SELECTED } else if hover { crate::menu::BUTTON_HOVER } else { tools::BUTTON }));
+                })
+                // The letter shown taps off: every title again.
+                .on_tapped(move |_me, app: &mut App, _cx| {
+                    app.software.letter = if app.software.letter == Some(letter) { None } else { Some(letter) };
+                    app.software.limit = PAGE_SIZE;
+                    if let Some(file) = &app.software.letter_file {
+                        if let Some(folder) = file.parent() {
+                            let _ = std::fs::create_dir_all(folder);
+                        }
+                        let _ = std::fs::write(file, app.software.letter.map(String::from).unwrap_or_default());
+                    }
+                })
+                .assign(handle)
+                .into()
+        })
+        .collect();
     let mut filters: Vec<Option<usize>> = vec![None];
     filters.extend((0..app.software.sources.len()).map(Some));
     app.software.filters = filters.iter().map(|f| (*f, Handle::default())).collect();
@@ -1126,6 +1208,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             ))
             .into(),
         SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("Source")).children(buttons).into(),
+        SkiaWrap::new().spacing(4).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("First letter")).children(letter_buttons).into(),
         SkiaRow::new()
             .spacing(12)
             .children((

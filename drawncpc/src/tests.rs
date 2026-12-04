@@ -1194,3 +1194,16 @@ fn screenshots_at_cpc_pixels_halve_the_screen_unless_mode_2_needs_its_width() {
     let (w, h, _) = crate::cpc_pixels(&frame);
     assert_eq!((w, h), (W, H / 2));
 }
+
+/// The catalog's letters: A to Z by the first character (accents dropped), '0' for digits and
+/// symbols.
+#[test]
+fn titles_are_listed_under_their_first_letter_or_0() {
+    use crate::software::first_letter;
+    assert_eq!(first_letter("Barbarian"), 'B');
+    assert_eq!(first_letter("barbarian"), 'B');
+    assert_eq!(first_letter("Élite"), 'E');
+    assert_eq!(first_letter("1942"), '0');
+    assert_eq!(first_letter("'Allo 'Allo"), '0');
+    assert_eq!(first_letter(""), '0');
+}

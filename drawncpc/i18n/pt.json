@@ -497,5 +497,8 @@
  "Size": "Tamanho",
  "CPC pixels (1:1)": "Pixels do CPC (1:1)",
  "Doubled (768x560)": "Dobrado (768x560)",
- "CPC pixels: 384x280 with the border, 768x280 when the picture holds mode 2's thin pixels. Doubled: each CPC pixel drawn 2x2, as the screen shows it.": "Pixels do CPC: 384x280 com a borda, 768x280 quando a imagem tem os pixels finos do modo 2. Dobrado: cada pixel do CPC desenhado em 2x2, como no ecrã."
+ "CPC pixels: 384x280 with the border, 768x280 when the picture holds mode 2's thin pixels. Doubled: each CPC pixel drawn 2x2, as the screen shows it.": "Pixels do CPC: 384x280 com a borda, 768x280 quando a imagem tem os pixels finos do modo 2. Dobrado: cada pixel do CPC desenhado em 2x2, como no ecrã.",
+ "Digits and symbols": "Números e símbolos",
+ "Starting with {letter}": "Começa por {letter}",
+ "First letter": "Primeira letra"
 }
