@@ -752,8 +752,13 @@ fn save_disk(app: &mut App) {
 /// The browser downloads it; the desktop saves it in the screenshots folder, asked for the first
 /// time.
 fn screenshot(app: &mut App, cx: &mut Cx) {
-    let info = ImageInfo::new((SCREEN_BUFFER_WIDTH as i32, SCREEN_BUFFER_HEIGHT as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
-    let Some(png) = images::raster_from_data(&info, Data::new_copy(&app.video.frame), SCREEN_BUFFER_WIDTH * 4)
+    let (width, height, pixels) = if app.keymap.screenshot_doubled {
+        (SCREEN_BUFFER_WIDTH, SCREEN_BUFFER_HEIGHT, app.video.frame[..SCREEN_BUFFER_WIDTH * SCREEN_BUFFER_HEIGHT * 4].to_vec())
+    } else {
+        cpc_pixels(&app.video.frame)
+    };
+    let info = ImageInfo::new((width as i32, height as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let Some(png) = images::raster_from_data(&info, Data::new_copy(&pixels), width * 4)
         .and_then(|image| image.encode(None, drawnui::skia::EncodedImageFormat::PNG, None))
     else {
         return;
@@ -769,6 +774,23 @@ fn screenshot(app: &mut App, cx: &mut Cx) {
         Some(folder) => save_screenshot(app, cx, &folder, &png),
         None => pick_screenshot_folder(app, Some(png)),
     }
+}
+
+/// The screen's picture (every CPC line drawn twice, a mode 1 pixel two wide) at the CPC's own
+/// pixels: each line once, and half the width unless a line holds mode 2's thin pixels (two
+/// neighbours that differ), which only the full width keeps. Gives width, height, RGBA.
+pub(crate) fn cpc_pixels(frame: &[u8]) -> (usize, usize, Vec<u8>) {
+    let (width, height) = (SCREEN_BUFFER_WIDTH, SCREEN_BUFFER_HEIGHT / 2);
+    let line = |y: usize| &frame[y * 2 * width * 4..(y * 2 + 1) * width * 4];
+    let thin = (0..height).any(|y| line(y).chunks_exact(8).any(|pair| pair[..4] != pair[4..]));
+    let step = if thin { 1 } else { 2 };
+    let mut pixels = Vec::with_capacity(width / step * height * 4);
+    for y in 0..height {
+        for pixel in line(y).chunks_exact(4 * step) {
+            pixels.extend_from_slice(&pixel[..4]);
+        }
+    }
+    (width / step, height, pixels)
 }
 
 /// `png` saved in `folder` under the next free name (DrawnCPC 1.png, DrawnCPC 2.png, …).

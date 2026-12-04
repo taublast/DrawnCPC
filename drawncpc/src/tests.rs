@@ -1178,3 +1178,19 @@ fn alt_s_saves_a_screenshot_and_s_alone_stays_the_cpcs() {
     assert_eq!((map.screenshot, map.screenshot_alt, map.cpc_key("F5")), (Some("F5"), true, Some("Numpad5")));
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// 1:1 screenshots: each doubled line once, a mode 1 pixel one wide; mode 2's thin pixels keep
+/// the full width.
+#[test]
+fn screenshots_at_cpc_pixels_halve_the_screen_unless_mode_2_needs_its_width() {
+    use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT as H, SCREEN_BUFFER_WIDTH as W};
+    // Mode 1 stripes: pixels two wide, every line drawn twice.
+    let mut frame: Vec<u8> = (0..W * H).flat_map(|i| if (i % W) / 2 % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+    let (w, h, pixels) = crate::cpc_pixels(&frame);
+    assert_eq!((w, h), (W / 2, H / 2));
+    assert_eq!(&pixels[..8], &[255, 0, 0, 255, 0, 0, 255, 255], "a mode 1 pixel is one pixel wide");
+    // One thin mode 2 pixel anywhere: the full width.
+    frame[(100 * W + 301) * 4..(100 * W + 302) * 4].copy_from_slice(&[0, 255, 0, 255]);
+    let (w, h, _) = crate::cpc_pixels(&frame);
+    assert_eq!((w, h), (W, H / 2));
+}

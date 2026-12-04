@@ -642,6 +642,14 @@ fn screenshot_section(app: &mut App) -> Build<SkiaLayout> {
         heading(tr("Screenshot")).into(),
         note(tr("Saves the CPC's picture as a PNG file, without the window around it. Commands > Screenshot does it too.")).into(),
         key_row(app, KeySetting::Screenshot, tr("Take a screenshot")).into(),
+        choice_row(
+            tr("Size"),
+            [(tr("CPC pixels (1:1)"), false), (tr("Doubled (768x560)"), true)],
+            |app| app.keymap.screenshot_doubled,
+            |app, doubled| app.keymap.set_screenshot_doubled(doubled),
+        )
+        .into(),
+        note(tr("CPC pixels: 384x280 with the border, 768x280 when the picture holds mode 2's thin pixels. Doubled: each CPC pixel drawn 2x2, as the screen shows it.")).into(),
     ];
     #[cfg(not(target_os = "emscripten"))]
     {

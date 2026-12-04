@@ -493,5 +493,9 @@
  "{register} set to {value}.": "{register} auf {value} gesetzt.",
  "{titles} titles": "{titles} Titel",
  "{titles} titles ({total} versions)": "{titles} Titel ({total} Versionen)",
- "{title} screenshot": "Screenshot von {title}"
+ "{title} screenshot": "Screenshot von {title}",
+ "Size": "Größe",
+ "CPC pixels (1:1)": "CPC-Pixel (1:1)",
+ "Doubled (768x560)": "Verdoppelt (768x560)",
+ "CPC pixels: 384x280 with the border, 768x280 when the picture holds mode 2's thin pixels. Doubled: each CPC pixel drawn 2x2, as the screen shows it.": "CPC-Pixel: 384x280 mit Rand, 768x280, wenn das Bild die schmalen Pixel von Modus 2 enthält. Verdoppelt: jedes CPC-Pixel als 2x2, wie auf dem Bildschirm."
 }

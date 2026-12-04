@@ -50,6 +50,8 @@ pub struct KeyMap {
     pub screenshot: Option<InputKey>,
     /// The screenshot key is pressed with Alt held: alone, the key stays the CPC's.
     pub screenshot_alt: bool,
+    /// Screenshots keep the screen's 2x2 pixels (768x560) instead of the CPC's own.
+    pub screenshot_doubled: bool,
     /// The CPC's keyboard shows under its screen.
     pub shown: bool,
     /// The CPC model: English (QWERTY) or French (AZERTY) 6128.
@@ -64,7 +66,7 @@ pub struct KeyMap {
 
 impl KeyMap {
     pub fn load(file: Option<PathBuf>) -> Self {
-        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), screenshot: Some(SCREENSHOT_KEY), screenshot_alt: SCREENSHOT_ALT, shown: false, model: Default::default(), by_place: false, crtc: drawncpc_core::system::CrtcType::Type0, file };
+        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), screenshot: Some(SCREENSHOT_KEY), screenshot_alt: SCREENSHOT_ALT, screenshot_doubled: false, shown: false, model: Default::default(), by_place: false, crtc: drawncpc_core::system::CrtcType::Type0, file };
         let text = map.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         let known = |value: &str| KEY_CODES.iter().copied().find(|k| *k == value.trim());
         for line in text.lines() {
@@ -75,6 +77,8 @@ impl KeyMap {
                 let alt = value.trim().strip_prefix("Alt+");
                 map.screenshot_alt = alt.is_some();
                 map.screenshot = known(alt.unwrap_or(value));
+            } else if name == "Screenshot size" {
+                map.screenshot_doubled = value.trim() == "Doubled";
             } else if name == "Keyboard shown" {
                 map.shown = value.trim() == "1";
             } else if name == "Model" {
@@ -108,7 +112,7 @@ impl KeyMap {
             CrtcType::Type2 => 2,
             CrtcType::Type4 => 4,
         };
-        let mut text = format!("Model={:?}\nCRTC type={crtc}\nKeys by place={}\nKeyboard shown={}\nMenu={}\nScreenshot={}{}", self.model, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""), if self.screenshot_alt && self.screenshot.is_some() { "Alt+" } else { "" }, self.screenshot.unwrap_or(""));
+        let mut text = format!("Model={:?}\nCRTC type={crtc}\nKeys by place={}\nKeyboard shown={}\nMenu={}\nScreenshot={}{}\nScreenshot size={}", self.model, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""), if self.screenshot_alt && self.screenshot.is_some() { "Alt+" } else { "" }, self.screenshot.unwrap_or(""), if self.screenshot_doubled { "Doubled" } else { "CPC" });
         for (i, (name, _, _)) in KEYS.iter().enumerate() {
             text.push_str(&format!("\n{name}={}", self.keys[i].unwrap_or("")));
         }
@@ -168,6 +172,11 @@ impl KeyMap {
 
     pub fn set_crtc(&mut self, crtc: drawncpc_core::system::CrtcType) {
         self.crtc = crtc;
+        self.save();
+    }
+
+    pub fn set_screenshot_doubled(&mut self, doubled: bool) {
+        self.screenshot_doubled = doubled;
         self.save();
     }
 
