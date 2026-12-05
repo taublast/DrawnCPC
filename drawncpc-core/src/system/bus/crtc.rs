@@ -30,6 +30,10 @@ pub trait CrtController: Default {
 
     /// The CRTC type the chip behaves as (0, 1, 2 or 4; 3 behaves as 4).
     fn set_type(&mut self, _kind: u8) {}
+    /// An ASIC CRTC (types 3 and 4) misses an OUT (C),r on its 3rd µs and takes it on the 4th.
+    fn late_out(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
@@ -908,6 +912,10 @@ impl CrtController for HitachiHd6845s {
         self.kind = if kind == 3 { 4 } else { kind };
     }
 
+    fn late_out(&self) -> bool {
+        self.kind == 4
+    }
+
     fn read_horizontal_sync(&self) -> bool {
         self.hsync
     }
@@ -1004,6 +1012,12 @@ impl CrtController for AnyCrtController {
     fn set_type(&mut self, kind: u8) {
         match self {
             AnyCrtController::HitachiHd6845s(crtc) => crtc.set_type(kind),
+        }
+    }
+
+    fn late_out(&self) -> bool {
+        match self {
+            AnyCrtController::HitachiHd6845s(crtc) => crtc.late_out(),
         }
     }
 }

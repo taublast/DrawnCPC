@@ -64,6 +64,10 @@ pub trait Bus: Default {
     fn tape_motor_on(&self) -> bool {
         false
     }
+    /// The CRTC is an ASIC (types 3 and 4): it takes an OUT (C),r a microsecond later.
+    fn crtc_late_out(&self) -> bool {
+        false
+    }
     /// Whether the floppy disk controller processed a command since the last call.
     fn take_disk_activity(&mut self) -> bool {
         false
@@ -213,6 +217,10 @@ where
 
     fn tape_motor_on(&self) -> bool {
         self.tape.motor_on()
+    }
+
+    fn crtc_late_out(&self) -> bool {
+        self.crtc.late_out()
     }
 
     fn take_disk_activity(&mut self) -> bool {

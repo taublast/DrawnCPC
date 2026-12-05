@@ -58,7 +58,7 @@ where
 
     pub fn emulate(&mut self, video: &mut impl VideoSink, audio: &mut impl AudioSink) -> u8 {
         // A port access happens late in its instruction: the machine runs on until then.
-        let io_delay = self.cpu.io_delay(&self.memory);
+        let io_delay = self.cpu.io_delay(&self.memory, self.bus.crtc_late_out());
         let mut interrupt_line = false;
         for _ in 0..io_delay {
             self.master_clock.step(16);

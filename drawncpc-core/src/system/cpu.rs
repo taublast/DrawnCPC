@@ -709,8 +709,9 @@ pub trait Cpu: Default {
     fn set_interrupt_line(&mut self, high: bool);
     /// The NOPs the next instruction runs before its port read or write happens: on the CPC an
     /// OUT (C),r writes in its fourth NOP, an IN r,(C) reads at its end. 0 when the next step is
-    /// no port access (or an interrupt is taken first).
-    fn io_delay(&self, _memory: &impl MemRead) -> u8 {
+    /// no port access (or an interrupt is taken first). `crtc_late_out`: the CRTC is an ASIC
+    /// (types 3 and 4), which takes an OUT (C),r one microsecond later.
+    fn io_delay(&self, _memory: &impl MemRead, _crtc_late_out: bool) -> u8 {
         0
     }
 
@@ -2312,7 +2313,7 @@ where
         self.irq_received = high;
     }
 
-    fn io_delay(&self, memory: &impl MemRead) -> u8 {
+    fn io_delay(&self, memory: &impl MemRead, crtc_late_out: bool) -> u8 {
         if self.halted || (!self.interrupt_shadow && self.irq_received && self.iff1) {
             return 0;
         }
@@ -2322,9 +2323,14 @@ where
             0xDB => 3, // IN A,(n) reads at its end
             0xED => match memory.read_byte((pc + 1) & 0xFFFF) {
                 op @ 0x40..=0x7F if op & 0x07 == 0x00 => 4, // IN r,(C): at its end
-                op @ 0x40..=0x7F if op & 0x07 == 0x01 => 3, // OUT (C),r: in its fourth NOP
+                // OUT (C),r: in its fourth NOP; an ASIC CRTC misses the 3rd µs and takes it on
+                // the 4th (CRTC Compendium 4.4.3).
+                op @ 0x40..=0x7F if op & 0x07 == 0x01 => {
+                    let to_crtc = self.registers.read_byte(&Register8::B) & 0x40 == 0;
+                    if crtc_late_out && to_crtc { 4 } else { 3 }
+                }
                 0xA2 | 0xAA | 0xB2 | 0xBA => 5,             // INI, IND, INIR, INDR: at the end
-                0xA3 | 0xAB | 0xB3 | 0xBB => 4,             // OUTI, OUTD, OTIR, OTDR: in the fifth
+                0xA3 | 0xAB | 0xB3 | 0xBB => 5,             // OUTI, OUTD, OTIR, OTDR: in the fifth (CRTC Compendium 4.4.3)
                 _ => 0,
             },
             _ => 0,
@@ -2456,6 +2462,24 @@ mod tests {
         cpu.registers.write_byte(&Register8::R, 0xff);
         cpu.registers.count_refresh(2);
         assert_eq!(cpu.registers.read_byte(&Register8::R), 0x81);
+    }
+
+    /// CRTC Compendium 4.4.3: the CRTC takes an OUT (C),r on its 3rd µs (4th on the ASIC types
+    /// 3 and 4) and an OUTI on its 5th on every type.
+    #[test]
+    fn port_writes_reach_the_crtc_on_the_compendium_microsecond() {
+        // OUT (C),A; OUTI.
+        let memory = Ram::from_bytes(0x10000, &[0xed, 0x79, 0xed, 0xa3], 0x100);
+        let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0x100);
+        cpu.registers.write_byte(&Register8::B, 0xbd);
+        assert_eq!(cpu.io_delay(&memory, false), 3);
+        assert_eq!(cpu.io_delay(&memory, true), 4);
+        // The Gate Array (&7Fxx) is no CRTC.
+        cpu.registers.write_byte(&Register8::B, 0x7f);
+        assert_eq!(cpu.io_delay(&memory, true), 3);
+        cpu.registers.write_word(&Register16::PC, 0x102);
+        assert_eq!(cpu.io_delay(&memory, false), 5);
+        assert_eq!(cpu.io_delay(&memory, true), 5);
     }
 
     #[test]
