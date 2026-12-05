@@ -39,11 +39,12 @@ fn boots_and_lists_the_disk() {
         h.save_png(&path);
     }
     assert_ne!(boot, drawnui::skia::Color::BLACK, "the CPC screen stayed black");
-    // CAT answered: yellow text on the line under the typed command ("Drive A: user 0"), which
-    // stays blue when the keys never reached the CPC.
-    let yellow = (225..560).filter(|&x| {
-        let c = h.pixel(x, 403);
+    // CAT answered: yellow text on the line under the typed command ("Drive A: ..."), which
+    // stays blue when the keys never reached the CPC. A band of rows, as the line's place
+    // follows the picture's scale.
+    let mut yellow = |y: i32| (225..560).filter(|&x| {
+        let c = h.pixel(x, y);
         c.r() > 200 && c.g() > 200 && c.b() < 100
-    });
-    assert!(yellow.count() > 20, "CAT printed nothing: the keys did not reach the CPC");
+    }).count();
+    assert!((390..430).any(|y| yellow(y) > 20), "CAT printed nothing: the keys did not reach the CPC");
 }
