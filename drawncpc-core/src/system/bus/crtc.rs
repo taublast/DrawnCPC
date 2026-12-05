@@ -535,7 +535,7 @@ impl HitachiHd6845s {
     /// are now (the last line is C4 = R4 and C9 = R9 at that moment; on CRTC 2 it was decided at
     /// the ended line's start), the adjust lines have their own counter (C5), and the pointer
     /// reloads.
-    fn line_start_other(&mut self) {
+    fn line_start_other(&mut self, hsync_over_line_end: bool) {
         let r4 = self.register(Register::VerticalTotal);
         let r5 = self.register(Register::VerticalTotalAdjust);
         let r9 = self.register(Register::MaximumRasterAddress);
@@ -617,7 +617,9 @@ impl HitachiHd6845s {
             equal && !self.vsync_blocked
         };
         if !self.vsync && start {
-            self.vsync = true;
+            // CRTC 2: a VSYNC due while an HSYNC runs over C0 = 0 does not come for this
+            // C4 = R7 (CRTC Compendium 28.1.2).
+            self.vsync = !(self.kind == 2 && hsync_over_line_end);
             self.vsync_lines = 0;
             self.vsync_blocked = true;
         }
@@ -812,6 +814,9 @@ impl CrtController for HitachiHd6845s {
         let horizontal_counter_was = self.horizontal_counter;
         let scan_line_was = self.scan_line_counter;
         let character_row_was = self.character_row_counter;
+        // The HSYNC runs over the line's last character into the next line's C0 = 0.
+        let hsync_over_line_end =
+            self.hsync && self.horizontal_counter == self.register(Register::HorizontalTotal);
 
         if self.hsync {
             self.horizontal_sync_width_counter = (self.horizontal_sync_width_counter + 1) & 0x0f;
@@ -830,7 +835,7 @@ impl CrtController for HitachiHd6845s {
             if self.kind == 0 {
                 self.line_start();
             } else {
-                self.line_start_other();
+                self.line_start_other(hsync_over_line_end);
             }
         } else {
             self.horizontal_counter = self.horizontal_counter.wrapping_add(1);
@@ -1099,6 +1104,22 @@ mod tests {
                 hsync += c.read_horizontal_sync() as u32;
             }
             assert_eq!(hsync, width, "CRTC {kind}");
+        }
+    }
+
+    /// CRTC Compendium 28.1.2: on CRTC 2 an HSYNC that runs over C0 = 0 when C4 meets R7 drops
+    /// that VSYNC; one ending a character earlier, or CRTC 1, keeps it.
+    #[test]
+    fn crtc_2_drops_a_vsync_due_during_an_hsync() {
+        for (kind, r2, vsync) in [(2, 50, false), (2, 49, true), (1, 50, true)] {
+            let mut c = crtc(38, 0);
+            c.set_type(kind);
+            set(&mut c, 7, 30);
+            set(&mut c, 2, r2);
+            frame(&mut c, |_| {});
+            let mut seen = false;
+            frame(&mut c, |c| seen |= c.read_vertical_sync());
+            assert_eq!(seen, vsync, "CRTC {kind}, R2 = {r2}");
         }
     }
 
