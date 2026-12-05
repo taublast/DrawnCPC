@@ -242,6 +242,12 @@ impl HitachiHd6845s {
         self.registers[register as usize]
     }
 
+    /// C0 = R2 starts an HSYNC: on CRTC 0 and 1 not when R3l is 0; CRTC 2, 3 and 4 then give one
+    /// of 16 characters (CRTC Compendium 14.6).
+    fn hsync_starts(&self) -> bool {
+        self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0 || matches!(self.kind, 2 | 4)
+    }
+
     /// Only the number's 5 low bits count; R18 to R31 select nothing that can be written.
     fn select_register(&mut self, register: usize) {
         let number = register & 0x1f;
@@ -282,7 +288,7 @@ impl HitachiHd6845s {
             // R2.JIT: R2 written with C0 still starts the HSYNC in this character.
             2 if !self.hsync && self.horizontal_counter == value => {
                 self.horizontal_sync_width_counter = 0;
-                self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0;
+                self.hsync = self.hsync_starts();
                 self.hsync_cut = false;
             }
             // R3.JIT: R3l written with the HSYNC's count ends it here.
@@ -725,7 +731,7 @@ impl HitachiHd6845s {
         if !self.hsync && self.horizontal_counter == self.register(Register::HorizontalSyncPosition)
         {
             self.horizontal_sync_width_counter = 0;
-            self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0;
+            self.hsync = self.hsync_starts();
             self.hsync_cut = false;
         }
 
@@ -1076,6 +1082,24 @@ mod tests {
             }
         }
         seen
+    }
+
+    /// CRTC Compendium 14.6: R3l = 0 gives no HSYNC on CRTC 0 and 1, one of 16 characters on
+    /// CRTC 2, 3 and 4.
+    #[test]
+    fn an_hsync_width_of_0_is_none_on_crtc_0_and_1_and_16_characters_on_the_others() {
+        for (kind, width) in [(0, 0), (1, 0), (2, 16), (4, 16)] {
+            let mut c = crtc(38, 0);
+            c.set_type(kind);
+            set(&mut c, 3, 0x80);
+            frame(&mut c, |_| {});
+            let mut hsync = 0;
+            for _ in 0..64 {
+                c.step(MasterClockTick::default());
+                hsync += c.read_horizontal_sync() as u32;
+            }
+            assert_eq!(hsync, width, "CRTC {kind}");
+        }
     }
 
     #[test]
