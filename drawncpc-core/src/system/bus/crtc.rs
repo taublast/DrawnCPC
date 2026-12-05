@@ -285,6 +285,16 @@ impl HitachiHd6845s {
         );
 
         match self.selected_register {
+            // R1.JIT: R1 written with C0 still ends the characters in this one (CRTC Compendium
+            // 17.5: R1 = 0 written on the microsecond of C0 = 0 gives a border line).
+            1 if self.horizontal_display && self.horizontal_counter == value => {
+                self.horizontal_display = false;
+                self.r1_reached = true;
+                self.display_history[0] = false;
+                if self.row_end() {
+                    self.display_start_address = self.address;
+                }
+            }
             // R2.JIT: R2 written with C0 still starts the HSYNC in this character.
             2 if !self.hsync && self.horizontal_counter == value => {
                 self.horizontal_sync_width_counter = 0;
@@ -1104,6 +1114,30 @@ mod tests {
                 hsync += c.read_horizontal_sync() as u32;
             }
             assert_eq!(hsync, width, "CRTC {kind}");
+        }
+    }
+
+    /// CRTC Compendium 17.5: R1 = 0 written on the microsecond of C0 = 0 turns that line to
+    /// border, on every CRTC type; written a microsecond later it comes too late.
+    #[test]
+    fn r1_0_written_on_c0_0_gives_a_border_line() {
+        for kind in [0, 1, 2, 4] {
+            for (written_at, border) in [(0, true), (1, false)] {
+                let mut c = crtc(38, 0);
+                c.set_type(kind);
+                frame(&mut c, |_| {});
+                // The first line: steps to C0 = written_at, then R1 = 0 lands in that microsecond.
+                for _ in 0..written_at {
+                    c.step(MasterClockTick::default());
+                }
+                set(&mut c, 1, 0);
+                let mut shown = 0;
+                for _ in written_at..63 {
+                    c.step(MasterClockTick::default());
+                    shown += c.read_display_enabled() as u32;
+                }
+                assert_eq!(shown == 0, border, "CRTC {kind}, R1 written at C0 = {written_at}");
+            }
         }
     }
 
