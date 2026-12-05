@@ -25,6 +25,7 @@ const CONTENT_WIDTH: f32 = 560.0;
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Section {
     #[default]
+    Hardware,
     Keyboard,
     Joystick,
     Sound,
@@ -32,8 +33,10 @@ pub enum Section {
     Language,
 }
 
-/// In the order people look for them: the keys first, the language (set once) last.
-const SECTIONS: [(Section, &str); 5] = [
+/// In the order people look for them: the machine first (as in other emulators), then the keys,
+/// the language (set once) last.
+const SECTIONS: [(Section, &str); 6] = [
+    (Section::Hardware, n_("Hardware")),
     (Section::Keyboard, n_("Keyboard")),
     (Section::Joystick, n_("Joystick")),
     (Section::Sound, n_("Sound")),
@@ -278,6 +281,7 @@ fn page(app: &mut App) -> Build<SkiaLayout> {
             .padding(if narrow { (16, 16, 16, 24) } else { (40, 28, 40, 40) })
             .maximum_width_request(CONTENT_WIDTH + 80.0)
             .children((
+                hardware_section().observe(show(Section::Hardware)),
                 keyboard_section(app).observe(show(Section::Keyboard)),
                 joystick_section(app).observe(show(Section::Joystick)),
                 sound_section(app).observe(show(Section::Sound)),
@@ -539,11 +543,9 @@ fn switch_row_following(app: &mut App, name: &'static str, on: bool, set: impl F
     row
 }
 
-fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
-    let shown = app.keymap.shown;
-    let mut rows: Vec<Detached> = vec![
-        heading(tr("Keyboard")).into(),
-        sub_heading(tr("The CPC")).into(),
+fn hardware_section() -> Build<SkiaLayout> {
+    let rows: Vec<Detached> = vec![
+        heading(tr("Hardware")).into(),
         choice_row(
             tr("CPC model"),
             [(tr("English 6128 (QWERTY)"), Model::English), (tr("French 6128 (AZERTY)"), Model::French)],
@@ -565,6 +567,14 @@ fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
         )
         .into(),
         note(tr("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.")).into(),
+    ];
+    SkiaStack::new().spacing(6).fill_x().children(rows)
+}
+
+fn keyboard_section(app: &mut App) -> Build<SkiaLayout> {
+    let shown = app.keymap.shown;
+    let mut rows: Vec<Detached> = vec![
+        heading(tr("Keyboard")).into(),
         choice_row(
             tr("PC keys go by"),
             [(tr("What they type"), false), (tr("Where they sit"), true)],
