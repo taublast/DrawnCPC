@@ -63,10 +63,11 @@ impl Screen {
 
         let position = self.gun_position + BORDER_WIDTH;
         let x = position % VIRTUAL_BUFFER_WIDTH;
-        let y = position / VIRTUAL_BUFFER_WIDTH;
+        // A line's tail wraps to the start of the next line's rows: the beam keeps drawing until
+        // flyback, so both rows of the next line start with it.
+        let y = position / VIRTUAL_BUFFER_WIDTH + usize::from(x < BORDER_WIDTH);
 
-        // A line fills its row and the one under it (lines are drawn twice); a line's tail lands
-        // at the start of its second row, so the row under it starts with it too.
+        // A line fills its row and the one under it (lines are drawn twice).
         let visible = BORDER_HEIGHT..BORDER_HEIGHT + SCREEN_BUFFER_HEIGHT;
         if x < SCREEN_BUFFER_WIDTH && y + 1 >= visible.start && y < visible.end {
             // A line locked half a character off writes its last pixels short of the row's end.
@@ -175,6 +176,27 @@ mod tests {
         (0..SCREEN_BUFFER_WIDTH)
             .filter(|x| row[x * 4..x * 4 + 4] == white)
             .collect()
+    }
+
+    /// A picture wider than the screen (HSYNC late, as in overscan demos): the start of each
+    /// visible line is the tail of the previous counter period, and both rows of the line show it.
+    #[test]
+    fn both_rows_of_a_line_start_with_its_tail() {
+        let mut screen = Screen::default();
+        screen.trigger_vsync(&mut NullVideo);
+        for line in 0..60u8 {
+            for char in 0..64 {
+                if char == 54 {
+                    screen.horizontal_sync();
+                }
+                screen.write(&[if line % 2 == 0 { 11 } else { 20 }; 16]);
+            }
+        }
+        for row in (20..40).step_by(2) {
+            let first = &screen.buffer[row * ROW_LENGTH..row * ROW_LENGTH + 4];
+            let second = &screen.buffer[(row + 1) * ROW_LENGTH..(row + 1) * ROW_LENGTH + 4];
+            assert_eq!(first, second, "row {row}");
+        }
     }
 
     #[test]
