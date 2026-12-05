@@ -649,7 +649,8 @@ pub const KEYS: [(&str, KeyDefinition); 80] = [
 ];
 
 pub const SCREEN_BUFFER_WIDTH: usize = 48 * 16;
-pub const SCREEN_BUFFER_HEIGHT: usize = 35 * 16;
+/// 272 lines, each drawn twice: what a CTM 644 monitor shows (CRTC Compendium 23.3).
+pub const SCREEN_BUFFER_HEIGHT: usize = 34 * 16;
 
 // CPC hardware palette colors (RGBA format)
 #[allow(clippy::identity_op, clippy::eq_op)]

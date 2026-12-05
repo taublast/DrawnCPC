@@ -50,7 +50,7 @@ pub struct KeyMap {
     pub screenshot: Option<InputKey>,
     /// The screenshot key is pressed with Alt held: alone, the key stays the CPC's.
     pub screenshot_alt: bool,
-    /// Screenshots keep the screen's 2x2 pixels (768x560) instead of the CPC's own.
+    /// Screenshots keep the screen's 2x2 pixels (768x544) instead of the CPC's own.
     pub screenshot_doubled: bool,
     /// The CPC's keyboard shows under its screen.
     pub shown: bool,

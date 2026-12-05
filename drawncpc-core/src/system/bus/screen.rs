@@ -7,13 +7,14 @@ use crate::constants::{HARDWARE_COLORS, SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDT
 const VIRTUAL_BUFFER_WIDTH: usize = 64 * 16;
 const VIRTUAL_BUFFER_HEIGHT: usize = 39 * 16;
 const BORDER_WIDTH: usize = 4 * 16;
-const BORDER_HEIGHT: usize = 4 * 16;
+/// The rows from VSYNC's start to the first one a CTM 644 shows: its picture starts on the 34th
+/// line (CRTC Compendium 23.3), each line two rows.
+const BORDER_HEIGHT: usize = 33 * 2;
 const FRAME_LENGTH: usize = VIRTUAL_BUFFER_WIDTH * VIRTUAL_BUFFER_HEIGHT;
 
 // physical frame buffer
 const ROW_LENGTH: usize = SCREEN_BUFFER_WIDTH * 4;
 const VISIBLE_LENGTH: usize = ROW_LENGTH * SCREEN_BUFFER_HEIGHT;
-const BUFFER_LENGTH: usize = VISIBLE_LENGTH + ROW_LENGTH; // one spare row for the last scan line's tail, which wraps to the first visible row
 
 const PIXELS_PER_WRITE: usize = 16;
 
@@ -45,7 +46,7 @@ pub struct Screen {
 impl Default for Screen {
     fn default() -> Self {
         Self {
-            buffer: vec![0; BUFFER_LENGTH],
+            buffer: vec![0; VISIBLE_LENGTH],
             gun_position: 0,
             width_counter: 0,
             waiting_for_vsync: true,
@@ -64,20 +65,20 @@ impl Screen {
         let x = position % VIRTUAL_BUFFER_WIDTH;
         let y = position / VIRTUAL_BUFFER_WIDTH;
 
-        if y >= BORDER_HEIGHT && x < SCREEN_BUFFER_WIDTH {
+        // A line fills its row and the one under it (lines are drawn twice); a line's tail lands
+        // at the start of its second row, so the row under it starts with it too.
+        let visible = BORDER_HEIGHT..BORDER_HEIGHT + SCREEN_BUFFER_HEIGHT;
+        if x < SCREEN_BUFFER_WIDTH && y + 1 >= visible.start && y < visible.end {
             // A line locked half a character off writes its last pixels short of the row's end.
             let count = PIXELS_PER_WRITE.min(SCREEN_BUFFER_WIDTH - x);
-            let start = ((y - BORDER_HEIGHT) * SCREEN_BUFFER_WIDTH + x) * 4;
-            let end = start + count * 4;
-            for (pixel, color) in self.buffer[start..end]
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(colors)
-            {
+            let mut pixels = [0u8; PIXELS_PER_WRITE * 4];
+            for (pixel, color) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(colors) {
                 *pixel = HARDWARE_COLORS[(color & 0x1f) as usize];
             }
-            self.buffer.copy_within(start..end, start + ROW_LENGTH);
+            for row in y.max(visible.start)..(y + 2).min(visible.end) {
+                let start = ((row - BORDER_HEIGHT) * SCREEN_BUFFER_WIDTH + x) * 4;
+                self.buffer[start..start + count * 4].copy_from_slice(&pixels[..count * 4]);
+            }
         }
 
         self.advance();
@@ -141,12 +142,7 @@ impl Screen {
     }
 
     pub fn trigger_vsync(&mut self, video: &mut impl VideoSink) {
-        // The last scan line's second write lands in the spare row; it belongs
-        // at the start of the first visible row, which nothing else writes.
-        self.buffer
-            .copy_within(VISIBLE_LENGTH..VISIBLE_LENGTH + BORDER_WIDTH * 4, 0);
-
-        video.draw_frame(&self.buffer[..VISIBLE_LENGTH]);
+        video.draw_frame(&self.buffer);
         self.waiting_for_vsync = false;
     }
 }
@@ -244,27 +240,25 @@ mod tests {
         }
     }
 
+    /// The picture is the 272 lines from the 34th after VSYNC's start (CRTC Compendium 23.3),
+    /// every pixel of them written: the lines just before VSYNC stay off screen.
     #[test]
-    fn only_the_first_border_pixels_of_the_spare_row_are_ever_written() {
+    fn the_picture_is_the_272_lines_a_ctm_644_shows() {
         let mut screen = Screen::default();
         screen.trigger_vsync(&mut NullVideo);
-        for _ in 0..(FRAME_LENGTH / PIXELS_PER_WRITE) {
-            screen.write(&[11; 16]); // white
+        let lines = VIRTUAL_BUFFER_HEIGHT / 2;
+        for line in 0..lines {
+            // Each line in the color of its number since VSYNC (1 to 26 cycling, 0 never).
+            let color = (line % 26 + 1) as u8;
+            for _ in 0..VIRTUAL_BUFFER_WIDTH / PIXELS_PER_WRITE {
+                screen.write(&[color; 16]);
+            }
         }
-
-        assert!(
-            screen.buffer[VISIBLE_LENGTH..(VISIBLE_LENGTH + BORDER_WIDTH * 4)]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|pixel| *(pixel) == HARDWARE_COLORS[11]),
-            "the wrapped tail of the last scan line is missing"
-        );
-        assert!(
-            screen.buffer[(VISIBLE_LENGTH + BORDER_WIDTH * 4)..]
-                .iter()
-                .all(|&byte| byte == 0),
-            "the spare row is written beyond the wrapped tail"
-        );
+        assert_eq!(SCREEN_BUFFER_HEIGHT / 2, 272);
+        let row = |r: usize| &screen.buffer[r * ROW_LENGTH..(r + 1) * ROW_LENGTH];
+        let x = 100 * 4;
+        assert_eq!(row(0)[x..x + 4], HARDWARE_COLORS[33 % 26 + 1], "the first line shown is the 34th");
+        assert_eq!(row(SCREEN_BUFFER_HEIGHT - 1)[x..x + 4], HARDWARE_COLORS[(33 + 271) % 26 + 1]);
+        assert!(screen.buffer.chunks_exact(4).all(|p| p != [0, 0, 0, 0]), "a pixel is never written");
     }
 }

@@ -504,8 +504,9 @@ fn keys_type_the_character_the_pc_keyboard_shows() {
     // star (42, Shift held too long) is an error and the border stays.
     // A point in the CPC's border: just inside the top of its picture (drawn to fit, centered).
     let r = h.rect(h.ui.state.screen);
-    let k = (r.width() / 768.0).min(r.height() / 560.0);
-    let (x, y) = (r.center_x() as i32, (r.top + (r.height() - 560.0 * k) / 2.0 + 8.0 * k) as i32);
+    let (w, ht) = (drawncpc_core::constants::SCREEN_BUFFER_WIDTH as f32, drawncpc_core::constants::SCREEN_BUFFER_HEIGHT as f32);
+    let k = (r.width() / w).min(r.height() / ht);
+    let (x, y) = (r.center_x() as i32, (r.top + (r.height() - ht * k) / 2.0 + 8.0 * k) as i32);
     let before = h.pixel(x, y);
     type_pc(&mut h, &[
         ("KeyB", false, "b"), ("KeyO", false, "o"), ("KeyR", false, "r"), ("KeyD", false, "d"), ("KeyE", false, "e"),
