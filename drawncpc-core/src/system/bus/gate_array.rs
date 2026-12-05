@@ -60,12 +60,14 @@ pub struct Amstrad40007 {
     /// The mode before the one applied in this microsecond: its first 5 pixels keep it.
     #[serde(default)]
     mode_switch_from: Option<u8>,
+    #[serde(default)]
+    interrupt_hsync_active: bool,
 }
 
 impl Amstrad40007 {
     fn update_interrupt_counter(&mut self, crtc: &impl crtc::CrtController) -> bool {
         let mut generate_interrupt = false;
-        if self.hsync_active && !crtc.read_horizontal_sync() {
+        if self.interrupt_hsync_active && !crtc.read_interrupt_hsync() {
             self.interrupt_counter += 1;
             self.hsyncs_since_last_vsync += 1;
 
@@ -349,6 +351,7 @@ impl GateArray for Amstrad40007 {
         self.write_to_screen(crtc, memory, screen, video);
 
         self.hsync_active = crtc.read_horizontal_sync();
+        self.interrupt_hsync_active = crtc.read_interrupt_hsync();
         self.vsync_active = crtc.read_vertical_sync();
 
         self.interrupt_pending

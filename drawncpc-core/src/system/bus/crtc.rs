@@ -28,6 +28,11 @@ pub trait CrtController: Default {
         false
     }
 
+    /// The HSYNC whose end raises the Gate Array's interrupt.
+    fn read_interrupt_hsync(&self) -> bool {
+        self.read_horizontal_sync()
+    }
+
     /// The CRTC type the chip behaves as (0, 1, 2 or 4; 3 behaves as 4).
     fn set_type(&mut self, _kind: u8) {}
     /// An ASIC CRTC (types 3 and 4) misses an OUT (C),r on its 3rd µs and takes it on the 4th.
@@ -228,6 +233,9 @@ pub struct HitachiHd6845s {
     /// The last HSYNC was cut by an R3 write.
     #[serde(default)]
     hsync_cut: bool,
+    /// The HSYNC of the previous character, the one CRTC 3 and 4 end their interrupts on.
+    #[serde(default)]
+    hsync_previous: bool,
     /// The CRTC type: 0 (HD6845S / UM6845, all the counting above), 1 (UM6845R), 2 (MC6845)
     /// or 4 (the AMS40226 and the Plus ASIC). Types 1, 2 and 4 count in `line_start_other`.
     #[serde(default)]
@@ -820,6 +828,7 @@ impl CrtController for HitachiHd6845s {
     /// move on, then the new position's compares.
     fn step(&mut self, master_clock: MasterClockTick) {
         self.master_clock = master_clock;
+        self.hsync_previous = self.hsync;
 
         let horizontal_counter_was = self.horizontal_counter;
         let scan_line_was = self.scan_line_counter;
@@ -941,6 +950,12 @@ impl CrtController for HitachiHd6845s {
         self.hsync
     }
 
+    /// CRTC 3 and 4 interrupt a microsecond later than CRTC 0, 1 and 2 with the same R2 and R3
+    /// (CRTC Compendium 27.6.5).
+    fn read_interrupt_hsync(&self) -> bool {
+        if self.kind == 4 { self.hsync_previous } else { self.hsync }
+    }
+
     fn read_vertical_sync(&self) -> bool {
         self.vsync
     }
@@ -1030,6 +1045,12 @@ impl CrtController for AnyCrtController {
         }
     }
 
+    fn read_interrupt_hsync(&self) -> bool {
+        match self {
+            AnyCrtController::HitachiHd6845s(crtc) => crtc.read_interrupt_hsync(),
+        }
+    }
+
     fn set_type(&mut self, kind: u8) {
         match self {
             AnyCrtController::HitachiHd6845s(crtc) => crtc.set_type(kind),
@@ -1114,6 +1135,30 @@ mod tests {
                 hsync += c.read_horizontal_sync() as u32;
             }
             assert_eq!(hsync, width, "CRTC {kind}");
+        }
+    }
+
+    /// CRTC Compendium 27.6.5: with the same R2 and R3, the interrupt comes a microsecond later
+    /// on CRTC 3 and 4 than on CRTC 0, 1 and 2; the HSYNC itself does not move.
+    #[test]
+    fn crtc_4_interrupts_a_microsecond_later() {
+        fn end(kind: u8, read: fn(&HitachiHd6845s) -> bool) -> Option<u32> {
+            let mut c = crtc(38, 0);
+            c.set_type(kind);
+            frame(&mut c, |_| {});
+            let mut was = false;
+            (1..64).find(|_| {
+                c.step(MasterClockTick::default());
+                let now = read(&c);
+                let ended = was && !now;
+                was = now;
+                ended
+            })
+        }
+        for (kind, late) in [(0, 0), (1, 0), (2, 0), (4, 1)] {
+            let hsync = end(kind, |c| c.read_horizontal_sync());
+            assert_eq!(hsync, end(0, |c| c.read_horizontal_sync()), "CRTC {kind} HSYNC");
+            assert_eq!(end(kind, |c| c.read_interrupt_hsync()), hsync.map(|e| e + late), "CRTC {kind}");
         }
     }
 
