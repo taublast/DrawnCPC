@@ -1,4 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://cpc.drawnui.net/</loc><lastmod>2026-12-02</lastmod></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://cpc.drawnui.net/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://cpc.drawnui.net/" />
+    <xhtml:link rel="alternate" hreflang="fr" href="https://cpc.drawnui.net/fr/" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://cpc.drawnui.net/es/" />
+    <xhtml:link rel="alternate" hreflang="de" href="https://cpc.drawnui.net/de/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://cpc.drawnui.net/" />
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/fr/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://cpc.drawnui.net/" />
+    <xhtml:link rel="alternate" hreflang="fr" href="https://cpc.drawnui.net/fr/" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://cpc.drawnui.net/es/" />
+    <xhtml:link rel="alternate" hreflang="de" href="https://cpc.drawnui.net/de/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://cpc.drawnui.net/" />
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/es/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://cpc.drawnui.net/" />
+    <xhtml:link rel="alternate" hreflang="fr" href="https://cpc.drawnui.net/fr/" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://cpc.drawnui.net/es/" />
+    <xhtml:link rel="alternate" hreflang="de" href="https://cpc.drawnui.net/de/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://cpc.drawnui.net/" />
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/de/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://cpc.drawnui.net/" />
+    <xhtml:link rel="alternate" hreflang="fr" href="https://cpc.drawnui.net/fr/" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://cpc.drawnui.net/es/" />
+    <xhtml:link rel="alternate" hreflang="de" href="https://cpc.drawnui.net/de/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://cpc.drawnui.net/" />
+  </url>
 </urlset>

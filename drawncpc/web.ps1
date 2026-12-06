@@ -19,14 +19,17 @@ try {
     if (-not $glue.Contains('"DrawnCPC.wasm"')) { throw "the glue no longer names DrawnCPC.wasm" }
     $glue = $glue.Replace('"DrawnCPC.wasm"', "`"DrawnCPC.wasm?v=$(& $stamp DrawnCPC.wasm)`"")
     [IO.File]::WriteAllText("$PWD\dist\DrawnCPC.js", $glue)
-    $page = (Get-Content dist\index.html -Raw).
+    # Every page: the root and the language pages (fr, es, de).
+    foreach ($file in Get-ChildItem dist -Recurse -Filter index.html) {
+    $page = (Get-Content $file.FullName -Raw).
         Replace('src="DrawnCPC.js"', "src=`"DrawnCPC.js?v=$(& $stamp DrawnCPC.js)`"").
         Replace('src="drawnui_host.js"', "src=`"drawnui_host.js?v=$(& $stamp drawnui_host.js)`"").
         Replace('favicon.ico"', "favicon.ico?v=$(& $stamp favicon.ico)`"").
         Replace('apple-touch-icon.png"', "apple-touch-icon.png?v=$(& $stamp apple-touch-icon.png)`"").
         Replace('og.jpg"', "og.jpg?v=$(& $stamp og.jpg)`"").
         Replace('src="loader.png"', "src=`"loader.png?v=$(& $stamp loader.png)`"")
-    [IO.File]::WriteAllText("$PWD\dist\index.html", $page)
+    [IO.File]::WriteAllText($file.FullName, $page)
+    }
     Write-Host "web build: $PSScriptRoot\dist (serve it over http)"
 }
 finally {

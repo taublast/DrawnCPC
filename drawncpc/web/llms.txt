@@ -1,0 +1,13 @@
+# DrawnCPC
+
+> Amstrad CPC 6128 emulator that runs in the browser at https://cpc.drawnui.net/, with a catalog of over 20,000 Amstrad CPC games, apps, demos and music titles one click away. No install, no ROM files to find.
+
+- Play: open https://cpc.drawnui.net/, press the cloud button, search the catalog, press Play. The title downloads, goes into drive A and starts by itself.
+- Catalog sources: Internet Archive's CPC library, CPC-Power, Genesis8bit and pouet.net, with covers and search.
+- Your own files: DSK disk images, CDT and TZX tapes, or a ZIP holding one (File, Insert disk or tape). Disks keep what programs save to them.
+- Machine: CPC 6128 with 128 KB, English (QWERTY) or French (AZERTY), BASIC 1.1, AMSDOS, disk drive and tape deck; AY sound, YM music player, joystick on any keys.
+- Tools: debugger, hex editor, disassembler, BASIC listing.
+- Phones and tablets: CPC 6128 keyboard on screen.
+- Desktop app for Windows and macOS: https://github.com/taublast/DrawnCPC
+- Pages in other languages: https://cpc.drawnui.net/fr/ (French), https://cpc.drawnui.net/es/ (Spanish), https://cpc.drawnui.net/de/ (German).
+- Interface drawn with DrawnUI for Rust: https://drawnui.net/articles/rust/

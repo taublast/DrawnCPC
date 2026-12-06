@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Émulateur Amstrad CPC en ligne : jeux et logiciels dans votre navigateur</title>
+    <meta name="description" content="Jouez aux jeux Amstrad en ligne : émulateur CPC 6128 dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick." />
+    <link rel="canonical" href="https://cpc.drawnui.net/fr/" />
+    <link rel="alternate" hreflang="en" href="https://cpc.drawnui.net/" />
+    <link rel="alternate" hreflang="fr" href="https://cpc.drawnui.net/fr/" />
+    <link rel="alternate" hreflang="es" href="https://cpc.drawnui.net/es/" />
+    <link rel="alternate" hreflang="de" href="https://cpc.drawnui.net/de/" />
+    <link rel="alternate" hreflang="x-default" href="https://cpc.drawnui.net/" />
+    <meta name="theme-color" content="#121218" />
+    <link rel="icon" href="favicon.ico" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DrawnCPC" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:url" content="https://cpc.drawnui.net/fr/" />
+    <meta property="og:title" content="Émulateur Amstrad CPC en ligne : jeux et logiciels dans votre navigateur" />
+    <meta property="og:description" content="Jouez aux jeux Amstrad en ligne : émulateur CPC 6128 dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick." />
+    <meta property="og:image" content="https://cpc.drawnui.net/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="DrawnCPC affiche un coucher de soleil en BASIC en mode 0, clavier du CPC 6128 dessiné en dessous" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Émulateur Amstrad CPC en ligne : jeux et logiciels dans votre navigateur" />
+    <meta name="twitter:description" content="Jouez aux jeux Amstrad en ligne : émulateur CPC 6128 dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick." />
+    <meta name="twitter:image" content="https://cpc.drawnui.net/og.jpg" />
+    <meta name="twitter:image:alt" content="DrawnCPC affiche un coucher de soleil en BASIC en mode 0, clavier du CPC 6128 dessiné en dessous" />
+    <script type="application/ld+json">
+      {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "DrawnCPC", "inLanguage": "fr", "alternateName": ["Émulateur Amstrad CPC en ligne", "Émulateur Amstrad CPC 6128", "Jeux Amstrad en ligne"], "description": "Jouez aux jeux Amstrad en ligne : émulateur CPC 6128 dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick.", "applicationCategory": "GameApplication", "applicationSubCategory": "Emulator", "operatingSystem": "Web browser, Windows, macOS, Linux", "browserRequirements": "Requires a browser with WebAssembly and WebGL", "url": "https://cpc.drawnui.net/fr/", "image": "https://cpc.drawnui.net/og.jpg", "sameAs": "https://github.com/taublast/DrawnCPC", "featureList": ["Plus de 20 000 jeux, démos et musiques Amstrad CPC d'Internet Archive, CPC-Power, Genesis8bit et pouet.net", "Démarrage automatique des disquettes et cassettes", "Vos propres fichiers DSK, CDT, TZX et ZIP", "Disquettes qui gardent sauvegardes et meilleurs scores", "Clavier du CPC 6128 à l'écran, joystick sur les touches de votre choix", "Puce sonore AY, bruits du lecteur de disquette et lecteur de musique YM", "Débogueur, éditeur hexadécimal, désassembleur et listing BASIC"], "author": {"@type": "Person", "name": "Nick Kovalsky"}}
+    </script>
+    <style>
+      html, body { margin: 0; height: 100%; background: #121218; overflow: hidden; }
+      /* The page's text for search engines and link previews: in the page, not on screen. */
+      .about { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      noscript { position: fixed; inset: 0; display: grid; place-items: center; color: #e7eaf3; font: 18px sans-serif; padding: 16px; text-align: center; }
+      canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+      /* While the app loads: the CPC's sunset with its name, at the CPC's own pixels (mode 0). */
+      #loader { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 24px; background: #121218; transition: opacity 250ms ease; z-index: 1; }
+      #loader.done { opacity: 0; pointer-events: none; }
+      #loader img { width: min(640px, 88vw); height: auto; aspect-ratio: 8 / 5; image-rendering: pixelated; border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55); }
+      #loader .bar { width: min(240px, 60vw); height: 3px; border-radius: 2px; background: #262b3b; overflow: hidden; }
+      #loader .bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #6ea8fe; animation: slide 1.1s ease-in-out infinite; }
+      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { #loader .bar::after { animation: none; width: 100%; opacity: 0.5; } }
+    </style>
+  </head>
+  <body>
+    <noscript>DrawnCPC (Amstrad CPC 6128 in your browser) needs JavaScript and WebAssembly.</noscript>
+    <canvas id="canvas"></canvas>
+    <div id="loader" role="status" aria-label="Loading DrawnCPC">
+      <img src="loader.png" alt="" width="640" height="400" />
+      <div class="bar"></div>
+    </div>
+    <div class="about">
+      <h1>Émulateur Amstrad CPC en ligne</h1>
+      <p>Jouez aux jeux Amstrad CPC en ligne, dans votre navigateur : DrawnCPC est un émulateur Amstrad CPC 6128 avec un catalogue de plus de 20 000 jeux, démos et musiques, à un clic. Rien à installer, aucune ROM à chercher.</p>
+      <h2>Jeux, logiciels, démos et musiques Amstrad</h2>
+      <p>Les jeux et logiciels Amstrad dans un seul catalogue : jeux d'arcade, aventures, réflexion, utilitaires, outils de programmation, démos, disquettes musicales et magazines pour les Amstrad CPC 464, 664 et 6128, à chercher par titre, auteur et genre. Choisissez un titre et il démarre ici, dans le navigateur.</p>
+      <h2>Jouer aux jeux CPC dans votre navigateur</h2>
+      <ul>
+        <li>Catalogue avec jaquettes et recherche : la bibliothèque CPC d'Internet Archive, CPC-Power, Genesis8bit et pouet.net.</li>
+        <li>Démarrage automatique : Play tape pour vous la commande qui lance chaque disquette ou cassette.</li>
+        <li>Vos propres disquettes et cassettes : DSK, CDT, TZX ou ZIP.</li>
+        <li>Des disquettes qui sauvegardent : SAVE, meilleurs scores et disquettes formatées sont conservés.</li>
+        <li>Les cassettes se chargent en temps réel, comme sur la vraie machine.</li>
+        <li>CPC 6128 français (AZERTY) ou anglais (QWERTY), touches à votre goût, clavier du 6128 à l'écran, téléphones et tablettes compris.</li>
+        <li>Joystick sur les touches de votre choix.</li>
+        <li>Puce sonore AY, bruits du lecteur de disquette et lecteur de musique YM.</li>
+        <li>Outils de débogage : Hard Pause, débogueur, éditeur hexadécimal, désassembleur et listing BASIC.</li>
+      </ul>
+      <h2>Questions</h2>
+      <h3>Comment jouer aux jeux Amstrad CPC en ligne ?</h3>
+      <p>Appuyez sur le bouton nuage, cherchez dans le catalogue et appuyez sur Play : le jeu se télécharge, entre dans le lecteur A et démarre tout seul.</p>
+      <h3>Où trouver des jeux et logiciels Amstrad ?</h3>
+      <p>Dans le catalogue derrière le bouton nuage : jeux, logiciels, utilitaires, démos et musiques Amstrad CPC d'Internet Archive, CPC-Power, Genesis8bit et pouet.net, plus de 20 000 titres avec jaquettes et recherche.</p>
+      <h3>Quel Amstrad CPC l'émulateur fait-il tourner ?</h3>
+      <p>Un Amstrad CPC 6128 avec 128 Ko, français (AZERTY) ou anglais (QWERTY), avec le BASIC 1.1, AMSDOS, le lecteur de disquette et le lecteur de cassette.</p>
+      <h3>Puis-je charger mes propres fichiers DSK, CDT ou TZX ?</h3>
+      <p>Oui : Fichier, Insérer disquette ou cassette accepte les images disque DSK, les cassettes CDT et TZX, ou un ZIP qui en contient une.</p>
+      <h3>Est-ce que ça marche sur téléphone et tablette ?</h3>
+      <p>Oui : le clavier du CPC 6128 s'affiche à l'écran pour le tactile, et le menu s'ouvre en panneau latéral sur les petits écrans.</p>
+      <h3>Existe-t-il une version pour ordinateur ?</h3>
+      <p>Oui : le même émulateur tourne en application pour Windows et macOS, à télécharger depuis <a href="https://github.com/taublast/DrawnCPC">sa page GitHub</a>.</p>
+      <p>Interface dessinée avec DrawnUI for Rust. Amstrad autorise la distribution des ROM du CPC avec les émulateurs.</p>
+    </div>
+    <!-- DrawnCPC.js and DrawnCPC.wasm: the build; drawnui_host.js: the drawnui release the app depends on. -->
+    <script src="DrawnCPC.js"></script>
+    <script src="drawnui_host.js"></script>
+    <script>
+      // The app's settings and typed lines are files in /drawncpc, kept in the browser's IndexedDB:
+      // read before the app starts, written back a moment after they change and when the page goes.
+      const keep = (module) => {
+        module.FS.mkdir("/drawncpc");
+        module.FS.mount(module.FS.filesystems.IDBFS, {}, "/drawncpc");
+        // One sync at a time: the saves start once the files are read.
+        let busy = false;
+        const save = () => {
+          if (busy) return;
+          busy = true;
+          module.FS.syncfs(false, () => (busy = false));
+        };
+        module.addRunDependency("drawncpc-files");
+        module.FS.syncfs(true, () => {
+          module.removeRunDependency("drawncpc-files");
+          setInterval(save, 2000);
+          addEventListener("pagehide", save);
+        });
+      };
+      const loader = document.getElementById("loader");
+      DrawnUi.start({
+        canvas: document.getElementById("canvas"),
+        create: () => createDrawnUi({ preRun: [keep] }),
+      }).then(() => {
+        // Gone once the app drew its first frame.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          loader.classList.add("done");
+          setTimeout(() => loader.remove(), 300);
+        }));
+      });
+    </script>
+  </body>
+</html>
