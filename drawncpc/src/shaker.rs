@@ -264,9 +264,14 @@ impl Run {
                         self.waited_extra += waited;
                         self.log.push(format!("{name}:{}: waited {:.2} s more for the first screen", n + 1, waited / 1e6));
                     }
-                    // Shaker 2.7's module B starts with R9 base 06; scripts written for 2.6 expect 07
-                    // (X steps it up) before the first test.
-                    if self.module == 'B' && pick == "1" && !std::mem::replace(&mut self.base_set, true) {
+                    // Shaker 2.7's module B starts with R9 base 06 on some CRTC types (07 on CRTC 1);
+                    // scripts written for 2.6 expect 07 (X steps it up) before the first test. The
+                    // module keeps the base at &75AE.
+                    if self.module == 'B'
+                        && pick == "1"
+                        && !std::mem::replace(&mut self.base_set, true)
+                        && self.driver.peek(0x75ae) == 6
+                    {
                         self.type_text("x");
                     }
                     if !pick.is_empty() && pick != " " && !pick.contains("RUN") {
