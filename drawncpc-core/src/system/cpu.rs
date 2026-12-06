@@ -707,6 +707,12 @@ pub trait Cpu: Default {
     /// The level of the INT line: the Gate Array holds it high until the CPU acknowledges the
     /// interrupt, or until a program clears the request.
     fn set_interrupt_line(&mut self, high: bool);
+    /// The instruction just run looked at the INT line early in its last microsecond (DEC rr,
+    /// LDI, ...): on a CPC with a CRTC 0, 1 or 2 the Gate Array raises INT at the end of HSYNC
+    /// too late in that microsecond for it to be seen (CRTC Compendium 27.7.2).
+    fn samples_interrupt_early(&self) -> bool {
+        false
+    }
     /// The NOPs the next instruction runs before its port read or write happens: on the CPC an
     /// OUT (C),r writes in its fourth NOP, an IN r,(C) reads at its end. 0 when the next step is
     /// no port access (or an interrupt is taken first). `crtc_late_out`: the CRTC is an ASIC
@@ -956,6 +962,8 @@ where
                 }
             };
             self.registers.write_word(&Register16::PC, target);
+            // As for RST and CALL, MEMPTR takes the address jumped to.
+            self.memptr = target;
 
             // timing_in_nops += 4; // + Instruction::Rst(_).timing()
 
@@ -2320,6 +2328,10 @@ where
         self.irq_received = high;
     }
 
+    fn samples_interrupt_early(&self) -> bool {
+        self.quick_interrupt
+    }
+
     fn io_delay(&self, memory: &impl MemRead, crtc_late_out: bool) -> u8 {
         if self.halted || (!self.interrupt_shadow && self.irq_received && self.iff1) {
             return 0;
@@ -3464,7 +3476,8 @@ mod tests {
         assert!(!cpu.iff1 && !cpu.iff2);
     }
 
-    fn interrupt_target(mode: InterruptMode, memory: Vec<u8>) -> (u16, u16) {
+    /// PC, SP and MEMPTR after an interrupt in `mode`.
+    fn interrupt_target(mode: InterruptMode, memory: Vec<u8>) -> (u16, u16, u16) {
         let mut cpu: ZilogZ80<TestDecoder> = ZilogZ80::new(0x1000);
         cpu.decoder = TestDecoder::new(vec![Instruction::Nop]);
         cpu.registers.write_word(&Register16::SP, 0x8000);
@@ -3478,6 +3491,7 @@ mod tests {
         (
             cpu.registers.read_word(&Register16::PC),
             cpu.registers.read_word(&Register16::SP),
+            cpu.memptr,
         )
     }
 
@@ -3485,7 +3499,7 @@ mod tests {
     fn test_interrupt_mode_0_runs_rst_38_from_the_idle_bus() {
         assert_eq!(
             interrupt_target(InterruptMode::Mode0, vec![]),
-            (0x0038, 0x7ffe)
+            (0x0038, 0x7ffe, 0x0038)
         );
     }
 
@@ -3493,7 +3507,7 @@ mod tests {
     fn test_interrupt_mode_2_jumps_through_the_vector_table() {
         assert_eq!(
             interrupt_target(InterruptMode::Mode2, vec![0xcd, 0xab]),
-            (0xabcd, 0x7ffe)
+            (0xabcd, 0x7ffe, 0xabcd)
         );
     }
 

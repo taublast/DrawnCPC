@@ -60,9 +60,12 @@ where
         // A port access happens late in its instruction: the machine runs on until then.
         let io_delay = self.cpu.io_delay(&self.memory, self.bus.crtc_late_out());
         let io_early = self.cpu.io_early(&self.memory, self.bus.crtc_late_out());
+        let samples_early = self.cpu.samples_interrupt_early();
         let mut interrupt_line = false;
+        let mut line_before_last = false;
         for _ in 0..io_delay {
             self.master_clock.step(16);
+            line_before_last = interrupt_line;
             interrupt_line = self.bus.step(&mut self.memory, video, audio, self.master_clock.current());
         }
         self.bus.set_io_early(io_early);
@@ -79,16 +82,36 @@ where
         // Master clock runs at 16MHz
         // CPU runs at 4MHz (master clock / 4)
         // cycles represents NOP time units, where 1 NOP = 4 CPU cycles = 16 master clock ticks
-        if interrupt_acknowledged {
-            // The acknowledge drops the Gate Array's request at once.
-            self.bus.acknowledge_interrupt();
-        }
+        // The Gate Array sees the acknowledge (M1 + IORQ) and clears R52's bit 5 at the end of
+        // the acknowledge's 2nd microsecond, after it took an end of HSYNC in it: an R52 at 31 then
+        // reaches 32 first and is cleared to 0. After an instruction that samples INT early the
+        // acknowledge starts a microsecond sooner, within that instruction (Compendium 27.7.1).
+        let mut acknowledge_in = if !interrupt_acknowledged {
+            0
+        } else if samples_early {
+            1
+        } else {
+            2
+        };
 
         for _ in io_delay.min(cycles)..cycles {
             self.master_clock.step(16);
+            line_before_last = interrupt_line;
             interrupt_line =
                 self.bus
                     .step(&mut self.memory, video, audio, self.master_clock.current());
+            if acknowledge_in > 0 {
+                acknowledge_in -= 1;
+                if acknowledge_in == 0 {
+                    self.bus.acknowledge_interrupt();
+                    interrupt_line = false;
+                }
+            }
+        }
+        // An instruction that samples INT early in its last µs misses an INT the Gate Array raised
+        // in that µs on CRTC 0, 1 and 2; an ASIC CRTC ends HSYNC early enough (Compendium 27.7.2).
+        if self.cpu.samples_interrupt_early() && !self.bus.crtc_late_out() {
+            interrupt_line = line_before_last;
         }
         self.cpu.set_interrupt_line(interrupt_line);
 
