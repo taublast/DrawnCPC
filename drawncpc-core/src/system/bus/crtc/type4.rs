@@ -52,12 +52,9 @@ impl Crtc4 {
                     self.parity_c9 = self.core.scan_line_counter & 1 != 0;
                 }
             }
-            // R1 = 0 written on the microsecond of C0 = 0 comes too late here: the line shows its
-            // characters (CRTC Compendium 17.5.2).
-            Some(1) if jit && self.core.horizontal_counter != 0 => {
-                let row_end = self.row_end();
-                self.core.r1_written(row_end);
-            }
+            // No R1.JIT: an R1 written within a character counts from the next one, so R1 = 0
+            // landing on C0 = 0 comes too late, only on C0 = R0 it is in time (CRTC Compendium
+            // 17.5.2).
             // R3l = 0 gives 16 characters (CRTC Compendium 14.6).
             Some(2) if jit => self.core.r2_written(true),
             Some(3) if jit => self.core.r3_written(),

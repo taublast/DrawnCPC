@@ -853,11 +853,11 @@ mod tests {
 
     /// CRTC Compendium 17.5: R1 = 0 written on the microsecond of C0 = 0 turns that line to
     /// border on CRTC 0, 1 and 2; on CRTC 3 and 4 it comes too late there (17.5.2), as it does a
-    /// microsecond later on every type.
+    /// microsecond later on every type. Written on C0 = R0 it is in time for the next line on all.
     #[test]
     fn r1_0_written_on_c0_0_gives_a_border_line() {
         for kind in [0, 1, 2, 4] {
-            for (written_at, border) in [(0, kind != 4), (1, false)] {
+            for (written_at, border) in [(0, kind != 4), (1, false), (63, true)] {
                 let mut c = typed(kind, 38, 0);
                 frame(&mut c, |_| {});
                 // The first line: steps to C0 = written_at, then R1 = 0 lands in that microsecond.
@@ -866,7 +866,8 @@ mod tests {
                 }
                 set(&mut c, 1, 0);
                 let mut shown = 0;
-                for _ in written_at..63 {
+                // Written on C0 = R0, the next line is the one to look at.
+                for _ in written_at..if written_at == 63 { 127 } else { 63 } {
                     c.step(MasterClockTick::default());
                     shown += c.read_display_enabled() as u32;
                 }
