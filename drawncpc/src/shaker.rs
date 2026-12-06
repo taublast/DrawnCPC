@@ -48,6 +48,12 @@ struct Run {
     sync_codes: Vec<u16>,
     /// Module B's R9 base was set for its scripts.
     base_set: bool,
+    /// Microseconds waited past the script for a first screen: the next long waits give them
+    /// back, so the later keys stay where the script put them.
+    waited_extra: f64,
+    /// Screens taken so far, and when the last key was typed.
+    shots: usize,
+    shots_at_key: usize,
     /// The CRTC type `crtc_select` chose.
     crtc: CrtcType,
 }
@@ -83,6 +89,7 @@ impl Run {
         let test = self.test.clone().unwrap_or_else(|| format!("{}?", self.module));
         let name = format!("{test}_{}", (b'A' + self.screen) as char);
         self.screen = self.screen.saturating_add(1);
+        self.shots += 1;
         self.log.push(format!("{name},{code:04X}"));
         if !self.video.frame.is_empty() {
             save_png(&self.out.join(format!("{code:04X}.png")), &self.video.frame);
@@ -205,9 +212,19 @@ impl Run {
                     config.crtc = self.crtc;
                     self.driver = Driver::with_config(config);
                     self.base_set = false;
+                    self.test = None;
+                    self.waited_extra = 0.0;
                 }
                 "wait" => {
-                    self.emulate(rest.parse().unwrap_or(0.0), None);
+                    let mut us: f64 = rest.parse().unwrap_or(0.0);
+                    // Only the long waits between tests give time back; the short ones between
+                    // a test's screens stay whole.
+                    if us >= 1_000_000.0 {
+                        let back = self.waited_extra.min(us / 2.0);
+                        us -= back;
+                        self.waited_extra -= back;
+                    }
+                    self.emulate(us, None);
                 }
                 "wait_ssm0000" => {
                     if !self.emulate(60_000_000.0, Some(0)) {
@@ -230,6 +247,19 @@ impl Run {
                     let text = quoted();
                     // A key typed at Shaker's menu picks a test; spaces go to its next screen.
                     let pick = text.trim();
+                    // The scripts' waits were timed on one machine with Shaker 2.6. A test's length
+                    // depends on where its sync search starts (it slides 1 us a frame), and 2.7
+                    // takes longer on some tests (A4, U): a space typed before the screen it is
+                    // meant to leave skips that screen. Give the test up to 15 s more to show it.
+                    if self.test.is_some() && text == " " && self.shots == self.shots_at_key {
+                        let mut waited = 0.0;
+                        while self.shots == self.shots_at_key && waited < 15_000_000.0 {
+                            self.emulate(20_000.0, None);
+                            waited += 20_000.0;
+                        }
+                        self.waited_extra += waited;
+                        self.log.push(format!("{name}:{}: waited {:.2} s more for the first screen", n + 1, waited / 1e6));
+                    }
                     // Shaker 2.7's module B starts with R9 base 06; its scripts, written for 2.6,
                     // expect 07 (X steps it up) before the first test.
                     if self.module == 'B' && pick == "1" && !std::mem::replace(&mut self.base_set, true) {
@@ -241,6 +271,7 @@ impl Run {
                         self.screen = 0;
                     }
                     self.type_text(&text.replace("SHAKE26", "SHAKE27"));
+                    self.shots_at_key = self.shots;
                 }
                 "disk_insert" => {
                     // The disk sits next to the module folders; scripts made for Shaker 2.6 name its
@@ -331,6 +362,9 @@ fn shaker() {
             shot_name: String::new(),
             sync_codes: Vec::new(),
             base_set: false,
+            waited_extra: 0.0,
+            shots: 0,
+            shots_at_key: 0,
             crtc: CrtcType::Type0,
         };
         let start = std::time::Instant::now();
@@ -361,6 +395,9 @@ fn csl() {
         shot_name: String::new(),
         sync_codes: Vec::new(),
         base_set: false,
+        waited_extra: 0.0,
+        shots: 0,
+        shots_at_key: 0,
         crtc: CrtcType::Type0,
     };
     let name = file.file_stem().unwrap().to_string_lossy().into_owned();
