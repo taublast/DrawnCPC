@@ -41,9 +41,13 @@ pub struct Crtc1 {
     #[serde(default)]
     pointer_from_r12: bool,
     /// An RFD (R5 written from 0 on C0 = R0) makes that C0 = R1 test take the parity: C9 = R9
-    /// counts only when C9's parity is ParityC9, until the frame ends (11.6, 11.6.1).
+    /// counts only when C9's parity is the one ParityC9 had at the RFD, until the frame ends
+    /// (11.6, 11.6.1: the RFD tests R9 with the current parity; an IVM ON/OFF after it changes
+    /// the parity of the next frames, not of the test).
     #[serde(default)]
     rfd_parity: bool,
+    #[serde(default)]
+    rfd_parity_c9: bool,
     /// VMA' and the R12 / R13 reload state before this character's C0 = R1 compare, for an R1
     /// write on C0 = R1 that cancels it (CRTC Compendium 17.4.3).
     #[serde(default)]
@@ -65,6 +69,7 @@ impl Crtc1 {
             // last line it ends the R12 / R13 reloads instead.
             Some(5) if r5_was == 0 && value != 0 && self.core.horizontal_counter == self.register(Register::HorizontalTotal) => {
                 self.rfd_parity = true;
+                self.rfd_parity_c9 = self.parity_c9;
                 self.pointer_from_r12 = !self.row_end();
             }
             Some(8) if self.ivm() != ivm_was => self.ivm_switched(),
@@ -92,9 +97,9 @@ impl Crtc1 {
     }
 
     /// C0 = R1's test that copies VMA to VMA': the row's last line, and after an RFD only when
-    /// C9's parity is ParityC9 (CRTC Compendium 11.6.1).
+    /// C9's parity is ParityC9 as the RFD found it (CRTC Compendium 11.6.1).
     fn vma_test(&self) -> bool {
-        self.row_end() && (!self.rfd_parity || self.ivm() || (self.core.scan_line_counter & 1 != 0) == self.parity_c9)
+        self.row_end() && (!self.rfd_parity || self.ivm() || (self.core.scan_line_counter & 1 != 0) == self.rfd_parity_c9)
     }
 
     /// Interlace video mode: R8 = 3.
@@ -458,6 +463,28 @@ mod tests {
             step_to(&mut c, 2, 0, 0);
             assert_eq!(c.core.address, row2, "row 2, odd {odd}");
         }
+    }
+
+    /// CRTC Compendium 11.6.2: an IVM ON/OFF after the RFD sets the even parity for the next
+    /// frame; the RFD's own test keeps the odd parity it found, so the rows do not repeat.
+    #[test]
+    fn an_ivm_on_off_after_the_rfd_keeps_its_parity() {
+        let mut c = chip(7);
+        set(&mut c, 12, 0x30);
+        set(&mut c, 13, 0);
+        step_to(&mut c, 0, 0, 0);
+        c.parity_c9 = true;
+        step_to(&mut c, 0, 2, 63);
+        set(&mut c, 5, 1);
+        set(&mut c, 5, 0);
+        step_to(&mut c, 0, 4, 10);
+        set(&mut c, 8, 3);
+        set(&mut c, 8, 0);
+        assert!(!c.parity_c9, "IVM ON/OFF on an even C9 sets the even parity");
+        step_to(&mut c, 1, 0, 0);
+        assert_eq!(c.core.address, 0x3000 + 40, "row 1");
+        step_to(&mut c, 2, 0, 0);
+        assert_eq!(c.core.address, 0x3000 + 80, "row 2");
     }
 
     /// CRTC Compendium 21.3.3: status bit 5 turns 1 for the line where C4 = R6, 0 for C4 = C9 =
