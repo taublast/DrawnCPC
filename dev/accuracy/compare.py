@@ -3,7 +3,8 @@
 AMSpiriT-lite's captures are lossy WebP (colour at half resolution, which smears 1-line stripes), so
 DrawnCPC's capture goes through the same compression first. Both are then mapped to the CPC's 27
 colours (nearest, three levels a channel), aligned by the shift that matches most pixels (the two
-emulators frame the border differently), and scored: the share of pixels of the same colour.
+emulators frame the border differently), and scored: the share of pixels whose channels are all
+within TOLERANCE of the reference's.
 Writes scores.csv (scores-crtcN.csv for another type) and prints the summary.
 python compare.py <shaker folder> [captures folder, default <shaker folder>/out] [CRTC type, default 0]"""
 import csv, io, json, os, sys
@@ -16,13 +17,22 @@ crtc = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 LEVELS = np.array([0, 128, 255])
 
 
-def cpc(path, webp=False):
+# Two pixels are the same colour when every channel is within this of the other's: the CPC's levels
+# are 128 apart, and WebP moves a 1-line stripe's colour up to about half a level.
+TOLERANCE = 60
+
+
+def rgb(path, webp=False):
     img = Image.open(path).convert('RGB')
     if webp:
         buf = io.BytesIO()
         img.save(buf, 'WEBP', quality=90)
         img = Image.open(io.BytesIO(buf.getvalue())).convert('RGB')
-    a = np.asarray(img, dtype=np.int16)
+    return np.asarray(img, dtype=np.int16)
+
+
+def cpc(path, webp=False):
+    a = rgb(path, webp)
     idx = np.abs(a[..., None] - LEVELS).argmin(-1)  # per channel: 0, 1, 2
     return idx[..., 0] * 9 + idx[..., 1] * 3 + idx[..., 2]
 
@@ -56,7 +66,15 @@ def score(ours, ref):
             m = (a[ya:ya + hh, xa:xa + ww] == b[yb:yb + hh, xb:xb + ww]).mean()
             if m > best[0]:
                 best = (m, y, x)
-    return best
+    # Score at that shift with a tolerance: nearest-colour mapping flips a smeared stripe that sits
+    # near the middle between two levels, in one picture and not in the other.
+    _, y, x = best
+    a, b = rgb(ours, webp=True), rgb(ref)
+    ya, yb = max(0, y), max(0, -y)
+    xa, xb = max(0, x), max(0, -x)
+    hh, ww = min(a.shape[0] - ya, b.shape[0] - yb), min(a.shape[1] - xa, b.shape[1] - xb)
+    same = (np.abs(a[ya:ya + hh, xa:xa + ww] - b[yb:yb + hh, xb:xb + ww]).max(-1) < TOLERANCE).mean()
+    return same, y, x
 
 
 tests = json.load(open(os.path.join(root, 'portal', 'tests.json'), encoding='utf-8'))
