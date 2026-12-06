@@ -909,6 +909,116 @@ mod tests {
     }
 
     #[test]
+    fn r8_going_to_3_on_each_line_of_a_row_counts_as_the_compendium_tables_show() {
+        // Compendium 19.8.1, tables p222-224: R9 = 6, R8 = 3 written on C9 = k of C4 = 0, on an
+        // even and on an odd frame. C9 as shown from line 1 of C4 = 0 to the end of C4 = 1.
+        fn expected(k: u8, odd: bool) -> Vec<u8> {
+            let p = odd as u8;
+            let mut shown: Vec<u8> = (1..=k).collect();
+            // The line R8 goes to 3 compares C9 with "R9 or ParityFrame".
+            if k != (6 | p) {
+                let mut c9 = k + 1;
+                loop {
+                    let s = ((c9 << 1) | p) & 0x1f;
+                    shown.push(s);
+                    if s == 6 | p {
+                        break;
+                    }
+                    c9 += 1;
+                }
+            }
+            shown.extend([0, 2, 4, 6].map(|s| s | p));
+            shown
+        }
+        for k in 0..=6u8 {
+            let mut c = crtc(10, 0);
+            set(&mut c, 9, 6);
+            // R6 = 1 is reached on every frame: the parity alternates.
+            set(&mut c, 6, 1);
+            frame(&mut c, |_| {});
+            frame(&mut c, |_| {});
+            let (even, odd) = (expected(k, false), expected(k, true));
+            let mut got = Vec::new();
+            for _ in 0..2 {
+                // R8 = 3 on C9 = k of C4 = 0, back to 0 on C4 = 2 once C9 counts plainly again.
+                let (mut on, mut off) = (false, false);
+                let mut at = |c: &mut Any| {
+                    let core = c.core();
+                    let (row, line, h) =
+                        (core.character_row_counter, core.scan_line_counter, core.horizontal_counter);
+                    if !on && row == 0 && line == k && h == 10 {
+                        set(c, 8, 3);
+                        on = true;
+                    } else if on && !off && row == 2 && h == 10 {
+                        set(c, 8, 0);
+                        off = true;
+                    }
+                };
+                let seen = lines(&mut c, even.len().max(odd.len()), &mut at);
+                got.push(seen.iter().map(|l| l.2).collect::<Vec<u8>>());
+                frame(&mut c, &mut at);
+            }
+            let matches = |seen: &[u8], want: &[u8]| seen.starts_with(want);
+            assert!(
+                (matches(&got[0], &even) && matches(&got[1], &odd))
+                    || (matches(&got[0], &odd) && matches(&got[1], &even)),
+                "R8 = 3 on C9 = {k}: got {got:?}, want {even:?} and {odd:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn r8_going_back_to_0_counts_as_the_compendium_tables_show() {
+        // Compendium 19.8.1, tables p224-225: R9 = 6, interlace video mode, R8 = 0 written on
+        // C9 = j of C4 = 1, on an even and on an odd frame. C9 as shown from C4 = 1, C9 = 0.
+        fn expected(j: u8, odd: bool) -> Vec<u8> {
+            let p = odd as u8;
+            let mut shown: Vec<u8> = (0..=j).map(|i| (i << 1) | p).collect();
+            // That line compares C9.VMA with R9 alone.
+            if (j << 1) | p != 6 {
+                shown.extend(j + 1..=6);
+            }
+            shown.extend(0..8);
+            shown.truncate(8);
+            shown
+        }
+        for j in 0..=3u8 {
+            let mut c = crtc(10, 0);
+            set(&mut c, 9, 6);
+            set(&mut c, 6, 1);
+            set(&mut c, 8, 3);
+            frame(&mut c, |_| {});
+            frame(&mut c, |_| {});
+            let mut got = Vec::new();
+            for _ in 0..2 {
+                // R8 = 0 on C9 = j of C4 = 1, back to 3 on C4 = 3.
+                let (mut off, mut on) = (false, false);
+                let mut at = |c: &mut Any| {
+                    let core = c.core();
+                    let (row, line, h) =
+                        (core.character_row_counter, core.scan_line_counter, core.horizontal_counter);
+                    if !off && row == 1 && line == j && h == 10 {
+                        set(c, 8, 0);
+                        off = true;
+                    } else if off && !on && row == 3 && h == 10 {
+                        set(c, 8, 3);
+                        on = true;
+                    }
+                };
+                let seen = lines(&mut c, 40, &mut at);
+                let from = seen.iter().position(|l| l.0 == 1 && l.1 == 0).unwrap();
+                got.push(seen[from..from + 8].iter().map(|l| l.2).collect::<Vec<u8>>());
+                frame(&mut c, &mut at);
+            }
+            let (even, odd) = (expected(j, false), expected(j, true));
+            assert!(
+                (got[0] == even && got[1] == odd) || (got[0] == odd && got[1] == even),
+                "R8 = 0 on C9 = {j}: got {got:?}, want {even:?} and {odd:?}"
+            );
+        }
+    }
+
+    #[test]
     fn interlace_video_mode_with_r9_odd_alternates_row_parity() {
         // R9 = 7 on an even frame: 5 even lines on row 0, 4 odd lines on row 1.
         let mut c = crtc(4, 0);
