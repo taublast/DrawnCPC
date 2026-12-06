@@ -67,6 +67,12 @@ pub trait CrtController: Default {
         false
     }
 
+    /// The Gate Array saw the HSYNC end and start again on this character (CRTC 1 when C3l
+    /// overflows, CRTC Compendium 15.3.4): it starts its HSYNC count over.
+    fn read_hsync_restart(&self) -> bool {
+        false
+    }
+
     /// The HSYNC as the Gate Array takes it: its black zone, the monitor's C-HSYNC, the mode
     /// change and the interrupt at its end.
     fn read_ga_hsync(&self) -> bool {
@@ -223,6 +229,9 @@ pub struct Core {
     half_border: bool,
     /// The last HSYNC was cut by an R3 write.
     hsync_cut: bool,
+    /// This character C3l met R3l on C0 = R2: the HSYNC goes on, C3l overflows (15.3.2).
+    #[serde(default)]
+    hsync_overflowed: bool,
     /// The HSYNC of the previous character, the one CRTC 3 and 4 end their interrupts on.
     hsync_previous: bool,
     /// A register write waiting for the next character's compares (`write_byte_early`).
@@ -358,6 +367,25 @@ impl Core {
             let r3l = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f;
             if self.horizontal_sync_width_counter == r3l || (stops_at_0 && r3l == 0) {
                 self.hsync = false;
+            }
+        }
+    }
+
+    /// CRTC 1, 2, 3, 4: C0 = R2 on the character where C3l reaches R3l does not end the HSYNC: C3l
+    /// counts on through 15 and 0 until it meets R3l again (CRTC Compendium 15.3.2, 15.3.4, 15.3.5).
+    fn count_hsync_through_r2(&mut self, stops_at_0: bool) {
+        self.hsync_overflowed = false;
+        if self.hsync {
+            self.horizontal_sync_width_counter = (self.horizontal_sync_width_counter + 1) & 0x0f;
+            let r3l = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f;
+            if stops_at_0 && r3l == 0 {
+                self.hsync = false;
+            } else if self.horizontal_sync_width_counter == r3l {
+                if self.horizontal_counter == self.register(Register::HorizontalSyncPosition) {
+                    self.hsync_overflowed = true;
+                } else {
+                    self.hsync = false;
+                }
             }
         }
     }
@@ -581,6 +609,10 @@ impl CrtController for AnyCrtController {
         each!(self, chip => chip.read_hsync_cut())
     }
 
+    fn read_hsync_restart(&self) -> bool {
+        each!(self, chip => chip.read_hsync_restart())
+    }
+
     fn read_ga_hsync(&self) -> bool {
         each!(self, chip => chip.read_ga_hsync())
     }
@@ -751,6 +783,27 @@ mod tests {
             hsync += c.read_horizontal_sync() as u32;
         }
         assert_eq!(hsync, 10);
+    }
+
+    /// CRTC Compendium 15.3.4, 15.3.5: on CRTC 1, 2, 3 and 4 C0 = R2 where C3l reaches R3l keeps the
+    /// HSYNC on: C3l overflows through 15 and 0 back to R3l (R2 = 11, R3l = 10, R2 = 21: C0 = 11 to 36).
+    #[test]
+    fn crtc_1_2_and_4_hsync_overflows_where_c0_meets_r2_again() {
+        for t in [1, 2, 4] {
+            let mut c = typed(t, 38, 0);
+            set(&mut c, 2, 11);
+            set(&mut c, 3, 0x8a);
+            frame(&mut c, |_| {});
+            let mut hsync = 0;
+            for _ in 0..64 {
+                c.step(MasterClockTick::default());
+                if c.core().horizontal_counter == 13 {
+                    set(&mut c, 2, 21);
+                }
+                hsync += c.read_horizontal_sync() as u32;
+            }
+            assert_eq!(hsync, 26, "CRTC {t}");
+        }
     }
 
     /// CRTC Compendium 19.2.3: a skew of 1 or 2 shows characters from C0 = skew to R1 + skew - 1.

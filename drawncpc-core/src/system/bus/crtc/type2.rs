@@ -224,7 +224,7 @@ impl CrtController for Crtc2 {
             self.line_start(hsync_over_line_end);
         }
         land_early_write!(self);
-        self.core.count_hsync(false);
+        self.core.count_hsync_through_r2(false);
         self.at_character();
         let (display, address) = (self.read_display_enabled(), self.read_address());
         self.core.end_step(was, display, address);

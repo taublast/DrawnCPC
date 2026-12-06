@@ -177,6 +177,12 @@ impl Amstrad40007 {
                 self.hsync_us = 0;
                 self.c_hsync_sent = false;
                 self.since_hsync = 0;
+            } else if crtc.read_hsync_restart() {
+                // The HSYNC ended and started again within the character: the second C-HSYNC
+                // runs from the restart's 2nd µs (CRTC Compendium 15.3.4).
+                self.hsync_us = 1;
+                self.c_hsync_sent = false;
+                self.since_hsync = 1;
             }
             self.hsync_us = self.hsync_us.saturating_add(1);
         }

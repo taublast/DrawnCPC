@@ -305,6 +305,12 @@ impl Crtc1 {
 impl CrtController for Crtc1 {
     chip_ports!();
 
+    /// C3l overflowing on C0 = R2 ends the HSYNC for an instant and starts it again: the Gate
+    /// Array starts its HSYNC count over and sends the monitor a second HSYNC (Compendium 15.3.4).
+    fn read_hsync_restart(&self) -> bool {
+        self.core.hsync_overflowed
+    }
+
     /// Port 2: the status register, bit 5 R6's border condition; port 3: the registers.
     fn read_byte(&mut self, port: u16) -> u8 {
         match (port >> 8) & 0x03 {
@@ -338,7 +344,7 @@ impl CrtController for Crtc1 {
             }
         }
         land_early_write!(self);
-        self.core.count_hsync(true);
+        self.core.count_hsync_through_r2(true);
         self.at_character();
         let (display, address) = (self.read_display_enabled(), self.read_address());
         self.core.end_step(was, display, address);
