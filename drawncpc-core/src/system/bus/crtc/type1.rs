@@ -44,6 +44,10 @@ pub struct Crtc1 {
     /// counts only when C9's parity is ParityC9, until the frame ends (11.6, 11.6.1).
     #[serde(default)]
     rfd_parity: bool,
+    /// VMA' and the R12 / R13 reload state before this character's C0 = R1 compare, for an R1
+    /// write on C0 = R1 that cancels it (CRTC Compendium 17.4.3).
+    #[serde(default)]
+    before_r1: (u16, bool),
 }
 
 impl Crtc1 {
@@ -54,6 +58,7 @@ impl Crtc1 {
     /// `jit`: the write lands within the character, after its compares (R1, R2 and R3.JIT).
     fn write_register_at(&mut self, value: u8, jit: bool) {
         let ivm_was = self.ivm();
+        let r1_was = self.register(Register::HorizontalDisplayed);
         let r5_was = self.register(Register::VerticalTotalAdjust);
         match self.core.store_register(value) {
             // RFD: R5 going from 0 to another value on C0 = R0 (CRTC Compendium 11.6). On the row's
@@ -63,6 +68,15 @@ impl Crtc1 {
                 self.pointer_from_r12 = !self.row_end();
             }
             Some(8) if self.ivm() != ivm_was => self.ivm_switched(),
+            // CRTC 1 takes an R1 written on C0 = R1 in time: when C0 no longer equals R1 the
+            // compare this character made never happened (CRTC Compendium 17.4.3).
+            Some(1) if jit && self.core.horizontal_counter == r1_was && value != r1_was => {
+                let core = &mut self.core;
+                core.horizontal_display = true;
+                core.r1_reached = false;
+                core.display_history[0] = !core.vertical_border && core.register(Register::VerticalDisplayed) != 0;
+                (core.display_start_address, self.pointer_from_r12) = self.before_r1;
+            }
             Some(1) if jit => {
                 let vma_test = self.vma_test();
                 let fires = self.core.horizontal_display && self.core.horizontal_counter == self.register(Register::HorizontalDisplayed);
@@ -264,6 +278,7 @@ impl Crtc1 {
             }
         }
         let vma_test = self.vma_test();
+        self.before_r1 = (self.core.display_start_address, self.pointer_from_r12);
         if self.core.horizontal_counter == self.register(Register::HorizontalDisplayed) {
             self.pointer_from_r12 &= !vma_test;
         } else if vma_test && self.core.last_without_r1() {
@@ -401,6 +416,25 @@ mod tests {
                 }
             }
             assert_eq!(seen[..8], want, "R9 = {r9}, odd frame: {odd}");
+        }
+    }
+
+    /// CRTC Compendium 17.4.3: an R1 written on C0 = R1 counts for that character's compare, so
+    /// R1 moved away on the row's last line leaves VMA' as it was and the next row repeats it.
+    #[test]
+    fn r1_moved_on_c0_r1_cancels_that_compare() {
+        for (write, row3) in [(false, 0x3000 + 120), (true, 0x3000 + 80)] {
+            let mut c = chip(7);
+            set(&mut c, 12, 0x30);
+            set(&mut c, 13, 0);
+            step_to(&mut c, 0, 0, 0);
+            step_to(&mut c, 2, 7, 40);
+            if write {
+                set(&mut c, 1, 70);
+                assert!(c.read_display_enabled(), "the character stays displayed");
+            }
+            step_to(&mut c, 3, 0, 0);
+            assert_eq!(c.core.address, row3, "R1 written: {write}");
         }
     }
 
