@@ -67,6 +67,8 @@ pub struct Crtc0 {
     display: bool,
     /// DISPEN and the half border the previous character ended with.
     previous_display: (bool, bool),
+    /// The HSYNC the previous character ended with.
+    previous_hsync: bool,
     /// The HSYNC ended on its count in this character: C0 = R2 here starts no new one.
     hsync_ended: bool,
 }
@@ -528,6 +530,7 @@ impl CrtController for Crtc0 {
         // An R1 or R8 write within a character changes its DISPEN at once (CRTC Compendium 17.5,
         // 19.2.1, 19.2.5.2): the Gate Array takes the state the character ended with.
         self.previous_display = (self.read_display_enabled(), self.core.half_border);
+        self.previous_hsync = self.read_ga_hsync();
         let was = self.core.begin_step(master_clock);
         if self.core.next_character() {
             self.line_start();
@@ -547,6 +550,10 @@ impl CrtController for Crtc0 {
 
     fn read_previous_display(&self) -> Option<(bool, bool)> {
         Some(self.previous_display)
+    }
+
+    fn read_previous_ga_hsync(&self) -> Option<bool> {
+        Some(self.previous_hsync)
     }
 
     /// BORDER ON (R8 skew 3) turns DISPEN off at once (CRTC Compendium 19.2.1).

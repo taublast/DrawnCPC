@@ -143,6 +143,21 @@ impl Amstrad40007 {
         }
     }
 
+    /// An HSYNC an R2 write started within the CRTC's last character (R2.JIT) began in that
+    /// microsecond, after the Gate Array sampled it: the Gate Array counts that microsecond as the
+    /// HSYNC's first (C-HSYNC, mode change, R52) and blacks it from a quarter µs in, 4 pixels after
+    /// where an HSYNC started on its compare blacks it (CRTC Compendium 9.3.4.1, 16.2.3).
+    fn take_late_hsync(&mut self, crtc: &impl crtc::CrtController) {
+        if self.hsync_active || crtc.read_previous_ga_hsync() != Some(true) {
+            return;
+        }
+        self.hsync_active = true;
+        self.hsync_us = 1;
+        self.since_hsync = 1;
+        self.c_hsync_sent = false;
+        self.black_history[2] = true;
+    }
+
     /// Counts the HSYNC's microseconds; when its C-HSYNC ends (the HSYNC ends, or 6 µs in), the
     /// monitor locks to it: the pulse runs from the 3rd µs to that end, none when the HSYNC is
     /// 2 µs or shorter.
@@ -392,6 +407,7 @@ impl GateArray for Amstrad40007 {
     ) -> bool {
         self.master_clock = master_clock;
 
+        self.take_late_hsync(crtc);
         if self.update_interrupt_counter(crtc) {
             self.interrupt_pending = true;
         }
@@ -587,5 +603,43 @@ mod tests {
             assert_eq!(mode_after_hsync(after), 2, "written {after} µs into the HSYNC");
         }
         assert_eq!(mode_after_hsync(7), 1, "written 7 µs into the HSYNC");
+    }
+
+    #[test]
+    fn an_hsync_started_by_r2_jit_counts_from_its_first_microsecond() {
+        // CRTC Compendium 9.3.1, 9.3.4.1, 16.2.3: R2 written on C0 = R2 starts the HSYNC a quarter
+        // µs late, in that microsecond; a 2 µs HSYNC started so still changes the mode.
+        let mut crtc = AnyCrtController::default();
+        for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 2), (4, 38), (6, 25), (7, 30), (9, 7)] {
+            crtc.write_byte(0xbc00, register);
+            crtc.write_byte(0xbd00, value);
+        }
+        let mut gate_array = Amstrad40007 { current_screen_mode: 1, ..Default::default() };
+        let mut memory = Ram::new(0x10000);
+        let mut screen = Screen::default();
+        // The HSYNC on R2 = 46 (C0 = 46) comes first; R2 = 9 is written on the next line's C0 = 9.
+        let mut first = None;
+        for step in 0..64 * 2 {
+            crtc.step(MasterClockTick::default());
+            gate_array.step(&crtc, &mut memory, &mut screen, &mut NullVideo, MasterClockTick::default());
+            if first.is_none() && crtc.read_ga_hsync() {
+                first = Some(step);
+            }
+            let Some(at) = first else { continue };
+            if step == at + 5 {
+                gate_array.write_byte(&mut memory, 0x7f00, 0x8c | 2);
+            }
+            if step == at + 27 {
+                assert!(!crtc.read_ga_hsync());
+                crtc.write_byte(0xbc00, 2);
+                crtc.write_byte(0xbd00, 9);
+                assert!(crtc.read_ga_hsync(), "R2 written on C0 = R2 starts the HSYNC");
+            }
+            if step == at + 30 {
+                assert_eq!(gate_array.current_screen_mode, 2);
+                return;
+            }
+        }
+        unreachable!("no line");
     }
 }

@@ -54,6 +54,13 @@ pub trait CrtController: Default {
         None
     }
 
+    /// The Gate Array's HSYNC (`read_ga_hsync`) the previous character ended with, after the
+    /// writes that landed within it (an R2 write on C0 = R2 starts one, R2.JIT); None on the chips
+    /// where such a write never changes that character.
+    fn read_previous_ga_hsync(&self) -> Option<bool> {
+        None
+    }
+
     /// The HSYNC just ended was cut by an R3 write (R3.JIT): it ends a quarter µs later than one
     /// that ends on its count.
     fn read_hsync_cut(&self) -> bool {
@@ -558,6 +565,10 @@ impl CrtController for AnyCrtController {
 
     fn read_previous_display(&self) -> Option<(bool, bool)> {
         each!(self, chip => chip.read_previous_display())
+    }
+
+    fn read_previous_ga_hsync(&self) -> Option<bool> {
+        each!(self, chip => chip.read_previous_ga_hsync())
     }
 
     fn read_hsync_cut(&self) -> bool {
