@@ -97,7 +97,7 @@ impl Crtc0 {
             }
             // R3l = 0 gives no HSYNC (CRTC Compendium 14.6).
             Some(2) if jit && !self.hsync_ended => self.core.r2_written(false),
-            Some(3) if jit => self.core.r3_written(),
+            Some(3) if jit => self.core.r3_written(false),
             // CRTC 0 decides at the end of C0 = 2 whether the line is the frame's last: an R4 written
             // in that character still counts, and C4 then counts on (CRTC Compendium 13.2.1).
             Some(4) if jit && self.last_line_at_2 && !self.last_line() => {

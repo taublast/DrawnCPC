@@ -90,7 +90,7 @@ impl Crtc1 {
             }
             // R3l = 0 gives no HSYNC (CRTC Compendium 14.6).
             Some(2) if jit => self.core.r2_written(false),
-            Some(3) if jit => self.core.r3_written(),
+            Some(3) if jit => self.core.r3_written(false),
             Some(7) => self.r7_written(),
             _ => {}
         }

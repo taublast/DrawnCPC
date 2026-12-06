@@ -66,7 +66,7 @@ impl Crtc4 {
             // 17.5.2).
             // R3l = 0 gives 16 characters (CRTC Compendium 14.6).
             Some(2) if jit => self.core.r2_written(true),
-            Some(3) if jit => self.core.r3_written(),
+            Some(3) if jit => self.core.r3_written(true),
             _ => {}
         }
     }

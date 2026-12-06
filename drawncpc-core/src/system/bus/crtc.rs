@@ -232,6 +232,10 @@ pub struct Core {
     /// This character C3l met R3l on C0 = R2: the HSYNC goes on, C3l overflows (15.3.2).
     #[serde(default)]
     hsync_overflowed: bool,
+    /// R2 was written during this HSYNC: only then does C0 = R2 where C3l meets R3l keep it on
+    /// (15.3 is about R2 updated during HSYNC; with R2 unchanged, R0 = 1 and R2 = 0 the HSYNC ends).
+    #[serde(default)]
+    r2_written_in_hsync: bool,
     /// The HSYNC of the previous character, the one CRTC 3 and 4 end their interrupts on.
     hsync_previous: bool,
     /// A register write waiting for the next character's compares (`write_byte_early`).
@@ -272,6 +276,9 @@ impl Core {
         };
         let was = self.registers[register];
         self.registers[register] = value;
+        if register == 2 && self.hsync {
+            self.r2_written_in_hsync = true;
+        }
         self.emit(CrtcDebugEvent::RegisterWritten {
             register: Register::try_from(register).unwrap_or(Register::Unused),
             is: value,
@@ -297,10 +304,11 @@ impl Core {
         }
     }
 
-    /// R3.JIT: R3l written with the HSYNC's count ends it here.
-    fn r3_written(&mut self) {
+    /// R3.JIT: R3l written with the HSYNC's count ends it here; on the chips where R3l = 0 gives
+    /// 16 characters, 0 written on the HSYNC's first character does not (real CRTC 2: Shaker BI).
+    fn r3_written(&mut self, zero_width_gives_16: bool) {
         let r3l = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f;
-        if self.hsync && self.horizontal_sync_width_counter == r3l {
+        if self.hsync && self.horizontal_sync_width_counter == r3l && !(zero_width_gives_16 && r3l == 0) {
             self.hsync = false;
             self.hsync_cut = true;
         }
@@ -311,7 +319,7 @@ impl Core {
     fn start_hsync(&mut self, zero_width_gives_16: bool) {
         self.horizontal_sync_width_counter = 0;
         self.hsync = self.register(Register::HorizontalAndVerticalSyncWidths) & 0x0f != 0 || zero_width_gives_16;
-        self.hsync_cut = false;
+        self.hsync_cut = false;        self.r2_written_in_hsync = false;
     }
 
     /// DISPEN off from C0 = R1; `row_end`: the row's last line saves its pointer there.
@@ -381,7 +389,7 @@ impl Core {
             if stops_at_0 && r3l == 0 {
                 self.hsync = false;
             } else if self.horizontal_sync_width_counter == r3l {
-                if self.horizontal_counter == self.register(Register::HorizontalSyncPosition) {
+                if self.r2_written_in_hsync && self.horizontal_counter == self.register(Register::HorizontalSyncPosition) {
                     self.hsync_overflowed = true;
                 } else {
                     self.hsync = false;
@@ -806,6 +814,47 @@ mod tests {
         }
     }
 
+    /// R3l = 0 written on the HSYNC's first character: 16 characters on CRTC 2 (real CRTC 2,
+    /// Shaker BI: R2 = R3l = 14, R3 = 0 on C0 = 14), none on CRTC 0 and 1.
+    #[test]
+    fn r3_0_written_on_the_hsync_start() {
+        for (t, width) in [(0, 0), (1, 0), (2, 16)] {
+            let mut c = typed(t, 38, 0);
+            set(&mut c, 2, 14);
+            set(&mut c, 3, 0x8e);
+            frame(&mut c, |_| {});
+            let mut hsync = 0;
+            for _ in 0..64 {
+                c.step(MasterClockTick::default());
+                if c.core().horizontal_counter == 14 {
+                    set(&mut c, 3, 0x80);
+                }
+                hsync += c.read_horizontal_sync() as u32;
+            }
+            assert_eq!(hsync <= 1, width == 0, "CRTC {t}: {hsync}");
+            if width > 0 {
+                assert_eq!(hsync, width, "CRTC {t}");
+            }
+        }
+    }
+
+    /// With R2 unchanged (R0 = 1, R2 = 0, R3l = 6: C0 = R2 every other character), the HSYNC
+    /// still ends where C3l meets R3l and starts again: no overflow (real CRTC 1, Shaker DH).
+    #[test]
+    fn crtc_1_hsync_with_r2_unchanged_does_not_overflow() {
+        let mut c = typed(1, 38, 0);
+        set(&mut c, 2, 0);
+        set(&mut c, 3, 0x86);
+        set(&mut c, 0, 1);
+        let mut restarts = 0;
+        for _ in 0..64 {
+            c.step(MasterClockTick::default());
+            restarts += c.read_hsync_restart() as u32;
+            assert_eq!(c.core().horizontal_sync_width_counter < 7, true);
+        }
+        assert_eq!(restarts, 0);
+    }
+
     /// CRTC Compendium 19.2.3: a skew of 1 or 2 shows characters from C0 = skew to R1 + skew - 1.
     #[test]
     fn crtc_0_skew_moves_the_characters_right() {
@@ -981,6 +1030,96 @@ mod tests {
             }
             c.step(MasterClockTick::default());
             assert_eq!(c.read_previous_display(), Some((!write, false)), "R1 written: {write}");
+        }
+    }
+
+    /// CRTC Compendium 20.3.3: CRTC 2 takes R12 / R13 for the next frame at C0 = R1 of the last
+    /// line, an OUT on that character included; written after it (C0 = 41, R1 = 40), they wait a frame.
+    #[test]
+    fn crtc_2_r12_written_after_r1_on_the_last_line_waits_a_frame() {
+        for (c0, now) in [(41, false), (40, true)] {
+            let mut c = typed(2, 1, 0);
+            frame(&mut c, |_| {});
+            let mut written = false;
+            frame(&mut c, |c| {
+                let core = c.core();
+                if !written && core.character_row_counter == 1 && core.scan_line_counter == 7 && core.horizontal_counter == c0 {
+                    set(c, 12, 0x10);
+                    written = true;
+                }
+            });
+            assert!(written);
+            let start = |c: &mut Any| {
+                c.step(MasterClockTick::default());
+                c.core().address
+            };
+            assert_eq!(start(&mut c), if now { 0x1001 } else { 1 }, "written on C0 = {c0}");
+            frame(&mut c, |_| {});
+            assert_eq!(start(&mut c), 0x1001);
+        }
+    }
+
+    /// CRTC Compendium 18.3.2: on CRTC 2's first line R6 = 0 gives half characters of border and
+    /// holds at C0 = R1; with R1 > R0 and R6 back to 8, the next lines are shown.
+    #[test]
+    fn crtc_2_r6_0_on_the_first_line_can_be_cancelled() {
+        let mut c = typed(2, 38, 0);
+        set(&mut c, 6, 0);
+        frame(&mut c, |_| {});
+        c.step(MasterClockTick::default());
+        assert!(c.read_display_enabled() && c.read_half_border());
+        frame(&mut c, |_| {});
+        for _ in 0..64 {
+            c.step(MasterClockTick::default());
+        }
+        assert!(c.core().vertical_border, "R6 = 0 at C0 = R1 holds");
+
+        let mut c = typed(2, 38, 0);
+        set(&mut c, 6, 0);
+        set(&mut c, 1, 70);
+        frame(&mut c, |_| {});
+        for _ in 0..10 {
+            c.step(MasterClockTick::default());
+        }
+        set(&mut c, 6, 8);
+        for _ in 0..64 {
+            c.step(MasterClockTick::default());
+        }
+        assert!(!c.core().vertical_border && c.read_display_enabled() && !c.read_half_border());
+    }
+
+    /// CRTC Compendium 20.3.3: with adjust lines the frame's last line is the last of them: the
+    /// adjust lines go on from the rows before (R4 = 1: 2 rows of 40), the next frame from R12 / R13.
+    #[test]
+    fn crtc_2_adjust_lines_go_on_from_the_rows_before() {
+        let mut c = typed(2, 1, 8);
+        frame(&mut c, |_| {});
+        let mut seen = Vec::new();
+        while seen.len() < 25 {
+            c.step(MasterClockTick::default());
+            if c.core().horizontal_counter == 1 {
+                seen.push(c.core().address);
+            }
+        }
+        assert_eq!(seen[0], 1);
+        assert_eq!(seen[16], 81, "first adjust line");
+        assert_eq!(seen[24], 1, "next frame");
+    }
+
+    /// CRTC 2 skips the C0 = 0 test that ends the border during an HSYNC (Compendium 15.5.2), but
+    /// not on the HSYNC's last character (real CRTC 2: R2 = 59, R3 = 6 still shows the lines).
+    #[test]
+    fn crtc_2_hsync_over_c0_0_keeps_the_border_unless_it_ends_there() {
+        for (r2, r3, shown) in [(59, 6, true), (59, 7, false), (58, 6, true)] {
+            let mut c = typed(2, 38, 0);
+            set(&mut c, 2, r2);
+            set(&mut c, 3, r3);
+            frame(&mut c, |_| {});
+            for _ in 0..64 * 3 {
+                c.step(MasterClockTick::default());
+            }
+            assert_eq!(c.core().horizontal_counter, 0);
+            assert_eq!(c.core().horizontal_display, shown, "R2 = {r2}, R3 = {r3}");
         }
     }
 
@@ -1208,6 +1347,47 @@ mod tests {
         }
         assert!(frames.contains(&41) && frames.contains(&40), "{frames:?}");
         assert_ne!(frames[2], frames[3]);
+    }
+
+    /// CRTC Compendium 19.6.3: CRTC 2 adds one line at the end of the frame whose ParityR6 is odd.
+    #[test]
+    fn crtc_2_interlace_adds_a_line_to_every_other_frame() {
+        let mut c = typed(2, 4, 0);
+        set(&mut c, 6, 2);
+        set(&mut c, 8, 1);
+        let frames: Vec<u32> = (0..4).map(|_| frame(&mut c, |_| {})).collect();
+        assert!(frames.contains(&41) && frames.contains(&40), "{frames:?}");
+        assert_ne!(frames[2], frames[3]);
+    }
+
+    /// CRTC Compendium 19.8.3: in interlace video mode with R9 = 7, CRTC 2 keeps C9 counting 0 to 7
+    /// but shows C9.IVM × 2 + parity, and the pointer steps every 4 lines.
+    #[test]
+    fn crtc_2_video_mode_shows_every_other_line_and_steps_the_pointer_every_4() {
+        let mut c = typed(2, 4, 0);
+        set(&mut c, 6, 2);
+        set(&mut c, 8, 3);
+        for _ in 0..3 {
+            frame(&mut c, |_| {});
+        }
+        let mut seen = Vec::new();
+        let mut c9 = Vec::new();
+        while seen.len() < 9 {
+            c.step(MasterClockTick::default());
+            if c.core().horizontal_counter == 0 {
+                let a = c.read_address();
+                seen.push(((a >> 11) & 7, (a & 0x7ff) >> 1));
+                c9.push(c.core().scan_line_counter);
+            }
+        }
+        assert_eq!(c9[..8], [1, 2, 3, 4, 5, 6, 7, 0]);
+        let p = seen[0].0 & 1;
+        let shown: Vec<usize> = seen.iter().map(|s| s.0).collect();
+        assert_eq!(shown, [2 + p, 4 + p, 6 + p, p, 2 + p, 4 + p, 6 + p, p, 2 + p]);
+        // The pointer moves on at C9 = 4 (after C9 = R9 / 2) and C9 = 0.
+        assert_eq!(seen[2].1, seen[0].1);
+        assert_eq!(seen[3].1, seen[0].1 + 40);
+        assert_eq!(seen[7].1, seen[0].1 + 80);
     }
 
     #[test]
