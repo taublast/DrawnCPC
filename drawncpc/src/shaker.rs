@@ -184,12 +184,16 @@ impl Run {
         };
         // A script that steps the R9 base up itself (X) was written for Shaker 2.7's start at 06.
         let steps_base = text.to_ascii_lowercase().contains("key_output 'x'");
+        // A key typed right after another (no wait between) belongs to the same step: it never
+        // waits for a screen of its own (B7's double space).
+        let mut after_key = false;
         for (n, line) in text.lines().enumerate() {
             let line = line.split(';').next().unwrap_or("").trim();
             if line.is_empty() {
                 continue;
             }
             let (command, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            let follows_key = std::mem::replace(&mut after_key, command == "key_output");
             let rest = rest.trim();
             let quoted = || rest.trim_matches(|c| c == '\'' || c == '"' || c == '‘' || c == '’').to_string();
             match command {
@@ -256,7 +260,7 @@ impl Run {
                     // takes longer on some tests (A4, U; Bounga's R4 search runs 46 s on CRTC 1
                     // where the script waits 30): a space typed before the screen it is meant to
                     // leave skips that screen. Give the test up to 30 s more to show it.
-                    if self.test.is_some() && text == " " && self.shots == self.shots_at_key {
+                    if self.test.is_some() && text == " " && !follows_key && self.shots == self.shots_at_key {
                         let mut waited = 0.0;
                         while self.shots == self.shots_at_key && waited < 30_000_000.0 {
                             self.emulate(20_000.0, None);
