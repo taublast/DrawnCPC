@@ -279,6 +279,9 @@ impl Run {
                         let key = if pick == "\\(COP)" { "COPY".to_string() } else { pick.to_uppercase() };
                         self.test = Some(format!("{}{key}", self.module));
                         self.screen = 0;
+                        // Time a test overran is given back within that test only: taken from the
+                        // next test's waits it skips that test's screens (DH's 1.2 s steps).
+                        self.waited_extra = 0.0;
                     }
                     self.type_text(&text.replace("SHAKE26", "SHAKE27"));
                     self.shots_at_key = self.shots;
@@ -417,4 +420,6 @@ fn csl() {
     let _ = std::fs::write(out.join(format!("log-{name}.csv")), run.log.join("
 "));
 }
+
+
 

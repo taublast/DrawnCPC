@@ -61,7 +61,7 @@ pub struct Amstrad40007 {
     /// Microseconds since the last HSYNC started, whether it still runs or not.
     #[serde(default)]
     since_hsync: u8,
-    /// The mode before the one applied in this microsecond: its first 5 pixels keep it.
+    /// The mode before the one applied in this microsecond.
     #[serde(default)]
     mode_switch_from: Option<u8>,
     /// The pens of the last three microseconds (oldest first), and whether HSYNC or VSYNC blacked
@@ -74,6 +74,9 @@ pub struct Amstrad40007 {
     /// within the character) until they go out.
     #[serde(default)]
     character_pixels: [u8; 16],
+    /// The two bytes behind `character_pixels`, decoded again when the mode changes on them.
+    #[serde(default)]
+    character_bytes: [usize; 2],
 }
 
 /// How many mode 2 pixels (16 a µs) the Gate Array shows a character's pixels after the CRTC's
@@ -123,7 +126,8 @@ impl Amstrad40007 {
     /// The Gate Array takes a mode written before or during its HSYNC-GA (at most 6 µs) at the end
     /// of each of its microseconds from the 2nd: a mode written by then takes effect on the 3rd µs,
     /// one written in the HSYNC-GA's 3rd to 6th µs on the next. An HSYNC under 2 µs, or one cut by
-    /// R3.JIT in its 2nd µs, changes nothing. The new mode starts at the 6th pixel of that
+    /// R3.JIT in its 2nd µs, changes nothing. The new mode starts at the `mode_switch_pixel`th
+    /// pixel of the character the Gate Array displays then (see `write_to_screen`).
     /// microsecond.
     fn update_screen_mode(&mut self, crtc: &impl crtc::CrtController) {
         self.mode_switch_from = None;
@@ -237,7 +241,21 @@ impl Amstrad40007 {
         if let Some((display, half_border)) = crtc.read_previous_display() {
             self.pen_history[2] = Self::with_border(self.character_pixels, display, half_border);
         }
-        self.character_pixels = self.character_pixels(crtc, memory);
+        // A mode change takes effect on the pixels going out, within the character the Gate
+        // Array displays (the CRTC's previous one): from its 6th mode 2 pixel on CRTC 0, 1 and 2,
+        // its 4th on CRTC 4. On CRTC 1 that is where an HSYNC of 2 µs gives the display back, on
+        // the others a pixel later (CRTC Compendium 9.3.4.1).
+        if self.mode_switch_from.is_some() {
+            let mut now = [0; 16];
+            self.decode(self.current_screen_mode, self.character_bytes, &mut now);
+            let from = crtc.mode_switch_pixel();
+            for (pen, now) in self.pen_history[2][from..].iter_mut().zip(&now[from..]) {
+                if *pen != 0x10 {
+                    *pen = *now;
+                }
+            }
+        }
+        (self.character_pixels, self.character_bytes) = self.character_pixels(crtc, memory);
         let pens = Self::with_border(
             self.character_pixels,
             crtc.read_display_enabled(),
@@ -275,12 +293,12 @@ impl Amstrad40007 {
         pixels
     }
 
-    /// The pens of the 16 pixels of the two bytes the CRTC's character points at.
+    /// The pens of the 16 pixels of the two bytes the CRTC's character points at, and the bytes.
     fn character_pixels(
         &self,
         crtc: &impl crtc::CrtController,
         memory: &mut (impl MemRead + MemManage),
-    ) -> [u8; 16] {
+    ) -> ([u8; 16], [usize; 2]) {
         // Both bytes are decoded into one 16-pixel batch, so the screen only
         // does its gun arithmetic once per gate array step.
         let mut colors = [0; 16];
@@ -291,12 +309,7 @@ impl Amstrad40007 {
         }
         memory.force_base_ram_read(false);
         self.decode(self.current_screen_mode, packed, &mut colors);
-        if let Some(was) = self.mode_switch_from {
-            let mut old = [0; 16];
-            self.decode(was, packed, &mut old);
-            colors[..5].copy_from_slice(&old[..5]);
-        }
-        colors
+        (colors, packed)
     }
 
     /// The two bytes of a microsecond as the pens of 16 pixels in `mode`.
@@ -579,7 +592,7 @@ mod tests {
     use super::*;
     use crate::system::bus::crtc::{AnyCrtController, CrtController};
     use crate::system::bus::screen::Screen;
-    use crate::system::memory::Ram;
+    use crate::system::memory::{MemWrite, Ram};
 
     struct NullVideo;
 
@@ -634,6 +647,53 @@ mod tests {
         // 1 alike (14.7.1).
         for kind in [0, 1] {
             r2_jit_hsync_switches_the_mode(kind);
+        }
+    }
+
+    #[test]
+    fn a_mode_change_shows_within_the_character_the_gate_array_displays() {
+        // CRTC Compendium 9.3.4.1: after an HSYNC of 2 µs the new mode starts at the 6th mode 2
+        // pixel of the character going out (the 4th on CRTC 4): on CRTC 1 right where the display
+        // comes back, on the others a pixel after it.
+        for kind in [0, 1, 2, 4] {
+            let mut crtc = AnyCrtController::default();
+            crtc.set_type(kind);
+            for (register, value) in [(0, 63), (1, 60), (2, 30), (3, 2), (4, 38), (6, 25), (7, 30), (9, 7)] {
+                crtc.write_byte(0xbc00, register);
+                crtc.write_byte(0xbd00, value);
+            }
+            let mut gate_array = Amstrad40007 { current_screen_mode: 1, ..Default::default() };
+            let mut memory = Ram::new(0x10000);
+            for address in 0..0x10000 {
+                memory.write_byte(address, 0xaa);
+            }
+            let mut screen = Screen::default();
+            let (mut old, mut new) = ([0; 16], [0; 16]);
+            gate_array.decode(1, [0xaa, 0xaa], &mut old);
+            gate_array.decode(2, [0xaa, 0xaa], &mut new);
+            let from = crtc.mode_switch_pixel();
+            // The mode is written on the 3rd line, inside the display.
+            for step in 0..64 * 4 {
+                if step == 64 * 2 {
+                    gate_array.write_byte(&mut memory, 0x7f00, 0x8c | 2);
+                }
+                crtc.step(MasterClockTick::default());
+                gate_array.step(&crtc, &mut memory, &mut screen, &mut NullVideo, MasterClockTick::default());
+                if gate_array.mode_switch_from.is_some() {
+                    // CRTC 2 keeps its border through the HSYNC (DISPEN off): nothing to show.
+                    let [_, shown, next] = gate_array.pen_history;
+                    if kind != 2 {
+                        assert_eq!(shown[..from], old[..from], "CRTC {kind}: before the switch");
+                        assert_eq!(shown[from..], new[from..], "CRTC {kind}: from the switch");
+                    }
+                    assert_eq!(next, new, "CRTC {kind}: the next character");
+                    if kind == 1 {
+                        assert_eq!(16 - crtc.black_lead(), from, "the display comes back on the switch");
+                    }
+                    break;
+                }
+            }
+            assert_eq!(gate_array.current_screen_mode, 2, "CRTC {kind}");
         }
     }
 

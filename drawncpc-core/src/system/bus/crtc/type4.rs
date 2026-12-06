@@ -252,6 +252,11 @@ impl CrtController for Crtc4 {
         14
     }
 
+    /// A mode change shows from the 4th mode 2 pixel (CRTC Compendium 9.3.4.1).
+    fn mode_switch_pixel(&self) -> usize {
+        3
+    }
+
     /// The CTM sold with a CRTC 4 CPC is calibrated for its HSYNC, a microsecond later than CRTC
     /// 0's, so the picture sits where it does on the others (CRTC Compendium 15.1, p.146).
     fn monitor_calibration(&self) -> usize {

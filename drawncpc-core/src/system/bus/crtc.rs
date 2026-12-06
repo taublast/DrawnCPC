@@ -79,6 +79,12 @@ pub trait CrtController: Default {
         0
     }
 
+    /// The mode 2 pixel of the character the Gate Array displays from which a mode change shows
+    /// (CRTC Compendium 9.3.4.1: the 6th on CRTC 0, 1 and 2).
+    fn mode_switch_pixel(&self) -> usize {
+        5
+    }
+
     /// How many mode 2 pixels the monitor sold with this CRTC is calibrated to the right, for an
     /// HSYNC that comes later than CRTC 0's.
     fn monitor_calibration(&self) -> usize {
@@ -581,6 +587,10 @@ impl CrtController for AnyCrtController {
 
     fn black_lead(&self) -> usize {
         each!(self, chip => chip.black_lead())
+    }
+
+    fn mode_switch_pixel(&self) -> usize {
+        each!(self, chip => chip.mode_switch_pixel())
     }
 
     fn monitor_calibration(&self) -> usize {
