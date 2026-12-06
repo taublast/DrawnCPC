@@ -253,11 +253,12 @@ impl Run {
                     let pick = text.trim();
                     // The scripts' waits were timed on one machine with Shaker 2.6. A test's length
                     // depends on where its sync search starts (it slides 1 us a frame), and 2.7
-                    // takes longer on some tests (A4, U): a space typed before the screen it is
-                    // meant to leave skips that screen. Give the test up to 15 s more to show it.
+                    // takes longer on some tests (A4, U; Bounga's R4 search runs 46 s on CRTC 1
+                    // where the script waits 30): a space typed before the screen it is meant to
+                    // leave skips that screen. Give the test up to 30 s more to show it.
                     if self.test.is_some() && text == " " && self.shots == self.shots_at_key {
                         let mut waited = 0.0;
-                        while self.shots == self.shots_at_key && waited < 15_000_000.0 {
+                        while self.shots == self.shots_at_key && waited < 30_000_000.0 {
                             self.emulate(20_000.0, None);
                             waited += 20_000.0;
                         }
@@ -416,3 +417,4 @@ fn csl() {
     let _ = std::fs::write(out.join(format!("log-{name}.csv")), run.log.join("
 "));
 }
+

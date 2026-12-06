@@ -876,6 +876,51 @@ mod tests {
         }
     }
 
+    /// CRTC Compendium 17.4.2: CRTC 1 loads VMA, not VMA', with R12 / R13 on C4 = 0. With R1 > R0
+    /// the rows after C4 = 0 repeat the VMA' the last C0 = R1 on C9 = R9 left, not R12 / R13.
+    #[test]
+    fn crtc_1_with_r1_past_r0_keeps_the_frozen_pointer_after_c4_0() {
+        let mut c = typed(1, 38, 0);
+        set(&mut c, 12, 0x30);
+        set(&mut c, 13, 0);
+        frame(&mut c, |_| {});
+        // Past C0 = R1 of the frame's last line: VMA' = 39 rows of 40 characters.
+        frame(&mut c, |c| {
+            let k = c.core();
+            if (k.character_row_counter, k.scan_line_counter, k.horizontal_counter) == (38, 7, 50) {
+                set(c, 1, 64);
+                set(c, 13, 8);
+            }
+        });
+        let mut starts = Vec::new();
+        frame(&mut c, |c| {
+            let k = c.core();
+            if k.horizontal_counter == 0 && k.scan_line_counter == 0 && k.character_row_counter < 3 {
+                starts.push(k.address);
+            }
+        });
+        assert_eq!(starts, [0x3008, 0x3618, 0x3618]);
+    }
+
+    /// CRTC Compendium 17.4.3: CRTC 1 takes R1 written on C0 = R1 in time, so that character
+    /// already ends as border for the Gate Array.
+    #[test]
+    fn crtc_1_r1_written_on_c0_r1_borders_that_character() {
+        for write in [false, true] {
+            let mut c = typed(1, 38, 0);
+            set(&mut c, 1, 50);
+            frame(&mut c, |_| {});
+            while c.core().horizontal_counter != 45 {
+                c.step(MasterClockTick::default());
+            }
+            if write {
+                set(&mut c, 1, 45);
+            }
+            c.step(MasterClockTick::default());
+            assert_eq!(c.read_previous_display(), Some((!write, false)), "R1 written: {write}");
+        }
+    }
+
     /// CRTC Compendium 28.1.2: on CRTC 2 an HSYNC that runs over C0 = 0 when C4 meets R7 drops
     /// that VSYNC; one ending a character earlier, or CRTC 1, keeps it.
     #[test]

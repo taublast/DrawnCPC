@@ -630,8 +630,16 @@ mod tests {
     #[test]
     fn an_hsync_started_by_r2_jit_counts_from_its_first_microsecond() {
         // CRTC Compendium 9.3.1, 9.3.4.1, 16.2.3: R2 written on C0 = R2 starts the HSYNC a quarter
-        // µs late, in that microsecond; a 2 µs HSYNC started so still changes the mode.
+        // µs late, in that microsecond; a 2 µs HSYNC started so still changes the mode. CRTC 0 and
+        // 1 alike (14.7.1).
+        for kind in [0, 1] {
+            r2_jit_hsync_switches_the_mode(kind);
+        }
+    }
+
+    fn r2_jit_hsync_switches_the_mode(kind: u8) {
         let mut crtc = AnyCrtController::default();
+        crtc.set_type(kind);
         for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 2), (4, 38), (6, 25), (7, 30), (9, 7)] {
             crtc.write_byte(0xbc00, register);
             crtc.write_byte(0xbd00, value);
@@ -658,7 +666,7 @@ mod tests {
                 assert!(crtc.read_ga_hsync(), "R2 written on C0 = R2 starts the HSYNC");
             }
             if step == at + 30 {
-                assert_eq!(gate_array.current_screen_mode, 2);
+                assert_eq!(gate_array.current_screen_mode, 2, "CRTC {kind}");
                 return;
             }
         }
