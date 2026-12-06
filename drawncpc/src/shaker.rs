@@ -198,11 +198,13 @@ impl Run {
                 // goes on to the next type's with csl_load: each type's screens go to its own
                 // folder.
                 "crtc_select" => {
+                    // 1A and 1B name the two CRTC 1 revisions; both are CRTC 1 here.
+                    let kind = rest.trim().trim_end_matches(['A', 'B', 'a', 'b']);
                     if let Some(parent) = self.out.parent() {
-                        self.out = parent.join(format!("crtc{}", rest.trim()));
+                        self.out = parent.join(format!("crtc{kind}"));
                         let _ = std::fs::create_dir_all(&self.out);
                     }
-                    self.crtc = match rest.trim() {
+                    self.crtc = match kind {
                         "1" => CrtcType::Type1,
                         "2" => CrtcType::Type2,
                         "3" | "4" => CrtcType::Type4,
