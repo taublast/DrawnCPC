@@ -33,6 +33,15 @@ pub struct Crtc4 {
     vsync_end_due: bool,
     #[serde(default)]
     vsync_half: bool,
+    /// Lines since the last VSYNC started (status 1 bit 5) and frames counted (status 2 bit 3).
+    #[serde(default = "never")]
+    lines_since_vsync: u8,
+    #[serde(default)]
+    frames: u8,
+}
+
+fn never() -> u8 {
+    u8::MAX
 }
 
 impl Crtc4 {
@@ -63,18 +72,63 @@ impl Crtc4 {
     }
 
     /// The register number's 3 low bits pick what reads back: R16, R17, the status registers R10
-    /// and R11 (not modelled yet: 0), then R12 to R15.
+    /// and R11, then R12 to R15 (CRTC Compendium 21.2.3).
     fn read_register(&self) -> u8 {
         let registers = &self.core.registers;
         match self.core.selected_register & 7 {
             0 => registers[16],
             1 => registers[17],
+            2 => self.status_1(),
+            3 => self.status_2(),
             4 => registers[12],
             5 => registers[13],
             6 => registers[14],
             7 => registers[15],
             _ => 0,
         }
+    }
+
+    /// Status 1 (R10), for the character the counters are on (CRTC Compendium 21.3.4.1).
+    fn status_1(&self) -> u8 {
+        let core = &self.core;
+        let c0 = core.horizontal_counter;
+        let r0 = self.register(Register::HorizontalTotal);
+        let r1 = self.register(Register::HorizontalDisplayed);
+        let r2 = self.register(Register::HorizontalSyncPosition);
+        let r3 = self.register(Register::HorizontalAndVerticalSyncWidths);
+        let vsync_lines = r3 >> 4;
+        // Bit 5: 0 on the VSYNC's last line (Compendium 21.3.4.1 "the line R3h from VSYNC",
+        // counted from 1; Shaker's status test agrees).
+        let bit5 = if vsync_lines > 0 {
+            self.lines_since_vsync != vsync_lines - 1
+        } else {
+            self.lines_since_vsync < 15
+        };
+        let pointer_wraps = if c0 == r0 { core.display_start_address & 0xff == 0 } else { core.address & 0xff == 0xff };
+        (c0 == r0) as u8
+            | ((c0 != r0 / 2) as u8) << 1
+            | ((r0 < r1 || c0 != r1.wrapping_sub(1)) as u8) << 2
+            | ((c0 != r2) as u8) << 3
+            | ((c0 != r2.wrapping_add(if r3 & 0x0f == 0 { 16 } else { r3 & 0x0f })) as u8) << 4
+            | (bit5 as u8) << 5
+            | 1 << 6
+            | (!pointer_wraps as u8) << 7
+    }
+
+    /// Status 2 (R11) (CRTC Compendium 21.3.4.2).
+    fn status_2(&self) -> u8 {
+        let core = &self.core;
+        let c0_end = core.horizontal_counter == self.register(Register::HorizontalTotal);
+        let c4 = core.character_row_counter;
+        let last_line = self.row_end();
+        let last_char = |row: u8| !(c4 == row && last_line && c0_end);
+        last_char(self.register(Register::VerticalTotal)) as u8
+            | (last_char(self.register(Register::VerticalDisplayed).wrapping_sub(1)) as u8) << 1
+            | (last_char(self.register(Register::VerticalSyncPosition).wrapping_sub(1)) as u8) << 2
+            | ((self.frames >> 4) & 1) << 3
+            | 1 << 4
+            | (!last_line as u8) << 5
+            | (((last_line && c0_end) || (core.scan_line_counter == 0 && !c0_end)) as u8) << 7
     }
 
     /// A line starts: the line that ended is counted with the registers as they are now (the
@@ -142,6 +196,7 @@ impl Crtc4 {
             core.vertical_border = false;
             core.display_start_address = core.start_address();
             reset = true;
+            self.frames = self.frames.wrapping_add(1);
         }
         self.lines_since_reset = if reset { 0 } else { self.lines_since_reset.saturating_add(1) };
         core.address = core.display_start_address;
@@ -151,6 +206,7 @@ impl Crtc4 {
         // VSYNC: R3h lines (0: 16), started whenever C4 = R7 on the row's first line. On an even
         // interlaced frame it starts and ends at C0 = R0 / 2; in interlace video mode with R9 odd
         // it comes a line later on an odd C4 of an odd frame (CRTC Compendium 19.5.5).
+        self.lines_since_vsync = self.lines_since_vsync.saturating_add(1);
         if core.vsync {
             core.vsync_lines = (core.vsync_lines + 1) & 0x0f;
             if core.vsync_lines == core.register(Register::HorizontalAndVerticalSyncWidths) >> 4 {
@@ -170,6 +226,7 @@ impl Crtc4 {
                 core.vsync = true;
                 core.vsync_lines = 0;
                 self.vsync_half = false;
+                self.lines_since_vsync = 0;
             }
         }
     }
@@ -187,6 +244,7 @@ impl Crtc4 {
                 self.core.vsync = true;
                 self.core.vsync_lines = 0;
                 self.vsync_half = true;
+                self.lines_since_vsync = 0;
             }
             if std::mem::take(&mut self.vsync_end_due) {
                 self.core.vsync = false;
@@ -266,5 +324,61 @@ impl CrtController for Crtc4 {
     /// An OUT (C),r reaches it on its 4th microsecond, not the 3rd (CRTC Compendium 4.4.3).
     fn late_out(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(c: &mut Crtc4, register: u8, value: u8) {
+        c.write_byte(0xbc00, register);
+        c.write_byte(0xbd00, value);
+    }
+
+    fn step_to(c: &mut Crtc4, c4: u8, c9: u8, c0: u8) {
+        loop {
+            c.step(MasterClockTick::default());
+            let k = &c.core;
+            if (k.character_row_counter, k.scan_line_counter, k.horizontal_counter) == (c4, c9, c0) {
+                return;
+            }
+        }
+    }
+
+    /// CRTC Compendium 21.3.4: R10 (status 1) and R11 (status 2) read on &BF00 (and &BE00).
+    #[test]
+    fn status_registers_flag_their_positions() {
+        let mut c = Crtc4::default();
+        for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 0x8e), (4, 10), (5, 0), (6, 8), (7, 9), (9, 7)] {
+            set(&mut c, register, value);
+        }
+        let mut read = |c: &mut Crtc4, register: u8| {
+            c.write_byte(0xbc00, register);
+            c.read_byte(0xbf00)
+        };
+        step_to(&mut c, 2, 3, 10);
+        assert_eq!(read(&mut c, 10), 0b1111_1110, "status 1 inside a line");
+        assert_eq!(read(&mut c, 11), 0b0011_0111, "status 2 inside a line");
+        step_to(&mut c, 2, 3, 63);
+        assert_eq!(read(&mut c, 10) & 1, 1, "C0 = R0");
+        step_to(&mut c, 2, 3, 46);
+        assert_eq!(read(&mut c, 10) & 0x08, 0, "C0 = R2");
+        step_to(&mut c, 2, 3, 31);
+        assert_eq!(read(&mut c, 10) & 0x02, 0, "C0 = R0 / 2");
+        step_to(&mut c, 7, 7, 63);
+        assert_eq!(read(&mut c, 11) & 0x02, 0, "last displayed character");
+        assert_eq!(read(&mut c, 11) & 0xa0, 0x80, "C9 = R9 on C0 = R0");
+        step_to(&mut c, 8, 7, 63);
+        assert_eq!(read(&mut c, 11) & 0x04, 0, "last character before the VSYNC");
+        step_to(&mut c, 10, 7, 63);
+        assert_eq!(read(&mut c, 11) & 0x01, 0, "last character of the screen");
+        // R3h = 8: the VSYNC starts on C4 = R7 = 9, C9 = 0; its last line is C9 = 7 (Shaker's
+        // status test, Kevin Thacker's CPC Plus notes: 0 on the VSYNC's last line).
+        step_to(&mut c, 9, 7, 10);
+        assert_eq!(read(&mut c, 10) & 0x20, 0, "the VSYNC's last line");
+        step_to(&mut c, 10, 0, 10);
+        assert_eq!(read(&mut c, 10) & 0x20, 0x20, "the line after");
+        assert_eq!(read(&mut c, 2), read(&mut c, 10), "R2 reads as R10");
     }
 }

@@ -2349,7 +2349,8 @@ where
                     let to_crtc = self.registers.read_byte(&Register8::B) & 0x40 == 0;
                     if crtc_late_out && to_crtc { 4 } else { 3 }
                 }
-                0xA2 | 0xAA | 0xB2 | 0xBA => 5,             // INI, IND, INIR, INDR: at the end
+                // INI, IND, INIR, INDR: the port is read in the 4th µs (CRTC Compendium 21.3.4).
+                0xA2 | 0xAA | 0xB2 | 0xBA => 4,
                 // OUTI, OUTD, OTIR, OTDR: in the fifth (CRTC Compendium 4.4.3). On CRTC 0, 1 and
                 // 2 the write comes at the start of that µs: it is made before the 5th µs runs
                 // and lands in the middle of the CRTC's step (`io_early`). An ASIC CRTC takes it
