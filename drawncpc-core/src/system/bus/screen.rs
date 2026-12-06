@@ -10,6 +10,16 @@ const FRAME_LINES: usize = 312;
 /// The lines from VSYNC's start to the first one a CTM 644 shows: its picture starts on the 34th
 /// line (CRTC Compendium 23.3).
 const TOP_LINES: usize = 33;
+/// How long the vertical oscillator waits for VSYNC after `FRAME_LINES` before it starts a frame
+/// by itself, in sixteenths of a line (its free-running frame: 337 lines, 46.4 Hz). A VSYNC it
+/// does not take rolls the picture (CRTC Compendium 16.7). Measured on Shaker: DT_J2 (C-VSYNCs
+/// too short to anchor, the picture scrolls), B4_B to B4_G (picture steady again within 24 frames
+/// after VSYNC moved by 112 then 240 lines) and B4_H (VSYNC 172 lines early, not caught: the
+/// picture shows the frame before, still rolling).
+const SYNC_HOLD: usize = 400;
+/// How many lines before `FRAME_LINES` a VSYNC is still caught (it starts the frame there): DT_B2
+/// moves VSYNC 8 lines earlier for a frame and the picture stays; B4_H's 172 lines earlier rolls it.
+const SYNC_CATCH: usize = 32;
 
 const ROW_LENGTH: usize = SCREEN_BUFFER_WIDTH * 4;
 const VISIBLE_LENGTH: usize = ROW_LENGTH * SCREEN_BUFFER_HEIGHT;
@@ -25,16 +35,30 @@ const HSYNC_PHASE: usize = (46 + 4) * PIXELS_PER_WRITE;
 /// CRTC's HSYNC: with the usual pulse (4 µs) that is 4 µs after HSYNC's start.
 const C_HSYNC_MIDDLE_PHASE: usize = HSYNC_PHASE + 4 * PIXELS_PER_WRITE;
 
-/// How the monitor's line oscillator follows C-HSYNC: the error a pulse can show at most (in
-/// pixels, 16 a microsecond), the part of it one pulse corrects, and the error corrected at once.
-/// Tuned on Shaker's module D (2 C-HSYNCs a line, R2 moving from line to line).
-const SYNC_PULL_MAX: isize = 16;
+/// How the monitor's line oscillator follows C-HSYNC (pixels, 16 a microsecond), as a split-gate
+/// phase detector: a pulse of `w` pixels pulls by its error up to `w / 2`; farther away it pulls
+/// less, down to `(20 w - 176) / 48` (23 for a 4 µs pulse) when late and `(11 w - 80) / 48` (13)
+/// when early, from `SYNC_FAR` on (early pulses 12 µs or more away pull as much as late ones and
+/// half the difference more, from `SYNC_EARLY_FAR` over 4 µs), and nothing within a microsecond of
+/// half a line away, fading over `SYNC_PULL_FADE`. The pulls of a line add up; the oscillator takes
+/// `1 / SYNC_PULL_DIVISOR` of the mean of the last two lines' pulls, in the flyback. Measured on
+/// Shaker:
+/// - D3 (two C-HSYNCs a line, the second 7 to 31 µs from the first, R3 3 to 6): the picture moves
+///   23 pixels left for a second pulse after the first and 13 right for one before it with R3 = 6,
+///   3 and 2 with R3 = 3, nothing with the pulse half a line away.
+/// - D4 (8 pulses a line, 8 µs apart): the pulls on both sides cancel, the picture stays.
+/// - D7 (R2 switching between 46 and 48 or 50 every line): no zigzag, the picture follows the
+///   mean position within two lines.
 const SYNC_PULL_DIVISOR: isize = 2;
-const SYNC_PULL_SNAP: isize = 2;
-/// A pull that comes this early in the line (in pixels from the screen's left edge) still moves
-/// the line it comes in; a later one waits for the flyback. Tuned on Shaker's D3 (two C-HSYNCs a
-/// line, the second 7 to 11 µs into it) and AT (HSYNC moved into the middle of the picture).
-const SYNC_EARLY_PULL: isize = 12 * PIXELS_PER_WRITE as isize;
+/// From here on (12 µs) an early pulse pulls more, up to its full value 4 µs farther.
+const SYNC_EARLY_FAR: isize = 12 * 16;
+const SYNC_FAR: isize = 86;
+const SYNC_PULL_FADE: isize = 96;
+const SYNC_PULL_NONE: isize = LINE_LENGTH as isize / 2 - PIXELS_PER_WRITE as isize;
+/// Where in the flyback (pixels from the screen's left edge) the line oscillator takes the pulls of
+/// the pulses since it last got there: its phase changes slowly, so every pulse of a line meets the
+/// same phase, whatever their order.
+const SYNC_TAKE: usize = SCREEN_BUFFER_WIDTH + 2 * PIXELS_PER_WRITE;
 
 /// The monitor as a beam: `line` is the scan line since the frame started (VSYNC), `phase` the
 /// beam's place in it in pixels from the screen's left edge. Each line is drawn twice (two rows).
@@ -47,9 +71,28 @@ pub struct Screen {
     #[serde(default)]
     phase: usize,
     waiting_for_vsync: bool,
-    /// A C-HSYNC pull that came while the beam was in the picture, waiting for the flyback.
+    /// Waited for VSYNC since `FRAME_LINES`, in sixteenths of a line (what is left after the
+    /// oscillator started a frame by itself goes on to the next wait).
+    #[serde(default)]
+    held: usize,
+    /// The oscillator started a frame by itself: the picture goes out.
+    #[serde(default)]
+    frame_due: bool,
+    /// A VSYNC the oscillator would take started that many lines ago: the frame starts there
+    /// once its C-VSYNC proves long enough.
+    #[serde(default)]
+    vsync_mark: Option<usize>,
+    /// The pulls of the C-HSYNC pulses since the beam last passed `SYNC_TAKE`, in sixteenths of a
+    /// pixel (what is left under a pixel stays for the next line).
     #[serde(default)]
     pending_pull: isize,
+    /// The previous line's pulls (sixteenths of a pixel): the oscillator takes the mean of two
+    /// lines, so pulses that alternate from line to line leave it still.
+    #[serde(default)]
+    previous_pull: isize,
+    /// What is left under a pixel of the moves taken so far (sixteenths of a pixel).
+    #[serde(default)]
+    pull_rest: isize,
 }
 
 impl Default for Screen {
@@ -59,7 +102,12 @@ impl Default for Screen {
             line: 0,
             phase: 0,
             waiting_for_vsync: true,
+            held: 0,
+            frame_due: false,
+            vsync_mark: None,
             pending_pull: 0,
+            previous_pull: 0,
+            pull_rest: 0,
         }
     }
 }
@@ -67,8 +115,18 @@ impl Default for Screen {
 impl Screen {
     #[inline]
     pub fn write(&mut self, colors: &[u8; PIXELS_PER_WRITE]) {
-        if self.pending_pull != 0 && self.in_flyback(self.phase as isize + self.pending_pull) {
-            self.phase = (self.phase as isize + std::mem::take(&mut self.pending_pull)) as usize;
+        if self.phase >= SYNC_TAKE && self.phase < SYNC_TAKE + PIXELS_PER_WRITE {
+            let line_pull = std::mem::take(&mut self.pending_pull);
+            let taken = (line_pull + std::mem::replace(&mut self.previous_pull, line_pull)) / 2
+                / SYNC_PULL_DIVISOR
+                + self.pull_rest;
+            let pull = taken / 16;
+            self.pull_rest = taken - pull * 16;
+            if pull >= 0 {
+                self.advance(pull as usize);
+            } else {
+                self.phase = (self.phase as isize + pull) as usize;
+            }
         }
         // A batch the line's end splits (the oscillator locked half a character off) goes on at
         // the start of the next line.
@@ -109,7 +167,19 @@ impl Screen {
         if self.phase >= LINE_LENGTH {
             self.phase -= LINE_LENGTH;
             // Waiting for VSYNC, the line oscillator runs on (and follows C-HSYNC) without drawing.
+            if let Some(lines) = &mut self.vsync_mark {
+                *lines += 1;
+            }
             if self.waiting_for_vsync {
+                if self.vsync_mark.is_some() {
+                    return;
+                }
+                self.held += 16;
+                if self.held >= SYNC_HOLD {
+                    self.waiting_for_vsync = false;
+                    self.held -= SYNC_HOLD;
+                    self.frame_due = true;
+                }
                 return;
             }
             self.line += 1;
@@ -120,50 +190,41 @@ impl Screen {
         }
     }
 
-    /// The Gate Array's C-HSYNC pulse ended, `since_middle` pixels (16 a µs) after its middle
-    /// (a 4 µs pulse: 32): the monitor locks the line to the pulse's middle, so a shorter pulse
-    /// (CRTC R3 under 6) moves the picture right by half a character a step.
+    /// The Gate Array's C-HSYNC pulse of `width` pixels ended, `since_middle` pixels (16 a µs)
+    /// after its middle (a 4 µs pulse: 32): the monitor locks the line to the pulse's middle, so a
+    /// shorter pulse (CRTC R3 under 6) moves the picture right by half a character a step.
     ///
     /// The monitor's line oscillator does not jump to a pulse: each pulse pulls it by a part of
-    /// the distance, at most `SYNC_PULL_MAX` pixels' worth, so the picture settles over a few lines
-    /// when HSYNC moves, and between the two when a line has two pulses.
+    /// the distance, at most a pull that grows with the pulse's width, so the picture settles over
+    /// a few lines when HSYNC moves, and between the two when a line has two pulses.
     /// `since_middle` counts from the pulse's middle to where the beam is in the Gate Array's
     /// output, which runs 1.5 µs behind the CRTC.
-    pub fn c_hsync_end(&mut self, since_middle: isize) {
-        let width = LINE_LENGTH as isize;
+    pub fn c_hsync_end(&mut self, since_middle: isize, width: isize) {
+        let line = LINE_LENGTH as isize;
         let target = C_HSYNC_MIDDLE_PHASE as isize + since_middle;
-        let at = self.phase as isize + self.pending_pull;
-        let error = (target - at + width / 2).rem_euclid(width) - width / 2;
-        let pull = error.clamp(-SYNC_PULL_MAX, SYNC_PULL_MAX);
-        let step = if pull.abs() <= SYNC_PULL_SNAP { pull } else { pull / SYNC_PULL_DIVISOR };
-        // A pulse in the middle of the picture (HSYNC moved into the screen) leaves the beam's line
-        // unbroken until the flyback. One in the flyback or early in the line moves the beam at
-        // once, back into the previous line or on into the next one if it crosses the line's
-        // start.
-        if self.pending_pull != 0 || !self.outside_picture(at) || !self.outside_picture(at + step)
-        {
-            self.pending_pull += step;
-        } else if step >= 0 {
-            self.advance(step as usize);
-        } else if at + step >= 0 {
-            self.phase = (at + step) as usize;
+        let at = self.phase as isize;
+        let error = (target - at + line / 2).rem_euclid(line) - line / 2;
+        let near = width / 2;
+        let distance = error.abs();
+        let late = ((20 * width - 176) / 48).max(0);
+        let far = if error < 0 {
+            late
         } else {
-            if !self.waiting_for_vsync {
-                self.line = self.line.saturating_sub(1);
-            }
-            self.phase = (at + step + width) as usize;
-        }
-    }
-
-    /// The beam at `phase` is past the picture's right edge and before the line's end.
-    fn in_flyback(&self, phase: isize) -> bool {
-        (SCREEN_BUFFER_WIDTH as isize..LINE_LENGTH as isize).contains(&phase)
-    }
-
-    /// The beam at `phase` (which may run past the line's start or end) is early in the line
-    /// (`SYNC_EARLY_PULL`) or past the picture.
-    fn outside_picture(&self, phase: isize) -> bool {
-        phase < SYNC_EARLY_PULL || phase >= SCREEN_BUFFER_WIDTH as isize
+            // Early, it pulls more from 12 µs on: the 8 pulses of D4 then leave the picture still.
+            let near_early = ((11 * width - 80) / 48).max(0);
+            let far_early = late + (late - near_early) / 2;
+            near_early + (far_early - near_early) * (distance - SYNC_EARLY_FAR).clamp(0, 64) / 64
+        };
+        let most = if distance <= near {
+            distance
+        } else {
+            let past = (distance.min(SYNC_FAR) - near).max(0);
+            near - past * (near - far) / (SYNC_FAR - near).max(1)
+        };
+        let pull = most * error.signum();
+        let step = pull * 16;
+        let step = step * (SYNC_PULL_NONE - error.abs()).clamp(0, SYNC_PULL_FADE) / SYNC_PULL_FADE;
+        self.pending_pull += step;
     }
 
     /// HSYNC starts: the line continues from where the monitor puts the start of HSYNC (the usual
@@ -173,9 +234,43 @@ impl Screen {
         self.phase = HSYNC_PHASE;
     }
 
-    pub fn trigger_vsync(&mut self, video: &mut impl VideoSink) {
+    /// A VSYNC starts: the picture goes out. The oscillator takes it when it waits for one or is
+    /// at most `SYNC_CATCH` lines from the frame's end; an earlier one is not caught and the
+    /// oscillator runs on. The frame starts here once the C-VSYNC proves long enough
+    /// (`catch_vsync`).
+    pub fn mark_vsync(&mut self, video: &mut impl VideoSink) {
         video.draw_frame(&self.buffer);
-        self.waiting_for_vsync = false;
+        self.vsync_mark = (self.waiting_for_vsync || self.line >= FRAME_LINES - SYNC_CATCH).then_some(0);
+    }
+
+    /// The C-VSYNC lasted long enough: a VSYNC the oscillator takes starts the frame where it
+    /// started.
+    pub fn catch_vsync(&mut self) {
+        if let Some(lines) = self.vsync_mark.take() {
+            self.line = lines;
+            self.held = 0;
+            self.frame_due = false;
+            self.waiting_for_vsync = false;
+        }
+    }
+
+    /// The C-VSYNC ended: a VSYNC not caught by then is lost.
+    pub fn c_vsync_end(&mut self) {
+        self.vsync_mark = None;
+    }
+
+    /// A VSYNC with a full C-VSYNC.
+    #[cfg(test)]
+    pub fn trigger_vsync(&mut self, video: &mut impl VideoSink) {
+        self.mark_vsync(video);
+        self.catch_vsync();
+    }
+
+    /// Sends the picture of a frame the oscillator started without VSYNC.
+    pub fn take_frame(&mut self, video: &mut impl VideoSink) {
+        if std::mem::take(&mut self.frame_due) {
+            video.draw_frame(&self.buffer);
+        }
     }
 }
 
@@ -247,7 +342,8 @@ mod tests {
         for _line in 0..60 {
             for char in 0..64 {
                 if char == 46 + hsync.min(6) {
-                    screen.c_hsync_end(((hsync.min(6) - 2) * 8) as isize);
+                    let width = (hsync.min(6) - 2) as isize * 16;
+                    screen.c_hsync_end(width / 2, width);
                 }
                 screen.write(&[if char == 0 { 11 } else { 20 }; 16]);
             }

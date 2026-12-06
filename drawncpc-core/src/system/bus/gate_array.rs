@@ -48,6 +48,10 @@ pub struct Amstrad40007 {
     ga_vsync: bool,
     #[serde(default)]
     ga_vsync_hsyncs: u8,
+    /// The microseconds the C-VSYNC was active so far: from the 2nd to the 6th HSYNC end of the
+    /// VSYNC-GA, outside the C-HSYNC pulses (C-SYNC is HSYNC XNOR VSYNC, CRTC Compendium 16.2.3).
+    #[serde(default)]
+    c_vsync_us: u16,
     /// The microseconds of the CRTC's HSYNC so far (the Gate Array's HSYNC-GA count).
     #[serde(default)]
     hsync_us: u8,
@@ -78,6 +82,8 @@ pub struct Amstrad40007 {
 /// the character the GA displays in the instruction's 3rd µs, the one before the CRTC's), so the
 /// pixels lag the ink by this much on all of them; the HSYNC black zone lags `black_lead` less.
 const PIXEL_DELAY: usize = 24;
+/// The microseconds of active C-VSYNC the monitor needs to take a VSYNC (CRTC Compendium 16.2.4).
+const C_VSYNC_LOCK: u16 = 12;
 
 impl Amstrad40007 {
     fn update_interrupt_counter(&mut self, crtc: &impl crtc::CrtController) -> bool {
@@ -180,23 +186,38 @@ impl Amstrad40007 {
                 // the monitor locks, comes 2 pixels later.
                 let cut = length < 6 && crtc.read_hsync_cut();
                 let since_middle = (length - 2) * 8 - if cut { 2 } else { 0 };
+                let width = (length - 2) * 16 + if cut { 4 } else { 0 };
                 screen.c_hsync_end(
                     since_middle as isize - PIXEL_DELAY as isize
                         + crtc.monitor_calibration() as isize,
+                    width as isize,
                 );
             }
         }
     }
 
-    fn update_ga_vsync(&mut self, crtc: &impl crtc::CrtController) {
+    /// The VSYNC-GA and its C-VSYNC: the monitor takes a VSYNC whose C-VSYNC lasts long enough
+    /// (CRTC Compendium 16.2.4: under 11 to 12 µs it cannot anchor the picture).
+    fn update_ga_vsync(&mut self, crtc: &impl crtc::CrtController, screen: &mut screen::Screen) {
         if !self.vsync_active && crtc.read_vertical_sync() {
             self.ga_vsync = true;
             self.ga_vsync_hsyncs = 0;
+            self.c_vsync_us = 0;
         }
         if self.ga_vsync && self.hsync_active && !crtc.read_ga_hsync() {
             self.ga_vsync_hsyncs += 1;
+            if self.ga_vsync_hsyncs == 6 {
+                screen.c_vsync_end();
+            }
             if self.ga_vsync_hsyncs == 26 {
                 self.ga_vsync = false;
+            }
+        }
+        let c_hsync = crtc.read_ga_hsync() && (3..=6).contains(&self.hsync_us);
+        if self.ga_vsync && (2..6).contains(&self.ga_vsync_hsyncs) && !c_hsync {
+            self.c_vsync_us = self.c_vsync_us.saturating_add(1);
+            if self.c_vsync_us == C_VSYNC_LOCK {
+                screen.catch_vsync();
             }
         }
     }
@@ -209,7 +230,7 @@ impl Amstrad40007 {
         video: &mut impl VideoSink,
     ) {
         if !self.vsync_active && crtc.read_vertical_sync() {
-            screen.trigger_vsync(video);
+            screen.mark_vsync(video);
         }
 
         // The last character's pixels have not gone out yet: they take its DISPEN as it ended.
@@ -239,6 +260,7 @@ impl Amstrad40007 {
             }
         }
         screen.write(&out);
+        screen.take_frame(video);
     }
 
     /// The pens (16: the border) of a character's pixels: border without DISPEN, its second half
@@ -413,7 +435,7 @@ impl GateArray for Amstrad40007 {
         }
         self.update_hsync(crtc, screen);
         self.update_screen_mode(crtc);
-        self.update_ga_vsync(crtc);
+        self.update_ga_vsync(crtc, screen);
         self.write_to_screen(crtc, memory, screen, video);
 
         self.hsync_active = crtc.read_ga_hsync();
