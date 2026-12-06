@@ -121,7 +121,9 @@ impl Crtc4 {
         let c0_end = core.horizontal_counter == self.register(Register::HorizontalTotal);
         let c4 = core.character_row_counter;
         let last_line = self.row_end();
-        let last_char = |row: u8| !(c4 == row && last_line && c0_end);
+        // The adjust lines count on their own counter while C4 stays at R4: none of them is the
+        // C9 = R9 line of R4 (Shaker's status test, R4 = 37 / R5 = 8).
+        let last_char = |row: u8| !(c4 == row && last_line && c0_end && !core.vertical_adjust);
         last_char(self.register(Register::VerticalTotal)) as u8
             | (last_char(self.register(Register::VerticalDisplayed).wrapping_sub(1)) as u8) << 1
             | (last_char(self.register(Register::VerticalSyncPosition).wrapping_sub(1)) as u8) << 2
