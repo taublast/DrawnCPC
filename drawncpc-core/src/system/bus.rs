@@ -68,6 +68,8 @@ pub trait Bus: Default {
     fn crtc_late_out(&self) -> bool {
         false
     }
+    /// The next port write lands early in its microsecond (see `Cpu::io_early`).
+    fn set_io_early(&mut self, _early: bool) {}
     /// Whether the floppy disk controller processed a command since the last call.
     fn take_disk_activity(&mut self) -> bool {
         false
@@ -97,6 +99,9 @@ where
     psg: SoundGenerator,
     screen: Screen,
     tape: TapeController,
+    /// The port write under way is an early one (`Cpu::io_early`).
+    #[serde(skip)]
+    io_early: bool,
 }
 
 impl<C, G> StandardBus<C, G>
@@ -150,6 +155,7 @@ where
             _ if port & 0x8000 == 0 && port & 0x4000 != 0 => {
                 self.gate_array.write_byte(memory, port, value)
             }
+            _ if port & 0x4000 == 0 && self.io_early => self.crtc.write_byte_early(port, value),
             _ if port & 0x4000 == 0 => self.crtc.write_byte(port, value),
             _ if port & 0xdf00 == 0xdf00 => memory.select_upper_rom(value),
             _ if port & 0xef00 == 0xef00 => (), // printer port (unsupported)
@@ -221,6 +227,10 @@ where
 
     fn crtc_late_out(&self) -> bool {
         self.crtc.late_out()
+    }
+
+    fn set_io_early(&mut self, early: bool) {
+        self.io_early = early;
     }
 
     fn take_disk_activity(&mut self) -> bool {

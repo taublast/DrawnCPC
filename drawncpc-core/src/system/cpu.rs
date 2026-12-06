@@ -715,6 +715,13 @@ pub trait Cpu: Default {
         0
     }
 
+    /// The next instruction is an OUTI (OUTD, OTIR, OTDR) to the CRTC of a CPC with a CRTC 0, 1
+    /// or 2: its write lands early in its 5th µs, before the CRTC's compares of that character
+    /// (CRTC Compendium 14.5.4).
+    fn io_early(&self, _memory: &impl MemRead, _crtc_late_out: bool) -> bool {
+        false
+    }
+
     /// Sets an 8-bit register (a debugger's register edit).
     fn set_register8(&mut self, register: Register8, value: u8);
 
@@ -2319,7 +2326,8 @@ where
         }
         let pc = self.registers.read_word(&Register16::PC) as usize;
         match memory.read_byte(pc) {
-            0xD3 => 2, // OUT (n),A writes in its third NOP
+            // OUT (n),A: its I/O cycle runs in the 3rd µs, as OUT (C),r's (CRTC Compendium 4.4.4).
+            0xD3 => 3,
             0xDB => 3, // IN A,(n) reads at its end
             0xED => match memory.read_byte((pc + 1) & 0xFFFF) {
                 op @ 0x40..=0x7F if op & 0x07 == 0x00 => 4, // IN r,(C): at its end
@@ -2330,11 +2338,29 @@ where
                     if crtc_late_out && to_crtc { 4 } else { 3 }
                 }
                 0xA2 | 0xAA | 0xB2 | 0xBA => 5,             // INI, IND, INIR, INDR: at the end
-                0xA3 | 0xAB | 0xB3 | 0xBB => 5,             // OUTI, OUTD, OTIR, OTDR: in the fifth (CRTC Compendium 4.4.3)
+                // OUTI, OUTD, OTIR, OTDR: in the fifth (CRTC Compendium 4.4.3). On CRTC 0, 1 and
+                // 2 the write comes at the start of that µs: it is made before the 5th µs runs
+                // and lands in the middle of the CRTC's step (`io_early`). An ASIC CRTC takes it
+                // after its step.
+                0xA3 | 0xAB | 0xB3 | 0xBB => {
+                    if self.io_early(memory, crtc_late_out) { 4 } else { 5 }
+                }
                 _ => 0,
             },
             _ => 0,
         }
+    }
+
+    fn io_early(&self, memory: &impl MemRead, crtc_late_out: bool) -> bool {
+        if crtc_late_out || self.halted || (!self.interrupt_shadow && self.irq_received && self.iff1) {
+            return false;
+        }
+        let pc = self.registers.read_word(&Register16::PC) as usize;
+        // B drops before the OUTI's port write.
+        let port_high = self.registers.read_byte(&Register8::B).wrapping_sub(1);
+        memory.read_byte(pc) == 0xED
+            && matches!(memory.read_byte((pc + 1) & 0xFFFF), 0xA3 | 0xAB | 0xB3 | 0xBB)
+            && port_high & 0x40 == 0
     }
 
     fn set_register8(&mut self, register: Register8, value: u8) {
@@ -2468,8 +2494,8 @@ mod tests {
     /// 3 and 4) and an OUTI on its 5th on every type.
     #[test]
     fn port_writes_reach_the_crtc_on_the_compendium_microsecond() {
-        // OUT (C),A; OUTI.
-        let memory = Ram::from_bytes(0x10000, &[0xed, 0x79, 0xed, 0xa3], 0x100);
+        // OUT (C),A; OUTI; OUT (n),A.
+        let memory = Ram::from_bytes(0x10000, &[0xed, 0x79, 0xed, 0xa3, 0xd3, 0x00], 0x100);
         let mut cpu = ZilogZ80::<AlgorithmicDecoder>::new(0x100);
         cpu.registers.write_byte(&Register8::B, 0xbd);
         assert_eq!(cpu.io_delay(&memory, false), 3);
@@ -2480,6 +2506,15 @@ mod tests {
         cpu.registers.write_word(&Register16::PC, 0x102);
         assert_eq!(cpu.io_delay(&memory, false), 5);
         assert_eq!(cpu.io_delay(&memory, true), 5);
+        // An OUTI to the CRTC (B drops to &BD first): made before its 5th µs on CRTC 0, 1 and 2,
+        // landing early in it (Compendium 14.5.4); after it on an ASIC CRTC.
+        cpu.registers.write_byte(&Register8::B, 0xbe);
+        assert_eq!((cpu.io_delay(&memory, false), cpu.io_early(&memory, false)), (4, true));
+        assert_eq!((cpu.io_delay(&memory, true), cpu.io_early(&memory, true)), (5, false));
+        // OUT (n),A writes in the same µs as OUT (C),r (Shaker A9: the Gate Array's ink changes
+        // from both line up).
+        cpu.registers.write_word(&Register16::PC, 0x104);
+        assert_eq!(cpu.io_delay(&memory, false), 3);
     }
 
     #[test]

@@ -72,7 +72,8 @@ for test in tests:
         if not os.path.exists(ours):
             rows.append((test['id'], name, code, 'not captured', '', '', ''))
             continue
-        if not os.path.exists(ref):
+        # A reference the site does not have was saved as its HTML error page, not a WebP.
+        if not os.path.exists(ref) or open(ref, 'rb').read(4) != b'RIFF':
             rows.append((test['id'], name, code, 'no reference', '', '', ''))
             continue
         m, dy, dx = score(ours, ref)

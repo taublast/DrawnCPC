@@ -60,14 +60,29 @@ pub struct Amstrad40007 {
     /// The mode before the one applied in this microsecond: its first 5 pixels keep it.
     #[serde(default)]
     mode_switch_from: Option<u8>,
+    /// The pens of the last three microseconds (oldest first), and whether HSYNC or VSYNC blacked
+    /// them: the pixels go out `PIXEL_DELAY` after the CRTC's character.
     #[serde(default)]
-    interrupt_hsync_active: bool,
+    pen_history: [[u8; 16]; 3],
+    #[serde(default)]
+    black_history: [bool; 3],
+    /// The last microsecond's pixels before border: its DISPEN may still change (a CRTC write
+    /// within the character) until they go out.
+    #[serde(default)]
+    character_pixels: [u8; 16],
 }
+
+/// How many mode 2 pixels (16 a µs) the Gate Array shows a character's pixels after the CRTC's
+/// character starts. An ink change shows at the same place among the pixels on every CRTC type
+/// (CRTC Compendium 9.2.2, p.49-51: an OUT (n),A or OUT (C),r colour change from the 10th pixel of
+/// the character the GA displays in the instruction's 3rd µs, the one before the CRTC's), so the
+/// pixels lag the ink by this much on all of them; the HSYNC black zone lags `black_lead` less.
+const PIXEL_DELAY: usize = 24;
 
 impl Amstrad40007 {
     fn update_interrupt_counter(&mut self, crtc: &impl crtc::CrtController) -> bool {
         let mut generate_interrupt = false;
-        if self.interrupt_hsync_active && !crtc.read_interrupt_hsync() {
+        if self.hsync_active && !crtc.read_ga_hsync() {
             self.interrupt_counter += 1;
             self.hsyncs_since_last_vsync += 1;
 
@@ -128,11 +143,11 @@ impl Amstrad40007 {
         }
     }
 
-    /// Counts the HSYNC's microseconds; when its C-HSYNC ends (the CRTC's HSYNC ends, or 6 µs in),
-    /// the monitor locks to it: the pulse runs from the 3rd µs to that end, none when the HSYNC is
+    /// Counts the HSYNC's microseconds; when its C-HSYNC ends (the HSYNC ends, or 6 µs in), the
+    /// monitor locks to it: the pulse runs from the 3rd µs to that end, none when the HSYNC is
     /// 2 µs or shorter.
     fn update_hsync(&mut self, crtc: &impl crtc::CrtController, screen: &mut screen::Screen) {
-        if crtc.read_horizontal_sync() {
+        if crtc.read_ga_hsync() {
             if !self.hsync_active {
                 self.hsync_us = 0;
                 self.c_hsync_sent = false;
@@ -141,15 +156,19 @@ impl Amstrad40007 {
             self.hsync_us = self.hsync_us.saturating_add(1);
         }
         self.since_hsync = self.since_hsync.saturating_add(1);
-        let ended = (self.hsync_active && !crtc.read_horizontal_sync()) || self.hsync_us == 7;
+        let ended = (self.hsync_active && !crtc.read_ga_hsync()) || self.hsync_us == 7;
         if ended && !self.c_hsync_sent {
             self.c_hsync_sent = true;
-            let length = if crtc.read_horizontal_sync() { 6 } else { self.hsync_us.min(6) as usize };
+            let length = if crtc.read_ga_hsync() { 6 } else { self.hsync_us.min(6) as usize };
             if length > 2 {
                 // An HSYNC cut by R3.JIT makes a C-HSYNC a quarter µs longer: its middle, where
                 // the monitor locks, comes 2 pixels later.
                 let cut = length < 6 && crtc.read_hsync_cut();
-                screen.c_hsync_end((length - 2) * 8 - if cut { 2 } else { 0 });
+                let since_middle = (length - 2) * 8 - if cut { 2 } else { 0 };
+                screen.c_hsync_end(
+                    since_middle as isize - PIXEL_DELAY as isize
+                        + crtc.monitor_calibration() as isize,
+                );
             }
         }
     }
@@ -159,7 +178,7 @@ impl Amstrad40007 {
             self.ga_vsync = true;
             self.ga_vsync_hsyncs = 0;
         }
-        if self.ga_vsync && self.hsync_active && !crtc.read_horizontal_sync() {
+        if self.ga_vsync && self.hsync_active && !crtc.read_ga_hsync() {
             self.ga_vsync_hsyncs += 1;
             if self.ga_vsync_hsyncs == 26 {
                 self.ga_vsync = false;
@@ -168,7 +187,7 @@ impl Amstrad40007 {
     }
 
     fn write_to_screen(
-        &self,
+        &mut self,
         crtc: &impl crtc::CrtController,
         memory: &mut (impl MemRead + MemManage),
         screen: &mut screen::Screen,
@@ -178,17 +197,53 @@ impl Amstrad40007 {
             screen.trigger_vsync(video);
         }
 
-        if crtc.read_horizontal_sync() || self.ga_vsync {
-            // TODO: use modified hsync/vsync durations (see http://www.cpcwiki.eu/index.php?title=CRTC#HSYNC_and_VSYNC)
-            screen.write(&[20; 16]); // black
-            return;
+        // The last character's pixels have not gone out yet: they take its DISPEN as it ended.
+        if let Some((display, half_border)) = crtc.read_previous_display() {
+            self.pen_history[2] = Self::with_border(self.character_pixels, display, half_border);
         }
-
-        if !crtc.read_display_enabled() {
-            screen.write(&[self.pen_colors[0x10]; 16]); // border
-            return;
+        self.character_pixels = self.character_pixels(crtc, memory);
+        let pens = Self::with_border(
+            self.character_pixels,
+            crtc.read_display_enabled(),
+            crtc.read_half_border(),
+        );
+        let [_, previous, current] = self.pen_history;
+        self.pen_history = [previous, current, pens];
+        let [_, previous, current] = self.black_history;
+        self.black_history = [previous, current, self.ga_vsync || crtc.read_ga_hsync()];
+        // The pixels go out `PIXEL_DELAY` after the CRTC's character, in the inks set now. HSYNC
+        // and the GA's VSYNC black what goes out while they run, from `black_lead` pixels before
+        // the CRTC's character on CRTC 0, 1 and 2 (CRTC Compendium 14.7.1).
+        let black_delay = PIXEL_DELAY - crtc.black_lead();
+        let mut out = [20; 16]; // black
+        for (pixel, colour) in out.iter_mut().enumerate() {
+            let at = 32 + pixel;
+            if !self.black_history[(at - black_delay) / 16] {
+                let at = at - PIXEL_DELAY;
+                *colour = self.pen_colors[self.pen_history[at / 16][at % 16] as usize];
+            }
         }
+        screen.write(&out);
+    }
 
+    /// The pens (16: the border) of a character's pixels: border without DISPEN, its second half
+    /// with the half border.
+    fn with_border(mut pixels: [u8; 16], display: bool, half_border: bool) -> [u8; 16] {
+        if !display {
+            return [0x10; 16];
+        }
+        if half_border {
+            pixels[8..].fill(0x10);
+        }
+        pixels
+    }
+
+    /// The pens of the 16 pixels of the two bytes the CRTC's character points at.
+    fn character_pixels(
+        &self,
+        crtc: &impl crtc::CrtController,
+        memory: &mut (impl MemRead + MemManage),
+    ) -> [u8; 16] {
         // Both bytes are decoded into one 16-pixel batch, so the screen only
         // does its gun arithmetic once per gate array step.
         let mut colors = [0; 16];
@@ -204,38 +259,33 @@ impl Amstrad40007 {
             self.decode(was, packed, &mut old);
             colors[..5].copy_from_slice(&old[..5]);
         }
-        if crtc.read_half_border() {
-            colors[8..].fill(self.pen_colors[0x10]);
-        }
-
-        screen.write(&colors);
+        colors
     }
 
-    /// The two bytes of a microsecond as 16 pixels in `mode`.
+    /// The two bytes of a microsecond as the pens of 16 pixels in `mode`.
     fn decode(&self, mode: u8, packed: [usize; 2], colors: &mut [u8; 16]) {
         for (offset, &packed) in packed.iter().enumerate() {
             let colors = &mut colors[offset * 8..][..8];
             match mode {
                 0 => {
                     for (index, color) in colors.iter_mut().enumerate() {
-                        *color = self.pen_colors[MODE0_PEN_LUT[packed][index / 4] as usize];
+                        *color = MODE0_PEN_LUT[packed][index / 4];
                     }
                 }
                 1 => {
                     for (index, color) in colors.iter_mut().enumerate() {
-                        *color = self.pen_colors[MODE1_PEN_LUT[packed][index / 2] as usize];
+                        *color = MODE1_PEN_LUT[packed][index / 2];
                     }
                 }
                 2 => {
                     for (index, color) in colors.iter_mut().enumerate() {
-                        *color = self.pen_colors[MODE2_PEN_LUT[packed][index] as usize];
+                        *color = MODE2_PEN_LUT[packed][index];
                     }
                 }
                 // Mode 3 (not in the firmware): mode 0's wide pixels, with pens 0 to 3 only.
                 _ => {
                     for (index, color) in colors.iter_mut().enumerate() {
-                        *color =
-                            self.pen_colors[(MODE0_PEN_LUT[packed][index / 4] & 0x03) as usize];
+                        *color = MODE0_PEN_LUT[packed][index / 4] & 0x03;
                     }
                 }
             }
@@ -350,8 +400,7 @@ impl GateArray for Amstrad40007 {
         self.update_ga_vsync(crtc);
         self.write_to_screen(crtc, memory, screen, video);
 
-        self.hsync_active = crtc.read_horizontal_sync();
-        self.interrupt_hsync_active = crtc.read_interrupt_hsync();
+        self.hsync_active = crtc.read_ga_hsync();
         self.vsync_active = crtc.read_vertical_sync();
 
         self.interrupt_pending
@@ -490,7 +539,7 @@ const MODE2_PEN_LUT: [[u8; 8]; 256] = {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::bus::crtc::{CrtController, HitachiHd6845s};
+    use crate::system::bus::crtc::{AnyCrtController, CrtController};
     use crate::system::bus::screen::Screen;
     use crate::system::memory::Ram;
 
@@ -503,7 +552,7 @@ mod tests {
     /// The mode shown after the first HSYNC (R2 = 46, R3 = 14) when mode 2 is written over mode 1
     /// `after` µs into that HSYNC (0: before it starts).
     fn mode_after_hsync(after: u8) -> u8 {
-        let mut crtc = HitachiHd6845s::default();
+        let mut crtc = AnyCrtController::default();
         for (register, value) in [(0, 63), (1, 40), (2, 46), (3, 0x8e), (4, 38), (6, 25), (7, 30), (9, 7)] {
             crtc.write_byte(0xbc00, register);
             crtc.write_byte(0xbd00, value);
@@ -516,7 +565,7 @@ mod tests {
         for _ in 0..64 * 3 {
             crtc.step(MasterClockTick::default());
             gate_array.step(&crtc, &mut memory, &mut screen, &mut NullVideo, MasterClockTick::default());
-            if crtc.read_horizontal_sync() {
+            if crtc.read_ga_hsync() {
                 hsync_seen = true;
             }
             if !written && (after == 0 || (hsync_seen && gate_array.since_hsync == after)) {
