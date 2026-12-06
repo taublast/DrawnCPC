@@ -104,6 +104,20 @@ impl Crtc0 {
                 self.frame_end_due = false;
                 self.core.vertical_adjust = false;
             }
+            // R4 or R9 written in C0 = 1 so that the last line is no longer one: the line opens
+            // the adjust as its first additional line, with no R5 needed (CRTC Compendium 12.2).
+            Some(4 | 9)
+                if jit
+                    && self.core.horizontal_counter == 1
+                    && self.adjust_armed
+                    && !self.core.vertical_adjust
+                    && !self.last_line() =>
+            {
+                self.core.vertical_adjust = true;
+                self.adjust_armed = false;
+                self.adjust_stepped = true;
+                self.core.adjust_lines = 1;
+            }
             Some(7) => self.r7_written(),
             Some(8) if jit => self.r8_written(),
             _ => {}
@@ -384,15 +398,9 @@ impl Crtc0 {
                 self.scan_line_managed = true;
                 if !self.core.vertical_adjust {
                     let last = self.last_line();
-                    if self.last_line_at_0 && !last {
-                        // R4 or R9 written at C0 = 1 on a last line: the line opens the adjust.
-                        self.core.vertical_adjust = true;
-                        self.adjust_armed = false;
-                        self.adjust_stepped = true;
-                        self.core.adjust_lines = 1;
-                    } else {
-                        self.adjust_armed = last;
-                    }
+                    // R4 or R9 written in C0 = 0 so that the line is no longer the last: the
+                    // frame end is cancelled and the counters go on (CRTC Compendium 12.2).
+                    self.adjust_armed = last;
                 }
                 self.c4_step_due = self.register(Register::HorizontalTotal) == 1 && self.row_end();
             }
