@@ -182,6 +182,8 @@ impl Run {
             self.log.push(format!("missing script {}", path.display()));
             return;
         };
+        // A script that steps the R9 base up itself (X) was written for Shaker 2.7's start at 06.
+        let steps_base = text.to_ascii_lowercase().contains("key_output 'x'");
         for (n, line) in text.lines().enumerate() {
             let line = line.split(';').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -211,7 +213,7 @@ impl Run {
                     let mut config = config();
                     config.crtc = self.crtc;
                     self.driver = Driver::with_config(config);
-                    self.base_set = false;
+                    self.base_set = steps_base;
                     self.test = None;
                     self.waited_extra = 0.0;
                 }
@@ -260,8 +262,8 @@ impl Run {
                         self.waited_extra += waited;
                         self.log.push(format!("{name}:{}: waited {:.2} s more for the first screen", n + 1, waited / 1e6));
                     }
-                    // Shaker 2.7's module B starts with R9 base 06; its scripts, written for 2.6,
-                    // expect 07 (X steps it up) before the first test.
+                    // Shaker 2.7's module B starts with R9 base 06; scripts written for 2.6 expect 07
+                    // (X steps it up) before the first test.
                     if self.module == 'B' && pick == "1" && !std::mem::replace(&mut self.base_set, true) {
                         self.type_text("x");
                     }
