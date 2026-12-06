@@ -852,11 +852,12 @@ mod tests {
     }
 
     /// CRTC Compendium 17.5: R1 = 0 written on the microsecond of C0 = 0 turns that line to
-    /// border, on every CRTC type; written a microsecond later it comes too late.
+    /// border on CRTC 0, 1 and 2; on CRTC 3 and 4 it comes too late there (17.5.2), as it does a
+    /// microsecond later on every type.
     #[test]
     fn r1_0_written_on_c0_0_gives_a_border_line() {
         for kind in [0, 1, 2, 4] {
-            for (written_at, border) in [(0, true), (1, false)] {
+            for (written_at, border) in [(0, kind != 4), (1, false)] {
                 let mut c = typed(kind, 38, 0);
                 frame(&mut c, |_| {});
                 // The first line: steps to C0 = written_at, then R1 = 0 lands in that microsecond.
@@ -1015,6 +1016,64 @@ mod tests {
                 (got[0] == even && got[1] == odd) || (got[0] == odd && got[1] == even),
                 "R8 = 0 on C9 = {j}: got {got:?}, want {even:?} and {odd:?}"
             );
+        }
+    }
+
+    #[test]
+    fn crtc_4_interlace_video_mode_counts_as_the_compendium_tables_show() {
+        // CRTC Compendium 19.8.4, tables p238-239: R8 = 3 written on C9 = k of C4 = 0; (C4, C9) of
+        // the lines after it.
+        let entries: [(u8, u8, &[(u8, u8)]); 4] = [
+            (7, 1, &[(0, 3), (0, 5), (0, 7), (1, 0), (1, 2), (1, 4), (1, 6), (1, 8), (2, 1), (2, 3), (2, 5), (2, 7)]),
+            (6, 1, &[(0, 3), (0, 5), (0, 7), (1, 1), (1, 3), (1, 5), (1, 7), (2, 1), (2, 3), (2, 5), (2, 7), (3, 1)]),
+            (7, 4, &[(0, 6), (0, 8), (1, 1), (1, 3), (1, 5), (1, 7), (2, 0), (2, 2), (2, 4)]),
+            (6, 4, &[(0, 6), (1, 0), (1, 2), (1, 4), (1, 6), (2, 0), (2, 2), (2, 4), (2, 6)]),
+        ];
+        for (r9, k, want) in entries {
+            let mut c = typed(4, 10, 0);
+            set(&mut c, 9, r9);
+            frame(&mut c, |_| {});
+            let mut on = false;
+            let seen = lines(&mut c, k as usize + want.len(), |c| {
+                let core = c.core();
+                if !on && core.character_row_counter == 0 && core.scan_line_counter == k && core.horizontal_counter == 10 {
+                    set(c, 8, 3);
+                    on = true;
+                }
+            });
+            let got: Vec<(u8, u8)> = seen[k as usize..].iter().map(|l| (l.0, l.1)).collect();
+            assert_eq!(got, want, "R9 = {r9}, R8 = 3 on C9 = {k}");
+        }
+        // Tables p240: R8 = 0 written on C4 = 1, C9 = j of an even (R9 = 7) or odd (R9 = 6) frame.
+        let exits: [(u8, bool, u8, &[(u8, u8)]); 2] = [
+            (7, false, 1, &[(1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (2, 0)]),
+            (6, true, 1, &[(1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (2, 0), (2, 1), (2, 2)]),
+        ];
+        for (r9, odd, j, want) in exits {
+            let mut c = typed(4, 10, 0);
+            set(&mut c, 9, r9);
+            set(&mut c, 8, 3);
+            // To a frame of that parity: in interlace video mode it starts on C9 = ParityFrame.
+            let mut row_was = 1;
+            loop {
+                let l = lines(&mut c, 1, |_| {})[0];
+                let start = row_was != 0 && l.0 == 0;
+                row_was = l.0;
+                if start && (l.1 & 1 != 0) == odd {
+                    break;
+                }
+            }
+            let mut off = false;
+            let seen = lines(&mut c, 30, |c| {
+                let core = c.core();
+                if !off && core.character_row_counter == 1 && core.scan_line_counter == j && core.horizontal_counter == 10 {
+                    set(c, 8, 0);
+                    off = true;
+                }
+            });
+            let from = seen.iter().position(|l| l.0 == 1 && l.1 == j).unwrap() + 1;
+            let got: Vec<(u8, u8)> = seen[from..from + want.len()].iter().map(|l| (l.0, l.1)).collect();
+            assert_eq!(got, want, "R9 = {r9}, R8 = 0 on C4 = 1, C9 = {j}");
         }
     }
 
