@@ -71,6 +71,10 @@ pub struct Crtc0 {
     previous_hsync: bool,
     /// The HSYNC ended on its count in this character: C0 = R2 here starts no new one.
     hsync_ended: bool,
+    /// This character is C0 = 2 of a last line: the end of the frame (or the adjust) it decided
+    /// still follows an R4 written in it.
+    #[serde(default)]
+    last_line_at_2: bool,
 }
 
 impl Crtc0 {
@@ -94,6 +98,12 @@ impl Crtc0 {
             // R3l = 0 gives no HSYNC (CRTC Compendium 14.6).
             Some(2) if jit && !self.hsync_ended => self.core.r2_written(false),
             Some(3) if jit => self.core.r3_written(),
+            // CRTC 0 decides at the end of C0 = 2 whether the line is the frame's last: an R4 written
+            // in that character still counts, and C4 then counts on (CRTC Compendium 13.2.1).
+            Some(4) if jit && self.last_line_at_2 && !self.last_line() => {
+                self.frame_end_due = false;
+                self.core.vertical_adjust = false;
+            }
             Some(7) => self.r7_written(),
             Some(8) if jit => self.r8_written(),
             _ => {}
@@ -359,6 +369,7 @@ impl Crtc0 {
     /// The character the counters reach: the compares this position makes.
     fn at_character(&mut self) {
         let c0 = self.core.horizontal_counter;
+        self.last_line_at_2 = false;
         if c0 == self.register(Register::HorizontalTotal) / 2 {
             if std::mem::take(&mut self.mid_vsync_due) {
                 self.core.vsync = true;
@@ -407,6 +418,7 @@ impl Crtc0 {
                         self.c9_goes_on = true;
                     }
                 }
+                self.last_line_at_2 = self.adjust_armed;
                 if std::mem::take(&mut self.adjust_armed) {
                     if self.register(Register::VerticalTotalAdjust) > 0 {
                         self.core.vertical_adjust = true;
