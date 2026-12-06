@@ -67,6 +67,8 @@ pub struct Crtc0 {
     display: bool,
     /// DISPEN and the half border the previous character ended with.
     previous_display: (bool, bool),
+    /// The HSYNC ended on its count in this character: C0 = R2 here starts no new one.
+    hsync_ended: bool,
 }
 
 impl Crtc0 {
@@ -88,7 +90,7 @@ impl Crtc0 {
                 }
             }
             // R3l = 0 gives no HSYNC (CRTC Compendium 14.6).
-            Some(2) if jit => self.core.r2_written(false),
+            Some(2) if jit && !self.hsync_ended => self.core.r2_written(false),
             Some(3) if jit => self.core.r3_written(),
             Some(7) => self.r7_written(),
             Some(8) if jit => self.r8_written(),
@@ -439,7 +441,11 @@ impl Crtc0 {
         }
 
         // HSYNC from C0 = R2, for R3l characters (none for 0).
-        self.core.compare_r2(false);
+        // Two HSYNCs are never contiguous: C0 = R2 on the character where C3l reaches R3l starts
+        // none (CRTC Compendium 15.3.1, 15.3.3).
+        if !self.hsync_ended {
+            self.core.compare_r2(false);
+        }
 
         let first_line_r6 = self.core.character_row_counter == 0
             && self.core.scan_line_counter == 0
@@ -527,7 +533,9 @@ impl CrtController for Crtc0 {
             self.line_start();
         }
         land_early_write!(self);
+        let hsync_was = self.core.hsync;
         self.core.count_hsync(false);
+        self.hsync_ended = hsync_was && !self.core.hsync;
         self.at_character();
         let (display, address) = (self.read_display_enabled(), self.read_address());
         self.core.end_step(was, display, address);

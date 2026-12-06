@@ -713,6 +713,25 @@ mod tests {
         }
     }
 
+    /// CRTC Compendium 15.3.1, 15.3.3: on CRTC 0 C0 = R2 on the character where C3l reaches R3l
+    /// starts no new HSYNC (R2 moved there during the HSYNC: one HSYNC of R3l characters).
+    #[test]
+    fn crtc_0_starts_no_hsync_where_the_last_one_ends() {
+        let mut c = typed(0, 38, 0);
+        set(&mut c, 2, 11);
+        set(&mut c, 3, 0x8a);
+        frame(&mut c, |_| {});
+        let mut hsync = 0;
+        for _ in 0..64 {
+            c.step(MasterClockTick::default());
+            if c.core().horizontal_counter == 13 {
+                set(&mut c, 2, 21);
+            }
+            hsync += c.read_horizontal_sync() as u32;
+        }
+        assert_eq!(hsync, 10);
+    }
+
     /// CRTC Compendium 19.2.3: a skew of 1 or 2 shows characters from C0 = skew to R1 + skew - 1.
     #[test]
     fn crtc_0_skew_moves_the_characters_right() {
