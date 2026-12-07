@@ -44,9 +44,9 @@ pub trait MemManage {
 
     fn select_upper_rom(&mut self, upper_rom_nr: u8);
 
-    /// The base 64K's RAM at `address`, whatever is paged in: what the Gate Array reads for the
-    /// screen.
-    fn read_base_ram_byte(&self, address: usize) -> u8;
+    /// The base 64K's RAM at `address` and the byte after, whatever is paged in: what the Gate
+    /// Array reads for the screen each microsecond.
+    fn read_base_ram_bytes(&self, address: usize) -> [u8; 2];
 
     fn set_extended_ram_config(&mut self, bank: u8, config: u8);
 }
@@ -203,8 +203,8 @@ impl MemManage for Ram {
 
     fn select_upper_rom(&mut self, _upper_rom_nr: u8) {}
 
-    fn read_base_ram_byte(&self, address: usize) -> u8 {
-        self.read_byte(address)
+    fn read_base_ram_bytes(&self, address: usize) -> [u8; 2] {
+        [self.read_byte(address), self.read_byte(address + 1)]
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, _config: u8) {}
@@ -367,8 +367,8 @@ impl MemManage for MemoryCpcX64 {
         self.selected_upper_rom = upper_rom_nr;
     }
 
-    fn read_base_ram_byte(&self, address: usize) -> u8 {
-        self.ram.read_byte(address)
+    fn read_base_ram_bytes(&self, address: usize) -> [u8; 2] {
+        self.ram.read_base_ram_bytes(address)
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, _config: u8) {}
@@ -564,8 +564,8 @@ impl MemManage for MemoryCpc6128 {
         self.memory.select_upper_rom(upper_rom_nr);
     }
 
-    fn read_base_ram_byte(&self, address: usize) -> u8 {
-        self.memory.read_base_ram_byte(address)
+    fn read_base_ram_bytes(&self, address: usize) -> [u8; 2] {
+        self.memory.read_base_ram_bytes(address)
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, config: u8) {
@@ -666,10 +666,10 @@ impl MemManage for AnyMemory {
         }
     }
 
-    fn read_base_ram_byte(&self, address: usize) -> u8 {
+    fn read_base_ram_bytes(&self, address: usize) -> [u8; 2] {
         match self {
-            AnyMemory::CpcX64(memory) => memory.read_base_ram_byte(address),
-            AnyMemory::Cpc6128(memory) => memory.read_base_ram_byte(address),
+            AnyMemory::CpcX64(memory) => memory.read_base_ram_bytes(address),
+            AnyMemory::Cpc6128(memory) => memory.read_base_ram_bytes(address),
         }
     }
 
@@ -747,8 +747,8 @@ impl MemManage for TestMemory {
         // Noop
     }
 
-    fn read_base_ram_byte(&self, address: usize) -> u8 {
-        self.read_byte(address)
+    fn read_base_ram_bytes(&self, address: usize) -> [u8; 2] {
+        [self.read_byte(address), self.read_byte(address + 1)]
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, _config: u8) {
@@ -863,7 +863,7 @@ mod tests {
         for config in 0..8 {
             let memory = marked_memory(config);
             let read: Vec<u8> =
-                [0x0000, 0x4000, 0x8000, 0xc000].iter().map(|a| memory.read_base_ram_byte(*a)).collect();
+                [0x0000, 0x4000, 0x8000, 0xc000].iter().map(|a| memory.read_base_ram_bytes(*a)[0]).collect();
             assert_eq!(read, [0xb0, 0xb1, 0xb2, 0xb3], "config {config}");
         }
     }

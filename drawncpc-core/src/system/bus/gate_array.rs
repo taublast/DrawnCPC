@@ -302,8 +302,7 @@ impl Amstrad40007 {
     ) -> ([u8; 16], [usize; 2]) {
         // Both bytes are decoded into one 16-pixel batch, so the screen only
         // does its gun arithmetic once per gate array step.
-        let address = crtc.read_address();
-        let packed = [address, address + 1].map(|at| memory.read_base_ram_byte(at) as usize);
+        let packed = memory.read_base_ram_bytes(crtc.read_address()).map(usize::from);
         (self.decode(self.current_screen_mode, packed), packed)
     }
 
