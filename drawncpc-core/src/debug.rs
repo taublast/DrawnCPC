@@ -244,8 +244,11 @@ pub trait Debuggable: Snapshottable {
     const SOURCE: DebugSource;
     type Event: Into<DebugEvent>;
 
+    #[inline]
     fn emit_debug_event(&self, event: Self::Event, master_clock: MasterClockTick) {
-        emit_event(Self::SOURCE, event.into(), master_clock);
+        if listening() {
+            emit_event(Self::SOURCE, event.into(), master_clock);
+        }
     }
 }
 
