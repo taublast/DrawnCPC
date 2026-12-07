@@ -269,13 +269,19 @@ impl Amstrad40007 {
         // The pixels go out `PIXEL_DELAY` after the CRTC's character, in the inks set now. HSYNC
         // and the GA's VSYNC black what goes out while they run, from `black_lead` pixels before
         // the CRTC's character on CRTC 0, 1 and 2 (CRTC Compendium 14.7.1).
-        let black_delay = PIXEL_DELAY - crtc.black_lead();
+        let black_from = 32 + crtc.black_lead() - PIXEL_DELAY;
+        let black = [self.black_history[black_from / 16], self.black_history[(black_from + 15) / 16]];
+        let pens = &self.pen_history.as_flattened()[32 - PIXEL_DELAY..][..16];
         let mut out = [20; 16]; // black
-        for (pixel, colour) in out.iter_mut().enumerate() {
-            let at = 32 + pixel;
-            if !self.black_history[(at - black_delay) / 16] {
-                let at = at - PIXEL_DELAY;
-                *colour = self.pen_colors[self.pen_history[at / 16][at % 16] as usize];
+        if black == [false, false] {
+            for (colour, &pen) in out.iter_mut().zip(pens) {
+                *colour = self.pen_colors[pen as usize];
+            }
+        } else if black != [true, true] {
+            for (pixel, (colour, &pen)) in out.iter_mut().zip(pens).enumerate() {
+                if !self.black_history[(black_from + pixel) / 16] {
+                    *colour = self.pen_colors[pen as usize];
+                }
             }
         }
         screen.write(&out);
