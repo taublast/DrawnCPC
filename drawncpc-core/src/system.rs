@@ -58,8 +58,10 @@ where
 
     pub fn emulate(&mut self, video: &mut impl VideoSink, audio: &mut impl AudioSink) -> u8 {
         // A port access happens late in its instruction: the machine runs on until then.
-        let io_delay = self.cpu.io_delay(&self.memory, self.bus.crtc_late_out());
-        let io_early = self.cpu.io_early(&self.memory, self.bus.crtc_late_out());
+        let late_out = self.bus.crtc_late_out();
+        let io_delay = self.cpu.io_delay(&self.memory, late_out);
+        // An early write is a port access too: none without an I/O delay.
+        let io_early = io_delay > 0 && self.cpu.io_early(&self.memory, late_out);
         let samples_early = self.cpu.samples_interrupt_early();
         let mut interrupt_line = false;
         let mut line_before_last = false;
@@ -110,7 +112,7 @@ where
         }
         // An instruction that samples INT early in its last µs misses an INT the Gate Array raised
         // in that µs on CRTC 0, 1 and 2; an ASIC CRTC ends HSYNC early enough (Compendium 27.7.2).
-        if self.cpu.samples_interrupt_early() && !self.bus.crtc_late_out() {
+        if self.cpu.samples_interrupt_early() && !late_out {
             interrupt_line = line_before_last;
         }
         self.cpu.set_interrupt_line(interrupt_line);
