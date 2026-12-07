@@ -317,12 +317,6 @@ impl CrtController for Crtc4 {
         3
     }
 
-    /// The CTM sold with a CRTC 4 CPC is calibrated for its HSYNC, a microsecond later than CRTC
-    /// 0's, so the picture sits where it does on the others (CRTC Compendium 15.1, p.146).
-    fn monitor_calibration(&self) -> usize {
-        16
-    }
-
     /// An OUT (C),r reaches it on its 4th microsecond, not the 3rd (CRTC Compendium 4.4.3).
     fn late_out(&self) -> bool {
         true

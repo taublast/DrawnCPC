@@ -197,11 +197,7 @@ impl Amstrad40007 {
                 let cut = length < 6 && crtc.read_hsync_cut();
                 let since_middle = (length - 2) * 8 - if cut { 2 } else { 0 };
                 let width = (length - 2) * 16 + if cut { 4 } else { 0 };
-                screen.c_hsync_end(
-                    since_middle as isize - PIXEL_DELAY as isize
-                        + crtc.monitor_calibration() as isize,
-                    width as isize,
-                );
+                screen.c_hsync_end(since_middle as isize - PIXEL_DELAY as isize, width as isize);
             }
         }
     }

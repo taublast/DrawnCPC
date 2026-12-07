@@ -91,12 +91,6 @@ pub trait CrtController: Default {
         5
     }
 
-    /// How many mode 2 pixels the monitor sold with this CRTC is calibrated to the right, for an
-    /// HSYNC that comes later than CRTC 0's.
-    fn monitor_calibration(&self) -> usize {
-        0
-    }
-
     /// The CRTC type the chip behaves as (0, 1, 2 or 4; 3 behaves as 4).
     fn set_type(&mut self, _kind: u8) {}
     /// An ASIC CRTC (types 3 and 4) misses an OUT (C),r on its 3rd µs and takes it on the 4th.
@@ -631,10 +625,6 @@ impl CrtController for AnyCrtController {
 
     fn mode_switch_pixel(&self) -> usize {
         each!(self, chip => chip.mode_switch_pixel())
-    }
-
-    fn monitor_calibration(&self) -> usize {
-        each!(self, chip => chip.monitor_calibration())
     }
 
     /// Puts the chip of that type in the socket (3 is the AMS40226 of type 4's family).
