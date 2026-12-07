@@ -248,8 +248,7 @@ impl Amstrad40007 {
         // its 4th on CRTC 4. On CRTC 1 that is where an HSYNC of 2 µs gives the display back, on
         // the others a pixel later (CRTC Compendium 9.3.4.1).
         if self.mode_switch_from.is_some() {
-            let mut now = [0; 16];
-            self.decode(self.current_screen_mode, self.character_bytes, &mut now);
+            let now = self.decode(self.current_screen_mode, self.character_bytes);
             let from = crtc.mode_switch_pixel();
             for (pen, now) in self.pen_history[2][from..].iter_mut().zip(&now[from..]) {
                 if *pen != 0x10 {
@@ -303,41 +302,15 @@ impl Amstrad40007 {
     ) -> ([u8; 16], [usize; 2]) {
         // Both bytes are decoded into one 16-pixel batch, so the screen only
         // does its gun arithmetic once per gate array step.
-        let mut colors = [0; 16];
         let address = crtc.read_address();
         let packed = [address, address + 1].map(|at| memory.read_base_ram_byte(at) as usize);
-        self.decode(self.current_screen_mode, packed, &mut colors);
-        (colors, packed)
+        (self.decode(self.current_screen_mode, packed), packed)
     }
 
     /// The two bytes of a microsecond as the pens of 16 pixels in `mode`.
-    fn decode(&self, mode: u8, packed: [usize; 2], colors: &mut [u8; 16]) {
-        for (offset, &packed) in packed.iter().enumerate() {
-            let colors = &mut colors[offset * 8..][..8];
-            match mode {
-                0 => {
-                    for (index, color) in colors.iter_mut().enumerate() {
-                        *color = MODE0_PEN_LUT[packed][index / 4];
-                    }
-                }
-                1 => {
-                    for (index, color) in colors.iter_mut().enumerate() {
-                        *color = MODE1_PEN_LUT[packed][index / 2];
-                    }
-                }
-                2 => {
-                    for (index, color) in colors.iter_mut().enumerate() {
-                        *color = MODE2_PEN_LUT[packed][index];
-                    }
-                }
-                // Mode 3 (not in the firmware): mode 0's wide pixels, with pens 0 to 3 only.
-                _ => {
-                    for (index, color) in colors.iter_mut().enumerate() {
-                        *color = MODE0_PEN_LUT[packed][index / 4] & 0x03;
-                    }
-                }
-            }
-        }
+    fn decode(&self, mode: u8, packed: [usize; 2]) -> [u8; 16] {
+        let lut = &PIXEL_LUT[(mode & 0x03) as usize];
+        (((lut[packed[1]] as u128) << 64) | lut[packed[0]] as u128).to_le_bytes()
     }
 }
 
@@ -539,6 +512,31 @@ const fn mode1_pen(b: u8) -> u8 {
     ((b & 0x80) >> 7) | ((b & 0x08) >> 2)
 }
 
+/// The pens of a byte's 8 mode 2 pixels in each mode (3, not in the firmware: mode 0's wide
+/// pixels with pens 0 to 3 only), as one little-endian word.
+const PIXEL_LUT: [[u64; 256]; 4] = {
+    let mut t = [[0u64; 256]; 4];
+    let mut i = 0;
+    while i < 256 {
+        let mut pixels = [[0u8; 8]; 4];
+        let mut x = 0;
+        while x < 8 {
+            pixels[0][x] = MODE0_PEN_LUT[i][x / 4];
+            pixels[1][x] = MODE1_PEN_LUT[i][x / 2];
+            pixels[2][x] = MODE2_PEN_LUT[i][x];
+            pixels[3][x] = MODE0_PEN_LUT[i][x / 4] & 0x03;
+            x += 1;
+        }
+        let mut mode = 0;
+        while mode < 4 {
+            t[mode][i] = u64::from_le_bytes(pixels[mode]);
+            mode += 1;
+        }
+        i += 1;
+    }
+    t
+};
+
 const MODE0_PEN_LUT: [[u8; 2]; 256] = {
     let mut t = [[0u8; 2]; 256];
     let mut i = 0;
@@ -666,9 +664,7 @@ mod tests {
                 memory.write_byte(address, 0xaa);
             }
             let mut screen = Screen::default();
-            let (mut old, mut new) = ([0; 16], [0; 16]);
-            gate_array.decode(1, [0xaa, 0xaa], &mut old);
-            gate_array.decode(2, [0xaa, 0xaa], &mut new);
+            let (old, new) = (gate_array.decode(1, [0xaa, 0xaa]), gate_array.decode(2, [0xaa, 0xaa]));
             let from = crtc.mode_switch_pixel();
             // The mode is written on the 3rd line, inside the display.
             for step in 0..64 * 4 {
