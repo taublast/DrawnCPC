@@ -229,6 +229,12 @@ impl Crtc1 {
             self.pointer_from_r12 = true;
             self.rfd_parity = false;
         }
+        // While C4 = 0, every line start loads VMA from R12 / R13 whatever C9 (CRTC Compendium
+        // 12.1, 20.3.2): a C9 = R9 met at C0 = R1 that a later R9 write turns into a mid-row line
+        // does not end it.
+        if core.character_row_counter == 0 {
+            self.pointer_from_r12 = true;
+        }
         // Until C0 = R1 on C9 = R9 updates VMA' (C4 = 0's last line, normally), VMA takes R12 /
         // R13 on every line; the rows after start from VMA'. With R1 > R0, C9 = R9 alone ends it
         // and VMA' stays frozen: an R12 / R13 change shows on the C4 = 0 row only (CRTC
