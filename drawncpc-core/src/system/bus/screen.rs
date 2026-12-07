@@ -157,7 +157,12 @@ impl Screen {
         }
         for row in line * 2..line * 2 + 2 {
             let start = (row * SCREEN_BUFFER_WIDTH + x) * 4;
-            self.buffer[start..start + count * 4].copy_from_slice(&pixels[..count * 4]);
+            // A whole batch is a fixed-size copy (no memcpy call).
+            if let Ok(whole) = <&mut [u8; PIXELS_PER_WRITE * 4]>::try_from(&mut self.buffer[start..][..count * 4]) {
+                *whole = pixels;
+            } else {
+                self.buffer[start..start + count * 4].copy_from_slice(&pixels[..count * 4]);
+            }
         }
     }
 
