@@ -304,12 +304,8 @@ impl Amstrad40007 {
         // Both bytes are decoded into one 16-pixel batch, so the screen only
         // does its gun arithmetic once per gate array step.
         let mut colors = [0; 16];
-        memory.force_base_ram_read(true);
-        let mut packed = [0; 2];
-        for (offset, byte) in packed.iter_mut().enumerate() {
-            *byte = memory.read_byte(crtc.read_address() + offset) as usize;
-        }
-        memory.force_base_ram_read(false);
+        let address = crtc.read_address();
+        let packed = [address, address + 1].map(|at| memory.read_base_ram_byte(at) as usize);
         self.decode(self.current_screen_mode, packed, &mut colors);
         (colors, packed)
     }

@@ -44,7 +44,9 @@ pub trait MemManage {
 
     fn select_upper_rom(&mut self, upper_rom_nr: u8);
 
-    fn force_base_ram_read(&mut self, force: bool);
+    /// The base 64K's RAM at `address`, whatever is paged in: what the Gate Array reads for the
+    /// screen.
+    fn read_base_ram_byte(&self, address: usize) -> u8;
 
     fn set_extended_ram_config(&mut self, bank: u8, config: u8);
 }
@@ -201,7 +203,9 @@ impl MemManage for Ram {
 
     fn select_upper_rom(&mut self, _upper_rom_nr: u8) {}
 
-    fn force_base_ram_read(&mut self, _force: bool) {}
+    fn read_base_ram_byte(&self, address: usize) -> u8 {
+        self.read_byte(address)
+    }
 
     fn set_extended_ram_config(&mut self, _bank: u8, _config: u8) {}
 }
@@ -236,7 +240,6 @@ pub struct MemoryCpcX64 {
     upper_roms: HashMap<u8, Rom>,
     selected_upper_rom: u8,
     upper_rom_enabled: bool,
-    ram_read_forced: bool,
 }
 
 impl MemoryCpcX64 {
@@ -260,7 +263,6 @@ impl MemoryCpcX64 {
             upper_roms,
             selected_upper_rom: 0,
             upper_rom_enabled: true,
-            ram_read_forced: false,
         }
     }
 
@@ -326,10 +328,6 @@ impl MemRead for MemoryCpcX64 {
     }
 
     fn read_byte(&self, address: usize) -> u8 {
-        if self.ram_read_forced {
-            return self.ram.read_byte(address);
-        }
-
         // TODO: define proper constants
         if self.lower_rom_enabled && address < 0x4000 {
             return self.lower_rom.read_byte(address);
@@ -369,8 +367,8 @@ impl MemManage for MemoryCpcX64 {
         self.selected_upper_rom = upper_rom_nr;
     }
 
-    fn force_base_ram_read(&mut self, force: bool) {
-        self.ram_read_forced = force;
+    fn read_base_ram_byte(&self, address: usize) -> u8 {
+        self.ram.read_byte(address)
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, _config: u8) {}
@@ -497,8 +495,7 @@ impl MemRead for MemoryCpc6128 {
     }
 
     fn read_byte(&self, address: usize) -> u8 {
-        // The Gate Array's screen reads (forced) always see the base 64K.
-        if self.extended_ram_config == 0 || self.memory.ram_read_forced {
+        if self.extended_ram_config == 0 {
             return self.memory.read_byte(address);
         }
 
@@ -567,8 +564,8 @@ impl MemManage for MemoryCpc6128 {
         self.memory.select_upper_rom(upper_rom_nr);
     }
 
-    fn force_base_ram_read(&mut self, force: bool) {
-        self.memory.force_base_ram_read(force);
+    fn read_base_ram_byte(&self, address: usize) -> u8 {
+        self.memory.read_base_ram_byte(address)
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, config: u8) {
@@ -669,10 +666,10 @@ impl MemManage for AnyMemory {
         }
     }
 
-    fn force_base_ram_read(&mut self, force: bool) {
+    fn read_base_ram_byte(&self, address: usize) -> u8 {
         match self {
-            AnyMemory::CpcX64(memory) => memory.force_base_ram_read(force),
-            AnyMemory::Cpc6128(memory) => memory.force_base_ram_read(force),
+            AnyMemory::CpcX64(memory) => memory.read_base_ram_byte(address),
+            AnyMemory::Cpc6128(memory) => memory.read_base_ram_byte(address),
         }
     }
 
@@ -750,8 +747,8 @@ impl MemManage for TestMemory {
         // Noop
     }
 
-    fn force_base_ram_read(&mut self, _force: bool) {
-        // Noop
+    fn read_base_ram_byte(&self, address: usize) -> u8 {
+        self.read_byte(address)
     }
 
     fn set_extended_ram_config(&mut self, _bank: u8, _config: u8) {
@@ -864,9 +861,9 @@ mod tests {
     #[test]
     fn the_screen_reads_base_ram_in_every_config() {
         for config in 0..8 {
-            let mut memory = marked_memory(config);
-            memory.force_base_ram_read(true);
-            let read: Vec<u8> = [0x0000, 0x4000, 0x8000, 0xc000].iter().map(|a| memory.read_byte(*a)).collect();
+            let memory = marked_memory(config);
+            let read: Vec<u8> =
+                [0x0000, 0x4000, 0x8000, 0xc000].iter().map(|a| memory.read_base_ram_byte(*a)).collect();
             assert_eq!(read, [0xb0, 0xb1, 0xb2, 0xb3], "config {config}");
         }
     }
