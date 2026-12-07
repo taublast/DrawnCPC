@@ -184,9 +184,29 @@ where
         self.fdc.step(master_clock);
         self.tape.step();
         self.psg.step(audio);
-        self.crtc.step(master_clock);
-        self.gate_array
-            .step(&self.crtc, memory, &mut self.screen, video, master_clock)
+        // The CRTC and the Gate Array run on the chip in the socket, picked once a microsecond:
+        // their many calls to it are then direct.
+        struct Step<'a, G, M, V> {
+            gate_array: &'a mut G,
+            memory: &'a mut M,
+            screen: &'a mut Screen,
+            video: &'a mut V,
+            master_clock: MasterClockTick,
+        }
+        impl<G: GateArray, M: MemRead + MemManage, V: VideoSink> crtc::ChipWork for Step<'_, G, M, V> {
+            type Out = bool;
+            fn run<C: CrtController>(self, crtc: &mut C) -> bool {
+                crtc.step(self.master_clock);
+                self.gate_array.step(crtc, self.memory, self.screen, self.video, self.master_clock)
+            }
+        }
+        self.crtc.with_chip(Step {
+            gate_array: &mut self.gate_array,
+            memory,
+            screen: &mut self.screen,
+            video,
+            master_clock,
+        })
     }
 
     fn acknowledge_interrupt(&mut self) {

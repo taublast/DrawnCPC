@@ -210,9 +210,15 @@ thread_local! {
 /// microsecond).
 static SUBSCRIPTIONS: AtomicUsize = AtomicUsize::new(0);
 
+/// A debugger listens to the events.
+#[inline]
+pub fn listening() -> bool {
+    SUBSCRIPTIONS.load(Ordering::Relaxed) != 0
+}
+
 #[inline]
 pub fn emit_event(source: DebugSource, event: DebugEvent, master_clock: MasterClockTick) {
-    if SUBSCRIPTIONS.load(Ordering::Relaxed) == 0 {
+    if !listening() {
         return;
     }
     let no_subscriptions = DEBUG_SUBSCRIPTION_REGISTRY

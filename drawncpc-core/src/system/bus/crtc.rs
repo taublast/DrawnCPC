@@ -97,6 +97,21 @@ pub trait CrtController: Default {
     fn late_out(&self) -> bool {
         false
     }
+
+    /// Runs `work` on the chip itself: a socket that holds one of several chips picks it once,
+    /// and the work's many calls to it are direct.
+    fn with_chip<W: ChipWork>(&mut self, work: W) -> W::Out
+    where
+        Self: Sized,
+    {
+        work.run(self)
+    }
+}
+
+/// Work done on a CRTC chip whose type is known at compile time (`CrtController::with_chip`).
+pub trait ChipWork {
+    type Out;
+    fn run<C: CrtController>(self, chip: &mut C) -> Self::Out;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
@@ -432,7 +447,11 @@ impl Core {
     }
 
     /// The step ends: the debugger hears what changed.
+    #[inline]
     fn end_step(&mut self, (c0, c9, c4): (u8, u8, u8), display_enabled: bool, address: usize) {
+        if !crate::debug::listening() {
+            return;
+        }
         self.emit(CrtcDebugEvent::CountersChanged {
             character_row_is: self.character_row_counter,
             character_row_was: c4,
@@ -640,6 +659,10 @@ impl CrtController for AnyCrtController {
 
     fn late_out(&self) -> bool {
         each!(self, chip => chip.late_out())
+    }
+
+    fn with_chip<W: ChipWork>(&mut self, work: W) -> W::Out {
+        each!(self, chip => work.run(chip))
     }
 }
 
