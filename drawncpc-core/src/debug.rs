@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{cell::RefCell, collections::HashMap};
 
 use event::DebugEvent;
@@ -159,11 +160,14 @@ impl SubscriptionRegistry {
         self.next_id.0 += 1;
 
         self.active_subscriptions.insert(id, current_sequence);
+        SUBSCRIPTIONS.fetch_add(1, Ordering::Relaxed);
         id
     }
 
     fn unsubscribe(&mut self, id: SubscriptionId) {
-        self.active_subscriptions.remove(&id);
+        if self.active_subscriptions.remove(&id).is_some() {
+            SUBSCRIPTIONS.fetch_sub(1, Ordering::Relaxed);
+        }
 
         if self.active_subscriptions.is_empty() {
             DEBUG_EVENT_LOG.with_borrow_mut(|log| {
@@ -202,7 +206,15 @@ thread_local! {
         RefCell::new(SubscriptionRegistry::new());
 }
 
+/// Subscriptions on every thread: with none, an event costs one load (the chips emit some every
+/// microsecond).
+static SUBSCRIPTIONS: AtomicUsize = AtomicUsize::new(0);
+
+#[inline]
 pub fn emit_event(source: DebugSource, event: DebugEvent, master_clock: MasterClockTick) {
+    if SUBSCRIPTIONS.load(Ordering::Relaxed) == 0 {
+        return;
+    }
     let no_subscriptions = DEBUG_SUBSCRIPTION_REGISTRY
         .with_borrow(|registry| registry.active_subscriptions.is_empty());
     if no_subscriptions {

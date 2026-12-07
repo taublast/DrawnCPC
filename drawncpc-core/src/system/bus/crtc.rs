@@ -241,6 +241,7 @@ impl Core {
         self.registers[register as usize]
     }
 
+    #[inline]
     fn emit(&self, event: CrtcDebugEvent) {
         emit_event(DebugSource::Crtc, event.into(), self.master_clock);
     }
