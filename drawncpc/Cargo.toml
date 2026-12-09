@@ -51,3 +51,7 @@ panic = "abort"
 
 # Its own workspace: the egui frontend's workspace stays untouched.
 [workspace]
+
+# The engine from its 1.8.0 branch until 1.8.0 is on crates.io (then this goes away).
+[patch.crates-io]
+drawnui = { git = "https://github.com/DrawnUi/DrawnUi.Rust.git", rev = "18cbf91" }
