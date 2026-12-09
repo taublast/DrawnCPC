@@ -43,6 +43,8 @@ pub enum Action {
     Settings,
     /// Shows or hides the CPC's keyboard under its screen.
     ToggleKeyboard,
+    /// The CPC alone on the screen: no menus, no keyboard (Esc leaves).
+    ToggleFullscreen,
     /// Help > How to use.
     Help,
     /// Help > About.
@@ -151,7 +153,8 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             file.extend([Entry::Separator, line(tr("Exit"), "", Action::Exit)]);
             file
         }
-        // Reset first (a fresh machine) and the joystick switch (how the arrows reach the CPC);
+        // Reset first (a fresh machine), the joystick switch (how the arrows reach the CPC) and
+        // fullscreen (how the CPC is seen);
         // then what a CPC user types most, in the order of a session (see the disk, start it,
         // read, clear); then the lines typed last.
         COMMANDS_MENU => {
@@ -159,6 +162,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
                 line(tr("Reset"), "", Action::Reset),
                 line(tr("Screenshot"), "", Action::Screenshot),
                 Entry::Line { text: tr("Joystick").into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
+                Entry::Line { text: tr("Fullscreen").into(), shortcut: "", action: Some(Action::ToggleFullscreen), checked: Some(app.fullscreen) },
                 Entry::Separator,
             ];
             macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));

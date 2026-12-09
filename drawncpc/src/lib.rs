@@ -183,6 +183,12 @@ pub struct App {
     /// The CPC's keyboard drawn under its screen, and what the pointer does on it.
     keyboard_view: Handle<SkiaLayout>,
     keyboard_button: Handle<SkiaShape>,
+    /// The CPC alone on the screen: the top bar and the CPC's keyboard hidden, the window or the
+    /// browser fullscreen.
+    pub fullscreen: bool,
+    /// How long the button that leaves fullscreen still shows, in ms: a mouse move or a touch
+    /// brings it for a moment (a phone has no Esc).
+    fullscreen_exit_ms: f32,
     keyboard_height: f32,
     drawn_keys: cpc_keyboard::DrawnKeys,
     /// The Insert disk dialog, open on a thread of its own: the app keeps running while it is
@@ -276,6 +282,8 @@ impl App {
             settings: settings::Settings::default(),
             keyboard_view: Handle::default(),
             keyboard_button: Handle::default(),
+            fullscreen: false,
+            fullscreen_exit_ms: 0.0,
             keyboard_height: 0.0,
             drawn_keys: cpc_keyboard::DrawnKeys::default(),
             last_disk_file: files.as_ref().map(|d| d.join("last-disk.txt")),
@@ -605,6 +613,19 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     let keys: Vec<KeyInput> = keys.into_iter().filter(|k| !is_shot(k)).collect();
     if shot_pressed {
         screenshot(app, cx);
+    }
+    // Fullscreen: Esc leaves it, the CPC never gets that Esc (as in a browser's fullscreen).
+    let keys: Vec<KeyInput> = if app.fullscreen {
+        let escape = keys.iter().any(|k| matches!(k, KeyInput::Down("Escape", _)));
+        if escape {
+            set_fullscreen(app, cx, false);
+        }
+        keys.into_iter().filter(|k| !matches!(k, KeyInput::Down("Escape", _) | KeyInput::Up("Escape"))).collect()
+    } else {
+        keys
+    };
+    if app.fullscreen_exit_ms > 0.0 {
+        app.fullscreen_exit_ms = (app.fullscreen_exit_ms - delta * 1000.0).max(0.0);
     }
     // Frozen: the CPC takes no keys and does not run.
     let keys = if app.tools.frozen { Vec::new() } else { keys };
@@ -1304,6 +1325,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             let shown = !app.keymap.shown;
             app.keymap.set_shown(shown);
         }
+        Action::ToggleFullscreen => set_fullscreen(app, cx, !app.fullscreen),
         Action::ToggleJoystick => {
             // Keys held now were pressed under the other places.
             app.release_all();
@@ -1371,6 +1393,82 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
         }))
 }
 
+// Material Design "fullscreen" and "fullscreen exit" (Apache 2.0).
+const FULLSCREEN_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>";
+const FULLSCREEN_EXIT_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>";
+
+/// In the bar, left of the keyboard: the CPC alone on the screen.
+fn fullscreen_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label(tr("Fullscreen"))
+        .accessibility_hint(tr("Hides the menus and the keyboard; Esc leaves it"))
+        .tooltip(tr("Fullscreen"))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::ToggleFullscreen);
+        })
+        .children(SkiaSvg::from_string(FULLSCREEN_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+}
+
+/// In fullscreen, over the CPC's top right corner for a moment after a mouse move or a touch:
+/// leaves fullscreen (a phone or tablet has no Esc).
+fn fullscreen_exit_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(8)
+        .padding(8)
+        .margin((0.0, 12.0, 12.0, 0.0))
+        .horizontal_options(LayoutOptions::End)
+        .vertical_options(LayoutOptions::Start)
+        .background_color(Color::from_argb(0xB0, 0x1E, 0x22, 0x30))
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label(tr("Leave fullscreen"))
+        .tooltip(tr("Leave fullscreen"))
+        .observe(|me, app: &App| me.set_is_visible(app.fullscreen && app.fullscreen_exit_ms > 0.0))
+        .on_hovered(|me, app: &mut App, _cx, on| {
+            // Stays while the mouse is on it.
+            if on {
+                app.fullscreen_exit_ms = FULLSCREEN_EXIT_SHOWS_MS;
+            }
+            me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::from_argb(0xB0, 0x1E, 0x22, 0x30) });
+        })
+        .on_tapped(|_me, app: &mut App, cx| set_fullscreen(app, cx, false))
+        .children(SkiaSvg::from_string(FULLSCREEN_EXIT_ICON).width_request(22).height_request(22).tint_color(Color::WHITE))
+}
+
+/// How long the button that leaves fullscreen shows after a mouse move or a touch.
+const FULLSCREEN_EXIT_SHOWS_MS: f32 = 2500.0;
+
+/// The CPC alone on the screen, or back with the menus and the keyboard. The screens over the CPC
+/// close first: fullscreen shows the CPC.
+fn set_fullscreen(app: &mut App, cx: &mut Cx, on: bool) {
+    if app.fullscreen == on {
+        return;
+    }
+    app.fullscreen = on;
+    app.fullscreen_exit_ms = 0.0;
+    if on {
+        menu::leave_bar(app, cx);
+        cx.pop_to_root(app.shell);
+    }
+    // Keys held now were pressed in the other layout.
+    app.release_all();
+    window_fullscreen(cx, on);
+    cx.focus(Some(app.screen));
+}
+
+/// The window (desktop) or the page (browser) fullscreen.
+fn window_fullscreen(_cx: &mut Cx, _on: bool) {
+    // ponytail: waits for drawnui's window fullscreen (Cx::set_fullscreen) and its change event,
+    // asked of drawnui-rust; until then only the app's own parts hide.
+}
+
 // Material Design "cloud download" (Apache 2.0), the icon Help shows for Find software.
 const CATALOG_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z'/></svg>";
 
@@ -1426,12 +1524,14 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
         .height_request(BAR_HEIGHT)
         .padding((10, 0, 6, 0))
         .background_color(Color::new(BAR))
+        .observe(|me, app: &App| me.set_is_visible(!app.fullscreen))
         .children((
             SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 menu::hamburger(app),
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
+            fullscreen_button(),
             keyboard_button(app),
             catalog_button(),
             play_button(),
@@ -1524,6 +1624,7 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         .titles([("music", tr("Music"))])
         .route("music", |app: &mut App, _| music::page(app))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
+        .observe(|me, app: &App| me.set_margin((0.0, if app.fullscreen { 0.0 } else { BAR_HEIGHT }, 0.0, 0.0)))
         .back_text(format!("‹  {}", tr("Back")))
         .home_text(tr("Home"))
         .nav_bar_color(Color::new(tools::NAV))
@@ -1539,6 +1640,7 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
                 .observe(|me, app: &App| me.set_accessibility_label(screen_label(app)))
                 .assign(&mut app.screen),
             tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
+            fullscreen_exit_button(),
         )),
         cpc_keyboard::view(app).row(1),
     ));
@@ -1554,7 +1656,12 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
             .children((shell.root(cpc), toolbar(app), menu::drawer_layer(app))),
     )
     // Real mouse moves: the mouse takes the menus back from the keyboard.
-    .consume_gestures(|_me, app: &mut App, cx, g| menu::note_pointer(app, g) || menu::note_press(app, cx, g))
+    .consume_gestures(|_me, app: &mut App, cx, g| {
+        if app.fullscreen {
+            app.fullscreen_exit_ms = FULLSCREEN_EXIT_SHOWS_MS;
+        }
+        menu::note_pointer(app, g) || menu::note_press(app, cx, g)
+    })
 }
 
 /// The app, with `disk` in drive A; the recent lines and sound settings kept in `data`; sound

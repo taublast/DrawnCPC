@@ -398,7 +398,7 @@ pub fn view(app: &mut App) -> Build<SkiaLayout> {
         .background_color(Color::new(PANEL))
         .accessibility_role(Aria::GROUP)
         .accessibility_label(tr("CPC keyboard"))
-        .observe(|me, app: &App| me.set_is_visible(app.keymap.shown))
+        .observe(|me, app: &App| me.set_is_visible(app.keymap.shown && !app.fullscreen))
         // A press that ends off its key still lets the key go.
         .consume_gestures(|_me, app: &mut App, _cx, g| {
             if matches!(g.kind, GestureKind::Up) {

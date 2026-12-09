@@ -104,8 +104,8 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    // Reset, Screenshot, Joystick, then Cat, Run, |cpm, List, Cls.
-    let cls = h.ui.state.menu.items[7];
+    // Reset, Screenshot, Joystick, Fullscreen, then Cat, Run, |cpm, List, Cls.
+    let cls = h.ui.state.menu.items[8];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -124,9 +124,9 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
     let recent = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, recent);
     shot(&mut h, "recent");
-    // Reset, Screenshot, Joystick, the five macros, the typed line, then Clear typed lines.
-    assert_eq!(h.ui.state.menu.items.len(), 10);
-    let line = h.ui.state.menu.items[8];
+    // Reset, Screenshot, Joystick, Fullscreen, the five macros, the typed line, then Clear typed lines.
+    assert_eq!(h.ui.state.menu.items.len(), 11);
+    let line = h.ui.state.menu.items[9];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
     assert!(h.ui.state.typer.is_idle(), "the recent line was not typed");
@@ -142,11 +142,11 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Screenshot, Joystick, Cat, Run, |cpm, List, Cls.
-    for _ in 0..7 {
+    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Cat, Run, |cpm, List, Cls.
+    for _ in 0..8 {
         key(&mut h, "ArrowDown");
     }
-    assert_eq!(h.ui.state.menu.highlighted, Some(7));
+    assert_eq!(h.ui.state.menu.highlighted, Some(8));
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -1236,4 +1236,37 @@ fn cpc_frames_follow_the_screens_refreshes() {
     let (mut pending, mut drift) = (0.0, 0.0);
     let steps: u32 = (0..300).map(|_| super::steps_due(&mut pending, super::refresh_us(0.02, 60.0, &mut drift))).sum();
     assert!((297..=300).contains(&steps), "{steps} CPC frames in 6 s");
+}
+
+/// Fullscreen: the CPC alone on the screen (no top bar, no keyboard); Esc leaves it and every
+/// part comes back.
+#[test]
+fn fullscreen_shows_the_cpc_alone_and_esc_leaves_it() {
+    let mut h = host(1280, 800);
+    let button = h.ui.state.keyboard_button;
+    click(&mut h, button);
+    run_ms(&mut h, 100.0);
+    let keyboard = h.ui.state.keyboard_view;
+    assert!(shown(&h, keyboard));
+    let top = h.rect(h.ui.state.screen).top;
+    assert!(top >= 40.0, "the CPC under the top bar: {top}");
+    menu_line(&mut h, crate::menu::COMMANDS_MENU, crate::i18n::tr("Fullscreen"));
+    run_ms(&mut h, 100.0);
+    assert!(h.ui.state.fullscreen);
+    assert!(!shown(&h, keyboard), "the keyboard stays in fullscreen");
+    assert_eq!(h.rect(h.ui.state.screen).top, 0.0, "the top bar stays in fullscreen");
+    // A mouse move brings the button that leaves fullscreen, for a moment.
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Move, 640.0, 400.0, t);
+    run_ms(&mut h, 100.0);
+    assert!(h.ui.state.fullscreen_exit_ms > 0.0, "no button to leave after a mouse move");
+    shot(&mut h, "fullscreen");
+    run_ms(&mut h, 3000.0);
+    assert_eq!(h.ui.state.fullscreen_exit_ms, 0.0, "the button to leave stays");
+    key(&mut h, "Escape");
+    assert!(!h.ui.state.fullscreen, "Esc did not leave fullscreen");
+    assert!(shown(&h, keyboard));
+    assert_eq!(h.rect(h.ui.state.screen).top, top);
+    // The keyboard setting itself did not change.
+    assert!(h.ui.state.keymap.shown);
 }

@@ -503,5 +503,8 @@
  "First letter": "Anfangsbuchstabe",
  "1 title": "1 Titel",
  "Clear the search": "Suche leeren",
- "Clear": "Leeren"
+ "Clear": "Leeren",
+ "Fullscreen": "Vollbild",
+ "Leave fullscreen": "Vollbild verlassen",
+ "Hides the menus and the keyboard; Esc leaves it": "Blendet Menüs und Tastatur aus; Esc beendet es"
 }
