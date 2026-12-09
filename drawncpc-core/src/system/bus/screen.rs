@@ -7,9 +7,9 @@ use crate::constants::{HARDWARE_COLORS, SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDT
 const LINE_LENGTH: usize = 64 * 16;
 /// The lines the monitor scans before it waits for VSYNC (its vertical oscillator's longest frame).
 const FRAME_LINES: usize = 312;
-/// The lines from VSYNC's start to the first one a CTM 644 shows: its picture starts on the 34th
-/// line (CRTC Compendium 23.3).
-const TOP_LINES: usize = 33;
+/// The lines from VSYNC's start to the first one shown: a CTM 644's picture starts around the
+/// 34th line (CRTC Compendium 23.3), its exact place a setting of the monitor.
+const TOP_LINES: usize = 32;
 /// How long the vertical oscillator waits for VSYNC after `FRAME_LINES` before it starts a frame
 /// by itself, in sixteenths of a line (its free-running frame: 337 lines, 46.4 Hz). A VSYNC it
 /// does not take rolls the picture (CRTC Compendium 16.7). Measured on Shaker: DT_J2 (C-VSYNCs
@@ -82,6 +82,19 @@ pub struct Screen {
     /// once its C-VSYNC proves long enough.
     #[serde(default)]
     vsync_mark: Option<usize>,
+    /// That VSYNC started after its line's HSYNC: the beam's line ends at the flyback, so VSYNC
+    /// belongs to the next one.
+    #[serde(default)]
+    mark_late: bool,
+    /// The lines of the frame that VSYNC ends.
+    #[serde(default)]
+    marked_lines: usize,
+    /// How many rows down the picture sits. The CTM 644's vertical ramp has a fixed slope and
+    /// drives the coil through capacitors (C424, C426), so its current averages to zero: a frame
+    /// shorter than `FRAME_LINES` sits lower by half the missing lines, a longer one higher by half
+    /// the extra lines (one row each, two rows a line).
+    #[serde(default)]
+    center: isize,
     /// The pulls of the C-HSYNC pulses since the beam last passed `SYNC_TAKE`, in sixteenths of a
     /// pixel (what is left under a pixel stays for the next line).
     #[serde(default)]
@@ -105,6 +118,9 @@ impl Default for Screen {
             held: 0,
             frame_due: false,
             vsync_mark: None,
+            mark_late: false,
+            marked_lines: FRAME_LINES,
+            center: 0,
             pending_pull: 0,
             previous_pull: 0,
             pull_rest: 0,
@@ -145,17 +161,19 @@ impl Screen {
         if self.waiting_for_vsync {
             return;
         }
-        let Some(line) = self.line.checked_sub(TOP_LINES) else { return };
+        let top = (self.line as isize - TOP_LINES as isize) * 2 + self.center as isize;
         let x = self.phase;
-        if x >= SCREEN_BUFFER_WIDTH || line * 2 >= SCREEN_BUFFER_HEIGHT {
+        if x >= SCREEN_BUFFER_WIDTH || top < -1 || top >= SCREEN_BUFFER_HEIGHT as isize {
             return;
         }
+        // A line half out of the picture (an odd `center`) shows the row that is in.
+        let rows = top.max(0) as usize..((top + 2) as usize).min(SCREEN_BUFFER_HEIGHT);
         let count = colors.len().min(SCREEN_BUFFER_WIDTH - x);
         let mut pixels = [0u8; PIXELS_PER_WRITE * 4];
         for (pixel, color) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(&colors[..count]) {
             *pixel = HARDWARE_COLORS[(color & 0x1f) as usize];
         }
-        for row in line * 2..line * 2 + 2 {
+        for row in rows {
             let start = (row * SCREEN_BUFFER_WIDTH + x) * 4;
             // A whole batch is a fixed-size copy (no memcpy call).
             if let Ok(whole) = <&mut [u8; PIXELS_PER_WRITE * 4]>::try_from(&mut self.buffer[start..][..count * 4]) {
@@ -184,6 +202,7 @@ impl Screen {
                     self.waiting_for_vsync = false;
                     self.held -= SYNC_HOLD;
                     self.frame_due = true;
+                    self.center = -((SYNC_HOLD / 16) as isize);
                 }
                 return;
             }
@@ -246,13 +265,16 @@ impl Screen {
     pub fn mark_vsync(&mut self, video: &mut impl VideoSink) {
         video.draw_frame(&self.buffer);
         self.vsync_mark = (self.waiting_for_vsync || self.line >= FRAME_LINES - SYNC_CATCH).then_some(0);
+        self.mark_late = self.phase >= HSYNC_PHASE;
+        self.marked_lines = if self.waiting_for_vsync { FRAME_LINES + self.held / 16 } else { self.line } + self.mark_late as usize;
     }
 
     /// The C-VSYNC lasted long enough: a VSYNC the oscillator takes starts the frame where it
     /// started.
     pub fn catch_vsync(&mut self) {
         if let Some(lines) = self.vsync_mark.take() {
-            self.line = lines;
+            self.line = lines.saturating_sub(self.mark_late as usize);
+            self.center = FRAME_LINES as isize - self.marked_lines as isize;
             self.held = 0;
             self.frame_due = false;
             self.waiting_for_vsync = false;
@@ -385,7 +407,27 @@ mod tests {
         }
     }
 
-    /// The picture is the 272 lines from the 34th after VSYNC's start (CRTC Compendium 23.3),
+    /// A frame 8 lines shorter sits 4 lines (8 rows) lower, one 8 lines longer 4 lines higher; a
+    /// full frame is back in place.
+    #[test]
+    fn a_shorter_frame_is_centered() {
+        let mut screen = Screen::default();
+        screen.trigger_vsync(&mut NullVideo);
+        let frame = |screen: &mut Screen, lines: usize| {
+            for _ in 0..lines * LINE_LENGTH / PIXELS_PER_WRITE {
+                screen.write(&[1; 16]);
+            }
+            screen.trigger_vsync(&mut NullVideo);
+        };
+        frame(&mut screen, FRAME_LINES - 8);
+        assert_eq!(screen.center, 8);
+        frame(&mut screen, FRAME_LINES + 8);
+        assert_eq!(screen.center, -8);
+        frame(&mut screen, FRAME_LINES);
+        assert_eq!(screen.center, 0);
+    }
+
+    /// The picture is the 272 lines from `TOP_LINES` after VSYNC's start,
     /// every pixel of them written: the lines just before VSYNC stay off screen.
     #[test]
     fn the_picture_is_the_272_lines_a_ctm_644_shows() {
@@ -402,8 +444,8 @@ mod tests {
         assert_eq!(SCREEN_BUFFER_HEIGHT / 2, 272);
         let row = |r: usize| &screen.buffer[r * ROW_LENGTH..(r + 1) * ROW_LENGTH];
         let x = 100 * 4;
-        assert_eq!(row(0)[x..x + 4], HARDWARE_COLORS[33 % 26 + 1], "the first line shown is the 34th");
-        assert_eq!(row(SCREEN_BUFFER_HEIGHT - 1)[x..x + 4], HARDWARE_COLORS[(33 + 271) % 26 + 1]);
+        assert_eq!(row(0)[x..x + 4], HARDWARE_COLORS[TOP_LINES % 26 + 1], "the first line shown");
+        assert_eq!(row(SCREEN_BUFFER_HEIGHT - 1)[x..x + 4], HARDWARE_COLORS[(TOP_LINES + 271) % 26 + 1]);
         assert!(screen.buffer.chunks_exact(4).all(|p| p != [0, 0, 0, 0]), "a pixel is never written");
     }
 }
