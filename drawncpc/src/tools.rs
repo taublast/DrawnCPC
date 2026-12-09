@@ -376,6 +376,7 @@ pub fn set_frozen(app: &mut App, cx: &mut Cx, frozen: bool) {
         app.debugger.stopped = None;
     }
     app.pending_us = 0.0;
+    app.drift_us = 0.0;
     app.apply_paused();
     if let Some(mut badge) = cx.get_mut(app.tools.badge) {
         badge.set_is_visible(frozen);

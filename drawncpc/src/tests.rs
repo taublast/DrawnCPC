@@ -1208,3 +1208,32 @@ fn titles_are_listed_under_their_first_letter_or_0() {
     assert_eq!(first_letter("'Allo 'Allo"), '0');
     assert_eq!(first_letter(""), '0');
 }
+
+/// The CPC's frames fall into the screen's rhythm whatever the frame clock's jitter: one a
+/// refresh at 50 Hz, every other at 100 Hz, five in six at 60 Hz, always in the same pattern.
+#[test]
+fn cpc_frames_follow_the_screens_refreshes() {
+    let pattern = |hz: f32, frames: usize| {
+        let (mut pending, mut drift) = (0.0, 0.0);
+        (0..frames)
+            .map(|i| {
+                // The frame clock wobbles by up to a tenth of a refresh.
+                let jitter = [0.0, 0.08, -0.1, 0.05, -0.03][i % 5];
+                let delta = (1.0 + jitter) / hz;
+                super::steps_due(&mut pending, super::refresh_us(delta, hz, &mut drift))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(pattern(50.0, 200).iter().all(|&s| s == 1));
+    assert_eq!(pattern(100.0, 200).chunks(2).filter(|c| c == &[0, 1] || c == &[1, 0]).count(), 100);
+    let at60 = pattern(60.0, 600);
+    assert!(at60.chunks(6).all(|c| c.iter().sum::<u32>() == 5), "five CPC frames every six refreshes");
+    assert!(at60.windows(12).all(|w| w[..6] == w[6..]), "the same pattern, refresh after refresh");
+    // A missed refresh runs the time it took.
+    let (mut pending, mut drift) = (0.0, 0.0);
+    assert_eq!(super::steps_due(&mut pending, super::refresh_us(0.04, 50.0, &mut drift)), 2);
+    // At a rate that is not the screen's, the CPC still keeps the clock's time.
+    let (mut pending, mut drift) = (0.0, 0.0);
+    let steps: u32 = (0..300).map(|_| super::steps_due(&mut pending, super::refresh_us(0.02, 60.0, &mut drift))).sum();
+    assert!((297..=300).contains(&steps), "{steps} CPC frames in 6 s");
+}

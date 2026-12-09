@@ -136,6 +136,8 @@ pub struct App {
     driver: Driver,
     video: Video,
     pending_us: f64,
+    /// The time the frames' rounding to whole refreshes left out (`refresh_us`).
+    drift_us: f64,
     /// CPC keys held now, to release them all when the screen loses the keyboard.
     held: Vec<Held>,
     /// A Shift key is down on the PC.
@@ -241,6 +243,7 @@ impl App {
             driver: Driver::with_config(config()),
             video: Video::default(),
             pending_us: 0.0,
+            drift_us: 0.0,
             held: Vec::new(),
             host_shift: false,
             typed: Vec::new(),
@@ -536,6 +539,7 @@ impl App {
         self.keep_written_disk();
         self.held.clear();
         self.pending_us = 0.0;
+        self.drift_us = 0.0;
         self.driver = Driver::with_config(config());
         self.insert_disk();
         self.insert_tape();
@@ -617,10 +621,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     app.sync_shift();
 
     let halted = app.halted();
-    let run_us = if halted { 0.0 } else { delta as f64 * 1_000_000.0 };
-    app.pending_us = (app.pending_us + run_us).min(MAX_CATCH_UP_US);
-    let mut steps = (app.pending_us / STEP_US) as u32;
-    app.pending_us -= steps as f64 * STEP_US;
+    let run_us = if halted { 0.0 } else { refresh_us(delta, drawnui::display_refresh_rate(), &mut app.drift_us) };
+    let mut steps = steps_due(&mut app.pending_us, run_us);
     if !halted {
         steps = app.sound.pace(steps);
     }
@@ -681,6 +683,37 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
             screen.mark(Dirty::DRAW);
         }
     }
+}
+
+/// The CPC time a frame runs, in µs: the frame's gap as whole refreshes of the screen, so the
+/// CPC frames fall into the screen's rhythm (one every refresh at 50 Hz, every other at 100 Hz,
+/// five in six at 60 Hz, always the same pattern) instead of following the frame clock's jitter.
+/// A gap that is not near a whole number of refreshes runs as it is. `drift_us` keeps what the
+/// rounding left out: past three refreshes (a rate that is not the screen's, say before the
+/// browser measured it) the CPC catches up with the clock.
+fn refresh_us(delta: f32, hz: f32, drift_us: &mut f64) -> f64 {
+    let gap = delta as f64 * 1_000_000.0;
+    let period = 1_000_000.0 / hz.max(1.0) as f64;
+    let refreshes = (gap / period).round();
+    if refreshes < 1.0 || (gap / period - refreshes).abs() >= 0.15 {
+        return gap;
+    }
+    let mut run = refreshes * period;
+    *drift_us += gap - run;
+    if drift_us.abs() > 3.0 * period {
+        run += std::mem::take(drift_us);
+    }
+    run
+}
+
+/// The 20 ms steps due once `run_us` more passed; the rest waits in `pending_us`.
+fn steps_due(pending_us: &mut f64, run_us: f64) -> u32 {
+    *pending_us = (*pending_us + run_us).min(MAX_CATCH_UP_US);
+    // Half a µs of slack: a period like 60 Hz's adds up to 20 ms with a rounding error, which
+    // must not move a CPC frame to the next refresh.
+    let steps = ((*pending_us + 0.5) / STEP_US) as u32;
+    *pending_us -= steps as f64 * STEP_US;
+    steps
 }
 
 /// One 20 ms emulator step: the typed keys, the CPC, the drive, the keys held. Returns whether a

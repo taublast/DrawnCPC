@@ -232,6 +232,7 @@ pub struct Software {
     /// CPC-Power's letters: Send is off from a press until CPC-Power answers; `check_round`
     /// counts the checks shown (wrong letters bring new pictures).
     check_send: Handle<SkiaButton>,
+    check_field: Handle<SkiaEditor>,
     /// The picture the title's page shows now.
     shot_source: String,
     check_sending: bool,
@@ -1740,7 +1741,8 @@ fn check_panel(app: &mut App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaSha
             SkiaRow::new().spacing(8).children((
                 field(app.software.letters.clone(), tr("The letters, in the order asked"), 120.0)
                     .on_text_changed(|_me, app: &mut App, _cx, text| app.software.letters = text.to_owned())
-                    .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx)),
+                    .on_text_submitted(|_me, app: &mut App, cx, _| send_check(app, cx))
+                    .assign(&mut app.software.check_field),
                 button(tr("Send"), tr("Sends the letters; the disk downloads when they are right"), send_check).assign(&mut check_send),
             )),
         )));
@@ -1754,6 +1756,8 @@ fn send_check(app: &mut App, cx: &mut Cx) {
         return;
     }
     set_check_sending(app, cx, true);
+    // The letters are sent: the field lets the keyboard go (a phone's keyboard closes).
+    cx.focus(None::<ControlId>);
     app.software.check = Some(remote::check_answer(cx, app.software.cookie.clone(), letters));
     status(app, cx, tr("Checking the letters; the download starts a few seconds after…"));
 }
@@ -2348,10 +2352,15 @@ mod tests {
         let send = h.ui.state.software.check_send;
         let takes = |h: &drawnui::testing::Headless<App>| h.ui.tree.find::<SkiaButton>(send).map(|b| b.p.responds_to_gestures);
         assert_eq!(takes(&h), Some(true), "no Send on the check");
+        let field = h.ui.state.software.check_field;
+        click(&mut h, field);
+        run_ms(&mut h, 50.0);
+        assert_eq!(h.ui.focused(), Some(field.into()), "the field took no keyboard");
         h.ui.state.software.letters = "abc".into();
         click(&mut h, send);
         run_ms(&mut h, 100.0);
         assert!(h.ui.state.software.check.is_some(), "Send sent nothing");
+        assert_ne!(h.ui.focused(), Some(field.into()), "the field keeps the keyboard after Send");
         assert_eq!(takes(&h), Some(false), "Send stays on while the letters are checked");
     }
 

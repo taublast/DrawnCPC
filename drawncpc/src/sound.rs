@@ -1,6 +1,7 @@
 //! The app's sound through the drawnui-audio add-on: the CPC sound chip as a stream the emulator
 //! fills, the drive sound as a generator, each switchable, the drive's settings kept on disk.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +16,12 @@ const CHIP_VOLUME: f32 = 0.6;
 
 /// The drive sound's volume until the user moves its slider, in %.
 const DRIVE_VOLUME: f32 = 10.0;
+
+/// The chip's queue the sound is steered to, in ms.
+const QUEUE_TARGET_MS: f32 = 60.0;
+
+/// The most the CPC's sound is stretched or squeezed to keep its queue: 0.5 %, not heard.
+const MAX_STRETCH: f64 = 0.005;
 
 pub struct Sound {
     audio: Option<Audio>,
@@ -35,6 +42,12 @@ pub struct Sound {
     /// meanwhile.
     tune: Arc<Mutex<Option<Tune>>>,
     tune_voice: Option<AudioGenerator>,
+    /// Samples sent to the device for each sample of the chip (1 ± `MAX_STRETCH`).
+    stretch: Cell<f64>,
+    /// The resampler: where the next sample sent falls after the chip's last one (0 to 1), and
+    /// that last sample.
+    stretch_at: Cell<f64>,
+    last: Cell<f32>,
 }
 
 impl Sound {
@@ -42,7 +55,7 @@ impl Sound {
     pub fn new(audio: Option<Audio>, file: Option<PathBuf>) -> Self {
         let drive = DriveState::new();
         let tune = Arc::new(Mutex::new(None::<Tune>));
-        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, chip_volume: 100.0, drive_on: true, drive_volume: DRIVE_VOLUME, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None };
+        let mut sound = Sound { audio, chip: None, rate: None, drive: drive.clone(), drive_voice: None, chip_on: true, chip_volume: 100.0, drive_on: true, drive_volume: DRIVE_VOLUME, file, queued_after: 0.0, tune: tune.clone(), tune_voice: None, stretch: Cell::new(1.0), stretch_at: Cell::new(0.0), last: Cell::new(0.0) };
         if let Some(audio) = &sound.audio {
             let rate = audio.sample_rate() as f32;
             let chip = audio.stream(Layout::Mono, 100);
@@ -143,16 +156,23 @@ impl Sound {
         }
     }
 
-    /// The emulator steps of this frame, one more or less to keep the chip's queue between 40 and
-    /// 90 ms: the sound card's clock leads while it plays, so the sound neither breaks up nor lags.
+    /// The emulator steps of this frame. The sound card's clock and the screen's drift apart
+    /// slowly: the CPC's sound is stretched or squeezed by up to 0.5 % to keep the chip's queue
+    /// near 60 ms, so every CPC frame still shows (dropping or adding a frame would jerk the
+    /// picture). Only a queue far off (the start, a stall) still takes a step more or less.
     /// A device that takes no samples (paused, stalled, a test output) never holds the CPC back:
     /// it then runs on the frame clock alone.
     pub fn pace(&self, steps: u32) -> u32 {
-        let Some(queued) = self.queued_ms() else { return steps };
+        let Some(queued) = self.queued_ms() else {
+            self.stretch.set(1.0);
+            return steps;
+        };
+        let off = ((QUEUE_TARGET_MS - queued) / 20.0).clamp(-1.0, 1.0) as f64;
+        self.stretch.set(1.0 + MAX_STRETCH * off);
         let pulling = queued + 0.5 < self.queued_after;
         match () {
-            _ if queued > 90.0 && pulling && steps > 0 => steps - 1,
-            _ if queued < 40.0 => steps + 1,
+            _ if queued > 95.0 && pulling && steps > 0 => steps - 1,
+            _ if queued < 15.0 => steps + 1,
             _ => steps,
         }
     }
@@ -171,7 +191,7 @@ impl Sound {
 
     /// The sink the emulator writes the chip's samples into.
     pub fn sink(&self) -> ChipSink<'_> {
-        ChipSink { stream: self.chip.as_ref(), rate: self.rate }
+        ChipSink { stream: self.chip.as_ref(), rate: self.rate, stretch: self.stretch.get(), at: &self.stretch_at, last: &self.last }
     }
 
     #[cfg(test)]
@@ -183,6 +203,21 @@ impl Sound {
 pub struct ChipSink<'a> {
     stream: Option<&'a AudioStream>,
     rate: Option<f32>,
+    stretch: f64,
+    at: &'a Cell<f64>,
+    last: &'a Cell<f32>,
+}
+
+/// The samples between the chip's `last` sample and its new one, `stretch` of them on average,
+/// drawn on the line between the two, starting `at` (0 to 1) after `last`. Returns where the next
+/// one falls after `sample`.
+fn stretched(last: f32, sample: f32, mut at: f64, stretch: f64, mut send: impl FnMut(f32)) -> f64 {
+    let step = 1.0 / stretch;
+    while at < 1.0 {
+        send(last + (sample - last) * at as f32);
+        at += step;
+    }
+    at - 1.0
 }
 
 impl AudioSink for ChipSink<'_> {
@@ -193,7 +228,10 @@ impl AudioSink for ChipSink<'_> {
     fn pause_audio(&self) {}
     fn add_sample(&self, sample: f32) {
         if let Some(stream) = self.stream {
-            stream.push(sample);
+            self.at.set(stretched(self.last.get(), sample, self.at.get(), self.stretch, |s| {
+                stream.push(s);
+            }));
+            self.last.set(sample);
         }
     }
 }
@@ -201,6 +239,24 @@ impl AudioSink for ChipSink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sound_stretches_by_its_rate_and_keeps_its_samples_unstretched() {
+        let run = |stretch: f64| {
+            let (mut at, mut last, mut out) = (0.0, 0.0, Vec::new());
+            for i in 0..20_000 {
+                let sample = (i % 7) as f32;
+                at = stretched(last, sample, at, stretch, |s| out.push(s));
+                last = sample;
+            }
+            out
+        };
+        let same = run(1.0);
+        assert_eq!(same.len(), 20_000);
+        assert_eq!(&same[1..8], &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "unstretched: the chip's samples, one late");
+        assert_eq!(run(1.005).len(), 20_100);
+        assert_eq!(run(1.0 / 1.005).len(), 19_901);
+    }
 
     #[test]
     fn the_volumes_are_kept_and_read_back() {
