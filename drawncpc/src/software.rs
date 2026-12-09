@@ -197,7 +197,7 @@ pub struct Software {
     /// kept in `letter_file` for the next run.
     pub letter: Option<char>,
     letter_file: Option<PathBuf>,
-    letter_buttons: Vec<(char, Handle<SkiaButton>)>,
+    letter_buttons: Vec<(Option<char>, Handle<SkiaButton>)>,
     letter_shown: Option<Option<char>>,
     limit: usize,
     count: Handle<SkiaLabel>,
@@ -783,7 +783,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
             if app.software.letter_shown != Some(app.software.letter) {
                 app.software.letter_shown = Some(app.software.letter);
                 for (letter, handle) in app.software.letter_buttons.clone() {
-                    let on = app.software.letter == Some(letter);
+                    let on = app.software.letter == letter;
                     if let Some(mut b) = cx.get_mut(handle) {
                         b.set_background_color(Color::new(if on { tools::SELECTED } else { tools::BUTTON }));
                         b.set_stroke_color(if on { Color::new(tools::ACCENT) } else { Color::TRANSPARENT });
@@ -1113,7 +1113,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
     app.software.limit = PAGE_SIZE;
     app.software.filter_shown = None;
     app.software.letter_shown = None;
-    app.software.letter_buttons = std::iter::once('0').chain('A'..='Z').map(|c| (c, Handle::default())).collect();
+    app.software.letter_buttons = std::iter::once(None).chain(std::iter::once('0').chain('A'..='Z').map(Some)).map(|c| (c, Handle::default())).collect();
     let current_letter = app.software.letter;
     let letter_buttons: Vec<Detached> = app
         .software
@@ -1121,29 +1121,33 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
         .iter_mut()
         .map(|(letter, handle)| {
             let letter = *letter;
-            let on = current_letter == Some(letter);
-            let label = if letter == '0' { tr("Digits and symbols").to_owned() } else { trf("Starting with {letter}", &[("letter", &letter.to_string())]) };
-            SkiaButton::new(letter.to_string())
+            let on = current_letter == letter;
+            let label = match letter {
+                None => tr("All").to_owned(),
+                Some('0') => tr("Digits and symbols").to_owned(),
+                Some(letter) => trf("Starting with {letter}", &[("letter", &letter.to_string())]),
+            };
+            SkiaButton::new(letter.map_or(tr("All").to_uppercase(), String::from))
                 .font_size(13)
                 .text_color(Color::new(TEXT))
                 .background_color(Color::new(if on { tools::SELECTED } else { tools::BUTTON }))
                 .stroke_color(if on { Color::new(tools::ACCENT) } else { Color::TRANSPARENT })
                 .stroke_width(1)
                 .corner_radius(6)
-                .width_request(30)
+                // The button's own side padding leaves no room for a letter in 30 px; All is a word.
+                .width_request(if letter.is_some() { 30 } else { 52 })
                 .height_request(30)
-                // The button's own side padding leaves no room for a letter in 30 px.
                 .padding(0)
                 .accessibility_role(Aria::RADIO)
                 .accessibility_label(label)
                 .accessibility_is_pressed(Some(on))
                 .on_hovered(move |me, app: &mut App, _cx, hover| {
-                    let on = app.software.letter == Some(letter);
+                    let on = app.software.letter == letter;
                     me.set_background_color(Color::new(if on { tools::SELECTED } else if hover { crate::menu::BUTTON_HOVER } else { tools::BUTTON }));
                 })
-                // The letter shown taps off: every title again.
+                // The letter shown taps off: every title again (as All does).
                 .on_tapped(move |_me, app: &mut App, _cx| {
-                    app.software.letter = if app.software.letter == Some(letter) { None } else { Some(letter) };
+                    app.software.letter = if app.software.letter == letter { None } else { letter };
                     app.software.limit = PAGE_SIZE;
                     if let Some(file) = &app.software.letter_file {
                         if let Some(folder) = file.parent() {
@@ -1468,12 +1472,17 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                 image.set_source(shown);
             }
         } else {
-            cx.preload_images_then([shown.clone()], move |app: &mut App, cx| {
-                if app.software.shot_source == shown
-                    && let Some(mut image) = cx.get_mut(app.software.shot)
-                {
-                    image.set_source(shown);
-                }
+            // The engine runs this between a frame's layout and its paint: a source set here
+            // has no bitmap for that paint. Set before the next frame's layout, the loaded
+            // picture is there for it.
+            cx.preload_images_then([shown.clone()], move |_app: &mut App, cx| {
+                cx.postpone_before_draw(move |app: &mut App, cx| {
+                    if app.software.shot_source == shown
+                        && let Some(mut image) = cx.get_mut(app.software.shot)
+                    {
+                        image.set_source(shown);
+                    }
+                });
             });
         }
     }
@@ -2211,6 +2220,74 @@ mod tests {
         assert_eq!(shown(&h), remote::via(&card_picture), "the page dropped its picture before the new one loaded");
     }
 
+    /// The CPC stands still behind the Software screens and runs again on the home screen.
+    #[test]
+    fn the_cpc_waits_behind_the_software_screen() {
+        let clock = |h: &mut drawnui::testing::Headless<App>| format!("{:?}", h.ui.state.driver.debug_view().master_clock);
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        assert_eq!(h.ui.state.software.page, Some(Page::List));
+        let at = clock(&mut h);
+        run_ms(&mut h, 300.0);
+        assert_eq!(clock(&mut h), at, "the CPC ran behind the Software screen");
+        crate::tests::key(&mut h, "Escape");
+        run_ms(&mut h, 600.0);
+        assert!(h.ui.state.tools.route.is_empty(), "Escape did not go back to the CPC");
+        assert_ne!(clock(&mut h), at, "the CPC did not run again on the home screen");
+    }
+
+    /// A PNG of one color.
+    fn png(color: drawnui::skia::Color) -> Vec<u8> {
+        let mut surface = drawnui::skia::surfaces::raster_n32_premul((64, 48)).unwrap();
+        surface.canvas().clear(color);
+        surface.image_snapshot().encode(None, drawnui::skia::EncodedImageFormat::PNG, None).unwrap().as_bytes().to_vec()
+    }
+
+    /// The title's page shows a picture in every frame from the one it opens in: the card's,
+    /// then the bigger one the details bring. Pictures arrive a frame after they are asked for.
+    #[test]
+    fn the_title_pages_picture_never_goes_blank() {
+        use drawnui::skia::Color as C;
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        let bytes = |source: &str| Some(png(if source.contains("big.png") { C::GREEN } else { C::RED }));
+        for _ in 0..20 {
+            h.frame_after(20.0);
+            h.deliver_images(bytes);
+        }
+        let card = h.ui.tree.children(h.ui.state.software.grid)[0];
+        let r = h.rect(card);
+        let t = h.time_ms();
+        h.ui.pointer(drawnui::PointerKind::Down, r.center_x(), r.center_y(), t);
+        h.ui.pointer(drawnui::PointerKind::Up, r.center_x(), r.center_y(), t + 50.0);
+        let mut log = Vec::new();
+        let mut step = |h: &mut drawnui::testing::Headless<App>, log: &mut Vec<String>| {
+            h.frame_after(20.0);
+            let shot = h.rect(h.ui.state.software.shot);
+            if !shot.is_empty() {
+                let c = h.pixel(shot.center_x() as i32, shot.center_y() as i32);
+                log.push(if c == C::RED { "red".into() } else if c == C::GREEN { "green".into() } else { format!("{c:?}") });
+            }
+            let asked: Vec<String> = h.deliver_images(bytes).iter().map(|q| format!("{} {}x{}", q.source, q.width, q.height)).collect();
+            if !asked.is_empty() {
+                log.push(format!("asked {asked:?}"));
+            }
+        };
+        for _ in 0..40 {
+            step(&mut h, &mut log);
+        }
+        let (s, e) = h.ui.state.software.item.unwrap();
+        h.ui.state.software.sources[s].entries[e].screenshot = "https://example.org/big.png".into();
+        h.ui.state.software.sources[s].entries[e].description = "x".into();
+        for _ in 0..40 {
+            step(&mut h, &mut log);
+        }
+        let colors: Vec<&String> = log.iter().filter(|l| !l.starts_with("asked")).collect();
+        assert!(!colors.is_empty() && colors.iter().all(|c| *c == "red" || *c == "green"), "the picture went blank: {log:#?}");
+        assert_eq!(colors.last().unwrap().as_str(), "green", "the bigger picture never showed: {log:#?}");
+    }
+
     #[test]
     fn send_is_off_while_the_letters_are_checked() {
         let mut h = host(1100, 820);
@@ -2250,8 +2327,9 @@ mod tests {
         run_ms(&mut h, 500.0);
         h.ui.asset(FIRST_LOAD, archive_page(&THREE));
         run_ms(&mut h, 300.0);
-        // 0, then A to Z: G is the eighth.
-        let g = h.ui.state.software.letter_buttons[7].1;
+        // All, 0, then A to Z: G is the ninth.
+        assert_eq!(h.ui.state.software.letter_buttons[0].0, None, "All comes first");
+        let (all, g) = (h.ui.state.software.letter_buttons[0].1, h.ui.state.software.letter_buttons[8].1);
         click(&mut h, g);
         run_ms(&mut h, 200.0);
         assert_eq!(h.ui.state.software.letter, Some('G'));
@@ -2259,6 +2337,14 @@ mod tests {
         click(&mut h, g);
         run_ms(&mut h, 200.0);
         assert_eq!(h.ui.state.software.letter, None, "the chosen letter taps off");
+        assert_eq!(h.ui.state.software.groups.len(), 3);
+        assert_eq!(h.ui.tree.base(all).unwrap().p.accessibility_is_pressed, Some(true), "All is not shown as chosen");
+        crate::tests::shot(&mut h, "software_letters");
+        click(&mut h, g);
+        run_ms(&mut h, 200.0);
+        click(&mut h, all);
+        run_ms(&mut h, 200.0);
+        assert_eq!(h.ui.state.software.letter, None, "All did not show every title");
         assert_eq!(h.ui.state.software.groups.len(), 3);
     }
 

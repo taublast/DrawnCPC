@@ -496,6 +496,12 @@ pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
     shell
 }
 
+/// `route` is a Debug screen's (with or without arguments).
+pub(crate) fn is_tool_route(route: &str) -> bool {
+    let name = route.split(['?', '/']).next().unwrap_or(route);
+    ROUTES.iter().any(|(_, r, _)| *r == name)
+}
+
 /// Shows the screen of `view`, in place of another tool's.
 pub fn open(app: &mut App, cx: &mut Cx, view: View) {
     let address = if view == View::Code { program_counter(app) } else { app.tools.address };

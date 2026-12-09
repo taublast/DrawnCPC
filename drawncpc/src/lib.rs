@@ -432,6 +432,12 @@ impl App {
         }
     }
 
+    /// The CPC stands still: frozen (Debug > Hard Pause) or behind another screen. The Debug
+    /// screens watch it run and stop it themselves (breakpoints, steps, Hard Pause).
+    fn halted(&self) -> bool {
+        self.tools.frozen || !(self.tools.route.is_empty() || tools::is_tool_route(&self.tools.route))
+    }
+
     /// No sound while the CPC is frozen or the app is in the background.
     fn apply_paused(&self) {
         self.sound.set_paused(self.tools.frozen || self.hidden);
@@ -610,11 +616,12 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     }
     app.sync_shift();
 
-    let run_us = if app.tools.frozen { 0.0 } else { delta as f64 * 1_000_000.0 };
+    let halted = app.halted();
+    let run_us = if halted { 0.0 } else { delta as f64 * 1_000_000.0 };
     app.pending_us = (app.pending_us + run_us).min(MAX_CATCH_UP_US);
     let mut steps = (app.pending_us / STEP_US) as u32;
     app.pending_us -= steps as f64 * STEP_US;
-    if !app.tools.frozen {
+    if !halted {
         steps = app.sound.pace(steps);
     }
     let mut disk_busy = None;
@@ -627,7 +634,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         (breakpoint, active) = emulate_step(app);
         disk_busy = Some(disk_busy.unwrap_or(false) || active);
     }
-    if !app.tools.frozen {
+    if !halted {
         app.sound.stepped();
     }
     // Once a second: what the CPC wrote to the disk is kept.
@@ -1479,7 +1486,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 fn content(app: &mut App) -> Build<SkiaLayout> {
     // The Copy button over a touch selection, in the window's language.
     SkiaLabel::set_copy_button_text(tr("Copy"));
-    // The tool screens slide over the CPC under the top bar; the CPC runs on beneath them.
+    // The screens slide over the CPC under the top bar; it runs on beneath the Debug ones only.
     let shell = settings::routes(software::routes(tools::routes(SkiaShell::new())))
         .titles([("music", tr("Music"))])
         .route("music", |app: &mut App, _| music::page(app))
@@ -1502,8 +1509,8 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         )),
         cpc_keyboard::view(app).row(1),
     ));
-    // The CPC's clock: around everything, so it keeps running while a tool screen hides the CPC
-    // (a hidden control's frame loop pauses).
+    // The app's clock: around everything, so the screens over the CPC keep their ticks (a hidden
+    // control's frame loop pauses). The CPC itself runs on the home screen only (`App::halted`).
     SkiaLayer::new().fill().children(
         DrawnGame::new()
             .fill()
