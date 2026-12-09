@@ -55,3 +55,4 @@ panic = "abort"
 # The engine from its 1.8.0 branch until 1.8.0 is on crates.io (then this goes away).
 [patch.crates-io]
 drawnui = { git = "https://github.com/DrawnUi/DrawnUi.Rust.git", rev = "d574889" }
+drawnui-audio = { git = "https://github.com/DrawnUi/DrawnUi.Rust.git", rev = "d574889" }
