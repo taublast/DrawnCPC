@@ -176,6 +176,8 @@ pub struct Software {
     /// The × in the search field, shown while it holds text.
     search_clear: Handle<SkiaShape>,
     grid: Handle<SkiaLayout>,
+    /// The list page's scroll: back at the top when the search, source or letter changes.
+    list_scroll: Handle<SkiaScroll>,
     /// Shown when nothing matches (the recycled grid holds cards only).
     nothing: Handle<SkiaLabel>,
     /// The grid's columns now.
@@ -736,6 +738,11 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
             let key = (app.software.query.clone(), app.software.filter, app.software.letter, app.software.generation);
             let grid = app.software.grid;
             if app.software.grid_shown.as_ref() != Some(&key) {
+                // Another search, source or letter: the new list starts at its top. More titles
+                // arriving for the same choice keep the place.
+                if app.software.grid_shown.as_ref().is_some_and(|(q, f, l, _)| (q, f, l) != (&key.0, &key.1, &key.2)) {
+                    cx.scroll_to(app.software.list_scroll, 0.0, 0.0, 0.0);
+                }
                 app.software.grid_shown = Some(key);
                 app.software.groups = visible(app);
                 app.software.limit = app.software.limit.max(PAGE_SIZE);
@@ -1296,6 +1303,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
         })
         .header(header)
         .header_sticky(true)
+        .assign(&mut app.software.list_scroll)
         .content(SkiaStack::new().spacing(14).padding((24, 14, 24, 20)).fill_x().maximum_width_request(1100).children(rows))
 }
 
@@ -2415,6 +2423,27 @@ mod tests {
         assert_eq!(h.ui.state.software.page, Some(Page::Item));
         // Its rows came in where the page stood: its Play button is there.
         assert!(!h.rect(h.ui.state.software.play_button).is_empty(), "the title's page did not fill in");
+    }
+
+    #[test]
+    fn another_filter_starts_the_list_at_its_top() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        let ids: Vec<(String, String)> = (0..60).map(|i| (format!("Game_{i}"), format!("Game {i} (1986)(Ocean)"))).collect();
+        let docs: Vec<(&str, &str)> = ids.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        h.ui.asset(FIRST_LOAD, archive_page(&docs));
+        run_ms(&mut h, 200.0);
+        let scroll = h.ui.state.software.list_scroll;
+        let offset = |h: &drawnui::testing::Headless<App>| h.ui.tree.find::<SkiaScroll>(scroll).unwrap().viewport_offset_y();
+        for _ in 0..20 {
+            h.wheel(550.0, 600.0, -10.0);
+            run_ms(&mut h, 30.0);
+        }
+        run_ms(&mut h, 1500.0);
+        assert!(offset(&h) < -100.0, "the list did not scroll: {}", offset(&h));
+        h.ui.state.software.query = "game 1".into();
+        run_ms(&mut h, 100.0);
+        assert_eq!(offset(&h), 0.0, "a new search starts at the top");
     }
 
     #[test]
