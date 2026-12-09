@@ -51,3 +51,7 @@ panic = "abort"
 
 # Its own workspace: the egui frontend's workspace stays untouched.
 [workspace]
+
+# Until drawnui 1.8.1 is on crates.io: its shell with the app's own nav bar and window fullscreen.
+[patch.crates-io]
+drawnui = { git = "https://github.com/DrawnUi/DrawnUi.Rust", rev = "b2503af10cf6fb4b7e4ffbb17631fa6d6d82e399" }

@@ -1451,6 +1451,15 @@ fn set_fullscreen(app: &mut App, cx: &mut Cx, on: bool) {
     if app.fullscreen == on {
         return;
     }
+    show_fullscreen(app, cx, on);
+    // The window (desktop) or the page (browser): its change comes back through
+    // `on_fullscreen_changed`, already shown.
+    cx.set_fullscreen(on);
+}
+
+/// The app's parts for fullscreen: the top bar and the keyboard hide (their `observe`), the
+/// screens over the CPC close.
+fn show_fullscreen(app: &mut App, cx: &mut Cx, on: bool) {
     app.fullscreen = on;
     app.fullscreen_exit_ms = 0.0;
     if on {
@@ -1459,14 +1468,7 @@ fn set_fullscreen(app: &mut App, cx: &mut Cx, on: bool) {
     }
     // Keys held now were pressed in the other layout.
     app.release_all();
-    window_fullscreen(cx, on);
     cx.focus(Some(app.screen));
-}
-
-/// The window (desktop) or the page (browser) fullscreen.
-fn window_fullscreen(_cx: &mut Cx, _on: bool) {
-    // ponytail: waits for drawnui's window fullscreen (Cx::set_fullscreen) and its change event,
-    // asked of drawnui-rust; until then only the app's own parts hide.
 }
 
 // Material Design "cloud download" (Apache 2.0), the icon Help shows for Find software.
@@ -1606,6 +1608,50 @@ fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
     shape
 }
 
+// Material Design "chevron left" and "home" (Apache 2.0).
+const BACK_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z'/></svg>";
+const HOME_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z'/></svg>";
+
+/// The bar over a screen: Back at the left, its title in the middle, Home at the right, in the
+/// look of the top bar's buttons.
+fn nav_bar(_app: &mut App, info: &ShellNavBarInfo) -> Build<SkiaLayout> {
+    let shell = info.shell;
+    SkiaLayer::new().fill().background_color(Color::new(tools::NAV)).children((
+        nav_button(BACK_ICON, tr("Back"), move |cx| cx.go_back(shell, true)).horizontal_options(LayoutOptions::Start).margin((10, 0, 0, 0)),
+        SkiaLabel::new(info.title.clone())
+            .font_size(16)
+            .text_color(Color::WHITE)
+            .fill_x()
+            .horizontal_text_alignment(TextAlignment::Center)
+            .vertical_options(LayoutOptions::Center)
+            .max_lines(1)
+            .margin((110, 0))
+            .accessibility_role(Aria::HEADING),
+        nav_button(HOME_ICON, tr("Home"), move |cx| cx.pop_to_root(shell)).horizontal_options(LayoutOptions::End).margin((0, 0, 10, 0)),
+        SkiaLayer::new().fill_x().height_request(1).vertical_options(LayoutOptions::End).background_color(Color::new(NAV_LINE)),
+    ))
+}
+
+/// The line under the bar over a screen.
+const NAV_LINE: u32 = 0xFF2A2F3D;
+
+/// A button of the bar over a screen: its icon and word; lit under the mouse as the top bar's.
+fn nav_button(icon: &str, text: &str, go: impl Fn(&mut Cx) + 'static) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((8, 6, 12, 6))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label(text)
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(move |_me, _app: &mut App, cx| go(cx))
+        .children(SkiaRow::new().spacing(4).input_transparent(true).children((
+            SkiaSvg::from_string(icon).width_request(20).height_request(20).tint_color(Color::new(TEXT_DIM)).vertical_options(LayoutOptions::Center),
+            SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT_DIM)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION),
+        )))
+}
+
 /// The lit LED's red glow.
 fn led_glow() -> SkiaShadow {
     SkiaShadow::new(Color::new(LED_LIT)).x(0).y(0).blur(6).opacity(0.9)
@@ -1625,8 +1671,7 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         .route("music", |app: &mut App, _| music::page(app))
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
         .observe(|me, app: &App| me.set_margin((0.0, if app.fullscreen { 0.0 } else { BAR_HEIGHT }, 0.0, 0.0)))
-        .back_text(format!("‹  {}", tr("Back")))
-        .home_text(tr("Home"))
+        .nav_bar_template(nav_bar)
         .nav_bar_color(Color::new(tools::NAV))
         .page_background_color(Color::new(tools::PAGE))
         .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
@@ -1682,6 +1727,13 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .on_visibility_changed(|app: &mut App, visible, _cx| {
             app.hidden = cfg!(any(target_os = "android", target_os = "ios")) && !visible;
             app.apply_paused();
+        })
+        // The browser leaves fullscreen on Esc itself (the page never sees that key), and the
+        // window can leave it from outside the app: the app's parts follow.
+        .on_fullscreen_changed(|app: &mut App, on: bool, cx| {
+            if app.fullscreen != on {
+                show_fullscreen(app, cx, on);
+            }
         })
         .on_window_focus(|app: &mut App, focused, cx| {
             if !focused {
