@@ -834,7 +834,7 @@ dependencies = [
 [[package]]
 name = "drawnui"
 version = "1.8.0"
-source = "git+https://github.com/DrawnUi/DrawnUi.Rust.git?rev=18cbf91#18cbf91afd91cdfe3cf3f5667e343938f104bb84"
+source = "git+https://github.com/DrawnUi/DrawnUi.Rust.git?rev=d574889#d5748893a0d66cb19ec6c274323ae2608390d22f"
 dependencies = [
  "accesskit",
  "accesskit_winit",
