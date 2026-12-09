@@ -461,7 +461,7 @@ fn key_button(setting: KeySetting, name: String) -> Build<SkiaButton> {
         })
 }
 
-const CLEAR_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z'/></svg>";
+pub(crate) const CLEAR_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z'/></svg>";
 
 /// A small × that leaves `setting` with no key, shown while it has one.
 fn clear_button(setting: KeySetting, name: String) -> Build<SkiaShape> {

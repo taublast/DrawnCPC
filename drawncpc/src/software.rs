@@ -173,6 +173,8 @@ pub struct Software {
     pub page: Option<Page>,
     pub query: String,
     search: Handle<SkiaEditor>,
+    /// The × in the search field, shown while it holds text.
+    search_clear: Handle<SkiaShape>,
     grid: Handle<SkiaLayout>,
     /// Shown when nothing matches (the recycled grid holds cards only).
     nothing: Handle<SkiaLabel>,
@@ -1204,14 +1206,43 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
             .spacing(10)
             .fill_x()
             .children((
-                field(app.software.query.clone(), tr("Search the software"), 320.0)
-                    .assign(&mut app.software.search)
-                    .placeholder_text(tr("Search titles, authors, kinds"))
-                    .on_text_changed(|_me, app: &mut App, _cx, text| {
-                        app.software.query = text.to_owned();
-                        app.software.limit = PAGE_SIZE;
-                    })
-                    ,
+                SkiaLayer::new().width_request(320).children((
+                    field(app.software.query.clone(), tr("Search the software"), 320.0)
+                        .padding((8.0, 6.0, 32.0, 6.0))
+                        .assign(&mut app.software.search)
+                        .placeholder_text(tr("Search titles, authors, kinds"))
+                        .on_text_changed(|_me, app: &mut App, cx, text| {
+                            app.software.query = text.to_owned();
+                            app.software.limit = PAGE_SIZE;
+                            if let Some(mut clear) = cx.get_mut(app.software.search_clear) {
+                                clear.set_is_visible(!text.is_empty());
+                            }
+                        }),
+                    SkiaShape::new()
+                        .corner_radius(6)
+                        .width_request(26)
+                        .height_request(26)
+                        .margin((0, 0, 2, 0))
+                        .horizontal_options(LayoutOptions::End)
+                        .vertical_options(LayoutOptions::Center)
+                        .is_visible(!app.software.query.is_empty())
+                        .accessibility_role(Aria::BUTTON)
+                        .accessibility_can_interact(Some(true))
+                        .accessibility_label(tr("Clear the search"))
+                        .tooltip(tr("Clear"))
+                        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(crate::menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+                        .children(SkiaSvg::from_string(crate::settings::CLEAR_ICON).width_request(12).height_request(12).tint_color(Color::new(MUTED)).horizontal_options(LayoutOptions::Center).vertical_options(LayoutOptions::Center))
+                        .on_tapped(|me, app: &mut App, cx| {
+                            app.software.query.clear();
+                            app.software.limit = PAGE_SIZE;
+                            me.set_is_visible(false);
+                            if let Some(mut search) = cx.get_mut(app.software.search) {
+                                search.set_text("");
+                            }
+                            cx.focus(Some(app.software.search));
+                        })
+                        .assign(&mut app.software.search_clear),
+                )),
                 button(tr("Sources…"), tr("The places the list comes from; add your own"), |app: &mut App, cx| cx.go_to(app.shell, "software-sources", true)).horizontal_options(LayoutOptions::End),
             ))
             .into(),
