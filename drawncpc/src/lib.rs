@@ -1702,7 +1702,7 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         .page_background_color(Color::new(tools::PAGE))
         .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
         .on_navigated(|_me, app: &mut App, cx, _e| {
-            if app.software.page == Some(software::Page::List) {
+            if app.software.sliding {
                 software::slide_done(app, cx);
             }
         })

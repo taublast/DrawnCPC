@@ -184,7 +184,10 @@ pub struct Software {
     columns: i32,
     /// The list's screen is sliding in: pictures not loaded yet load meanwhile and go on their
     /// cards once it is in place (a picture arriving mid-slide made the slide stop for a moment).
-    sliding: bool,
+    pub(crate) sliding: bool,
+    /// Source lists that arrived during the slide: read once it is in place (reading one and
+    /// redrawing the list mid-slide made the slide stop).
+    waiting: Vec<Box<dyn FnOnce(&mut App, &mut Cx)>>,
     /// The card images waiting for the slide's end, and their pictures (one that arrives during
     /// the slide still waits when its card is bound again).
     held: std::cell::RefCell<(Vec<Handle<SkiaImage>>, std::collections::HashSet<String>)>,
@@ -427,10 +430,25 @@ pub fn route_changed(app: &mut App, route: &str) {
     };
 }
 
-/// The list's screen is in place: the pictures held during its slide go on their cards (each
-/// card's current one: a recycled card may show another title by now).
+/// A source's answer: read now, or once the list's screen is in place when it is sliding in.
+fn when_in_place(cx: &mut Cx, read: impl FnOnce(&mut App, &mut Cx) + 'static) {
+    cx.postpone_before_draw(move |app: &mut App, cx| {
+        if app.software.sliding {
+            app.software.waiting.push(Box::new(read));
+        } else {
+            read(app, cx);
+        }
+    });
+}
+
+/// The list's screen is in place (or gone): the answers that came during its slide are read and
+/// the pictures held go on their cards (each card's current one: a recycled card may show
+/// another title by now).
 pub fn slide_done(app: &mut App, cx: &mut Cx) {
     app.software.sliding = false;
+    for read in std::mem::take(&mut app.software.waiting) {
+        read(app, cx);
+    }
     let (held, _) = std::mem::take(&mut *app.software.held.borrow_mut());
     for image in held {
         let Some(source) = app.software.bound.borrow().get(&ControlId::from(image)).cloned() else { continue };
@@ -451,7 +469,7 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
         {
             let url = url.clone();
             cx.fetch_bytes(&url.clone(), move |cx, bytes| {
-                cx.postpone_before_draw(move |app: &mut App, _cx| source_arrived(app, i, &url, bytes));
+                when_in_place(cx, move |app: &mut App, _cx| source_arrived(app, i, &url, bytes));
             });
         }
     }
@@ -478,7 +496,7 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
 /// older one; it is unpacked and read on a thread of its own, and lands in `pouet_parsed`.
 fn pouet_check(cx: &mut Cx) {
     cx.fetch_bytes(&remote::via(remote::POUET_DUMPS), |cx, bytes| {
-        cx.postpone_before_draw(move |app: &mut App, cx| {
+        when_in_place(cx, move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Pouet) else { return };
             let Some((date, url)) = remote::pouet_newest_dump(&bytes) else {
                 if app.software.sources[i].entries.is_empty() {
@@ -515,6 +533,10 @@ fn pouet_check(cx: &mut Cx) {
 
 /// Every frame: Pouet's new list, once read, replaces the kept one and is kept.
 fn pouet_arrived(app: &mut App) {
+    // Read once the list's screen is in place, as the other sources' answers.
+    if app.software.sliding {
+        return;
+    }
     let Some(kept) = app.software.pouet_parsed.try_lock().ok().and_then(|mut s| s.take()) else { return };
     let Some(i) = source_index(app, Kind::Pouet) else { return };
     if app.software.progress_text == tr("Loading Pouët's list (its weekly dump, 15 MB)…") {
@@ -542,7 +564,7 @@ fn pouet_arrived(app: &mut App) {
 fn genesis_page(cx: &mut Cx, n: usize) {
     let Some((page, _)) = remote::GENESIS_PAGES.get(n) else { return };
     cx.fetch_bytes(&remote::via(&remote::genesis_page_url(page)), move |cx, bytes| {
-        cx.postpone_before_draw(move |app: &mut App, cx| {
+        when_in_place(cx, move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Genesis) else { return };
             let first_time = app.software.sources[i].state == State::Loading;
             if bytes.is_empty() {
@@ -606,7 +628,7 @@ fn source_index(app: &App, kind: Kind) -> Option<usize> {
 /// (and only when it differs), then is kept.
 fn archive_page(cx: &mut Cx, page: usize) {
     cx.fetch_bytes(&remote::archive_search_url(page), move |cx, bytes| {
-        cx.postpone_before_draw(move |app: &mut App, cx| {
+        when_in_place(cx, move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Archive) else { return };
             let Some((total, entries)) = remote::archive_list(&bytes) else {
                 app.software.progress_text.clear();
@@ -657,7 +679,7 @@ fn archive_page(cx: &mut Cx, page: usize) {
 /// CPC-Power's whole list (its database export, 1.6 MB), kept for the day.
 fn cpc_power_list(cx: &mut Cx) {
     cx.fetch_bytes(&remote::via(&remote::cpc_power_export_url()), |cx, bytes| {
-        cx.postpone_before_draw(move |app: &mut App, _cx| {
+        when_in_place(cx, move |app: &mut App, _cx| {
             let Some(i) = source_index(app, Kind::CpcPower) else { return };
             let found = remote::cpc_power_export(&remote::latin1(&bytes));
             if found.is_empty() {
@@ -743,6 +765,9 @@ pub fn open(app: &mut App, cx: &mut Cx) {
         return;
     }
     cx.pop_to_root(app.shell);
+    // It slides in: the shell's navigated event (`slide_done`) says when it is in place. A link
+    // or the browser's history shows it at once, without a slide.
+    app.software.sliding = true;
     cx.go_to(app.shell, "software", true);
     cx.focus(None::<ControlId>);
     load_sources(app, cx);
@@ -1155,7 +1180,6 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
     app.tools.view = None;
     app.software.page = Some(Page::List);
     app.software.grid_shown = None;
-    app.software.sliding = true;
     app.software.limit = PAGE_SIZE;
     app.software.filter_shown = None;
     app.software.letter_shown = None;
@@ -2491,8 +2515,9 @@ mod tests {
         assert_eq!(offset(&h), 0.0, "a new search starts at the top");
     }
 
-    /// Pictures that arrive while the list slides in wait for its end (a picture going on the
-    /// screen mid-slide stopped it for a moment); pictures loaded before show with the screen.
+    /// A list and pictures that arrive while the list's screen slides in wait for its end (one
+    /// going on the screen mid-slide stopped it for a moment); pictures loaded before show with
+    /// the screen.
     #[test]
     fn pictures_wait_for_the_slide_and_loaded_ones_come_with_it() {
         use drawnui::skia::Color as C;
@@ -2518,7 +2543,10 @@ mod tests {
             assert!(h.time_ms() < 60_000.0, "the slide never ended");
         }
         assert_eq!(during, 0, "a picture went on the screen mid-slide");
-        h.frame_after(16.7);
+        for _ in 0..10 {
+            h.frame_after(16.7);
+            h.deliver_images(|_| Some(png(C::RED)));
+        }
         assert!(shown(&h) > 0, "no picture after the slide");
         // Back to the CPC and in again: the loaded pictures come with the screen.
         crate::tests::key(&mut h, "Escape");
