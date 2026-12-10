@@ -47,6 +47,8 @@ pub enum Action {
     ToggleFullscreen,
     /// How the CPC's pixels are scaled to the window.
     Pixels(crate::screen::Pixels),
+    /// The picture on the monitor's curved glass, or flat.
+    ToggleCurved,
     /// Help > How to use.
     Help,
     /// Help > About.
@@ -175,6 +177,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
                 Entry::Line { text: tr("Joystick").into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
                 Entry::Line { text: tr("Fullscreen").into(), shortcut: "", action: Some(Action::ToggleFullscreen), checked: Some(app.fullscreen) },
                 Entry::Sub { text: tr("Pixel smoothing").into(), entries: pixel_lines(app), empty: "" },
+                Entry::Line { text: tr("Curved screen").into(), shortcut: "", action: Some(Action::ToggleCurved), checked: Some(app.keymap.curved) },
                 Entry::Separator,
             ];
             macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));

@@ -63,12 +63,14 @@ pub struct KeyMap {
     pub crtc: drawncpc_core::system::CrtcType,
     /// How the CPC's pixels are scaled to the window (Commands > Pixel smoothing, Settings > Hardware).
     pub pixels: crate::screen::Pixels,
+    /// The picture drawn on the CTM644's curved glass (Commands > Curved screen, Settings > Hardware).
+    pub curved: bool,
     file: Option<PathBuf>,
 }
 
 impl KeyMap {
     pub fn load(file: Option<PathBuf>) -> Self {
-        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), screenshot: Some(SCREENSHOT_KEY), screenshot_alt: SCREENSHOT_ALT, screenshot_doubled: false, shown: false, model: Default::default(), by_place: false, crtc: drawncpc_core::system::CrtcType::Type0, pixels: Default::default(), file };
+        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), screenshot: Some(SCREENSHOT_KEY), screenshot_alt: SCREENSHOT_ALT, screenshot_doubled: false, shown: false, model: Default::default(), by_place: false, crtc: drawncpc_core::system::CrtcType::Type0, pixels: Default::default(), curved: false, file };
         let text = map.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         let known = |value: &str| KEY_CODES.iter().copied().find(|k| *k == value.trim());
         for line in text.lines() {
@@ -100,6 +102,8 @@ impl KeyMap {
                     "Smooth" => Pixels::Smooth,
                     _ => Pixels::Raw,
                 };
+            } else if name == "Screen" {
+                map.curved = value.trim() == "Curved";
             } else if name == "Keys by place" {
                 map.by_place = value.trim() == "1";
             } else if let Some(i) = KEYS.iter().position(|(n, _, _)| *n == name) {
@@ -121,7 +125,7 @@ impl KeyMap {
             CrtcType::Type2 => 2,
             CrtcType::Type4 => 4,
         };
-        let mut text = format!("Model={:?}\nCRTC type={crtc}\nPixels={:?}\nKeys by place={}\nKeyboard shown={}\nMenu={}\nScreenshot={}{}\nScreenshot size={}", self.model, self.pixels, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""), if self.screenshot_alt && self.screenshot.is_some() { "Alt+" } else { "" }, self.screenshot.unwrap_or(""), if self.screenshot_doubled { "Doubled" } else { "CPC" });
+        let mut text = format!("Model={:?}\nCRTC type={crtc}\nPixels={:?}\nScreen={}\nKeys by place={}\nKeyboard shown={}\nMenu={}\nScreenshot={}{}\nScreenshot size={}", self.model, self.pixels, if self.curved { "Curved" } else { "Flat" }, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""), if self.screenshot_alt && self.screenshot.is_some() { "Alt+" } else { "" }, self.screenshot.unwrap_or(""), if self.screenshot_doubled { "Doubled" } else { "CPC" });
         for (i, (name, _, _)) in KEYS.iter().enumerate() {
             text.push_str(&format!("\n{name}={}", self.keys[i].unwrap_or("")));
         }
@@ -186,6 +190,11 @@ impl KeyMap {
 
     pub fn set_pixels(&mut self, pixels: crate::screen::Pixels) {
         self.pixels = pixels;
+        self.save();
+    }
+
+    pub fn set_curved(&mut self, curved: bool) {
+        self.curved = curved;
         self.save();
     }
 

@@ -692,11 +692,12 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         }
     }
 
-    // Commands > Pixel smoothing or Settings changed the look.
+    // Commands > Pixel smoothing, Curved screen or Settings changed the look.
     if let Some(mut screen) = cx.get_mut(app.screen)
-        && screen.control_mut().pixels != app.keymap.pixels
+        && (screen.control_mut().pixels, screen.control_mut().curved) != (app.keymap.pixels, app.keymap.curved)
     {
         screen.control_mut().pixels = app.keymap.pixels;
+        screen.control_mut().curved = app.keymap.curved;
         screen.mark(Dirty::DRAW);
     }
     if std::mem::take(&mut app.video.fresh) {
@@ -1336,6 +1337,10 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
         }
         Action::ToggleFullscreen => set_fullscreen(app, cx, !app.fullscreen),
         Action::Pixels(pixels) => app.keymap.set_pixels(pixels),
+        Action::ToggleCurved => {
+            let curved = !app.keymap.curved;
+            app.keymap.set_curved(curved);
+        }
         Action::ToggleJoystick => {
             // Keys held now were pressed under the other places.
             app.release_all();

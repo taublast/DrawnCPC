@@ -511,5 +511,10 @@
  "The real CPC's picture is small: this chooses how it is enlarged to fill your bigger screen. None: the CPC's own pixels, no blending; when the window is not an exact multiple of the CPC screen, some pixels come out one screen pixel wider. Crisp: sharp pixels all the same size, each edge softened by one screen pixel. Smooth: softer, blended pixels. Also in Commands > Pixel smoothing.": "La imagen del CPC real es pequeña: aquí eliges cómo se amplía para llenar tu pantalla, más grande. Ninguno: los píxeles propios del CPC, sin mezcla; si la ventana no es un múltiplo exacto de la pantalla del CPC, algunos píxeles salen un píxel de pantalla más anchos. Nítido: píxeles definidos y todos del mismo tamaño, cada borde suavizado en un píxel de pantalla. Suave: píxeles más suaves y mezclados. También en Órdenes > Suavizado de píxeles.",
  "Leave fullscreen": "Salir de pantalla completa",
  "Hides the menus and the keyboard; Esc leaves it": "Oculta los menús y el teclado; Esc sale",
- "Find Software": "Buscar software"
+ "Find Software": "Buscar software",
+ "Curved screen": "Pantalla curva",
+ "Screen": "Pantalla",
+ "Flat": "Plana",
+ "Curved": "Curva",
+ "Curved: the picture as on the CPC's own monitor, on its bulging glass, with rounded corners, darker edges and a faint reflection. Also in Commands > Curved screen.": "Curva: la imagen como en el monitor del CPC, sobre su cristal abombado, con esquinas redondeadas, bordes más oscuros y un leve reflejo. También en Órdenes > Pantalla curva."
 }

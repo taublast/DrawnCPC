@@ -104,8 +104,8 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    // Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, then Cat, Run, |cpm, List, Cls.
-    let cls = h.ui.state.menu.items[9];
+    // Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Curved screen, then Cat, Run, |cpm, List, Cls.
+    let cls = h.ui.state.menu.items[10];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -124,9 +124,10 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
     let recent = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
     click(&mut h, recent);
     shot(&mut h, "recent");
-    // Reset, Screenshot, Joystick, Fullscreen, the five macros, the typed line, then Clear typed lines.
-    assert_eq!(h.ui.state.menu.items.len(), 12);
-    let line = h.ui.state.menu.items[9];
+    // Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Curved screen, the five macros, the
+    // typed line, then Clear typed lines.
+    assert_eq!(h.ui.state.menu.items.len(), 13);
+    let line = h.ui.state.menu.items[10];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
     assert!(h.ui.state.typer.is_idle(), "the recent line was not typed");
@@ -142,11 +143,12 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Cat, Run, |cpm, List, Cls.
-    for _ in 0..9 {
+    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Curved screen, Cat, Run,
+    // |cpm, List, Cls.
+    for _ in 0..10 {
         key(&mut h, "ArrowDown");
     }
-    assert_eq!(h.ui.state.menu.highlighted, Some(9));
+    assert_eq!(h.ui.state.menu.highlighted, Some(10));
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -1354,5 +1356,35 @@ fn the_pixels_choice_is_saved() {
     assert_eq!(crate::keys::KeyMap::load(Some(file.clone())).pixels, Pixels::Raw);
     crate::keys::KeyMap::load(Some(file.clone())).set_pixels(Pixels::Sharp);
     assert_eq!(crate::keys::KeyMap::load(Some(file.clone())).pixels, Pixels::Sharp);
+    assert!(!crate::keys::KeyMap::load(Some(file.clone())).curved);
+    crate::keys::KeyMap::load(Some(file.clone())).set_curved(true);
+    let map = crate::keys::KeyMap::load(Some(file.clone()));
+    assert!(map.curved && map.pixels == Pixels::Sharp);
     let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn commands_curved_screen_bends_the_picture_and_rounds_its_corners() {
+    let mut h = host(2560, 1600);
+    run_ms(&mut h, 3000.0);
+    assert!(!h.ui.state.keymap.curved, "flat by default");
+    let r = h.rect(h.ui.state.screen);
+    // The picture's own corner: the CPC's border color when flat.
+    let k = (r.width() / 768.0).min(r.height() / 544.0);
+    let (left, top) = (r.center_x() - 384.0 * k, r.center_y() - 272.0 * k);
+    let corner = |h: &mut Headless<App>| {
+        let c = h.pixel(left as i32 + 3, top as i32 + 3);
+        (c.r(), c.g(), c.b())
+    };
+    let flat = corner(&mut h);
+    let text = yellow(&mut h);
+    shot(&mut h, "flat");
+    menu_line(&mut h, crate::menu::COMMANDS_MENU, "Curved screen");
+    run_ms(&mut h, 100.0);
+    assert!(h.ui.state.keymap.curved);
+    shot(&mut h, "curved");
+    assert_ne!(flat, (0, 0, 0), "flat: the border reaches the corner");
+    assert_eq!(corner(&mut h), (0, 0, 0), "curved: the corner is rounded off");
+    let bent = yellow(&mut h);
+    assert!(bent > text / 2, "the CPC's text still shows: {text} -> {bent}");
 }
