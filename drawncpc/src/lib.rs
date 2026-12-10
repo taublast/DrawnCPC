@@ -1399,7 +1399,7 @@ fn keyboard_button(app: &mut App) -> Build<SkiaShape> {
 const FULLSCREEN_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z'/></svg>";
 const FULLSCREEN_EXIT_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/></svg>";
 
-/// In the bar, left of the keyboard: the CPC alone on the screen.
+/// In the bar, left of the catalog: the CPC alone on the screen.
 fn fullscreen_button() -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
@@ -1536,8 +1536,8 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
             fullscreen_button(),
-            keyboard_button(app),
             catalog_button(),
+            keyboard_button(app),
             reset_button(app),
             play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
