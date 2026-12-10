@@ -1701,6 +1701,11 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         .nav_bar_color(Color::new(tools::NAV))
         .page_background_color(Color::new(tools::PAGE))
         .on_route_changed(|_me, app: &mut App, cx, route| tools::route_changed(app, cx, route))
+        .on_navigated(|_me, app: &mut App, cx, _e| {
+            if app.software.page == Some(software::Page::List) {
+                software::slide_done(app, cx);
+            }
+        })
         .assign(&mut app.shell);
     // Drawn anew every CPC frame: no cache.
     // The CPC's keyboard, when shown, sits under its screen and pushes it up.

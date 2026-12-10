@@ -182,6 +182,12 @@ pub struct Software {
     nothing: Handle<SkiaLabel>,
     /// The grid's columns now.
     columns: i32,
+    /// The list's screen is sliding in: pictures not loaded yet load meanwhile and go on their
+    /// cards once it is in place (a picture arriving mid-slide made the slide stop for a moment).
+    sliding: bool,
+    /// The card images waiting for the slide's end, and their pictures (one that arrives during
+    /// the slide still waits when its card is bound again).
+    held: std::cell::RefCell<(Vec<Handle<SkiaImage>>, std::collections::HashSet<String>)>,
     /// The picture each card image shows now: a recycled card takes only its current title's.
     bound: std::cell::RefCell<std::collections::HashMap<ControlId, String>>,
     /// Each card image's title cover (the cover and its label) and the title it shows now: a
@@ -419,6 +425,22 @@ pub fn route_changed(app: &mut App, route: &str) {
         "software-sources" => Some(Page::Sources),
         _ => None,
     };
+}
+
+/// The list's screen is in place: the pictures held during its slide go on their cards (each
+/// card's current one: a recycled card may show another title by now).
+pub fn slide_done(app: &mut App, cx: &mut Cx) {
+    app.software.sliding = false;
+    let (held, _) = std::mem::take(&mut *app.software.held.borrow_mut());
+    for image in held {
+        let Some(source) = app.software.bound.borrow().get(&ControlId::from(image)).cloned() else { continue };
+        let picture = shown_picture(app, &source);
+        if let Some(mut i) = cx.get_mut(image)
+            && i.p.source.is_empty()
+        {
+            i.set_source(picture);
+        }
+    }
 }
 
 /// Asks once a run for the lists of every source: the kept ones show until the new ones are here.
@@ -1061,8 +1083,17 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
     }
     let versions = if count > 1 { trf(". {count} versions, from {places}", &[("count", &count.to_string()), ("places", &places.join(", "))]) } else { String::new() };
     let address = source.resolve(&entry.screenshot);
-    let picture = bound_picture(app, &address, h.image);
+    let mut picture = bound_picture(app, &address, h.image);
     app.software.covers.borrow_mut().insert(h.image.into(), (h.cover, h.cover_title, entry.title.clone()));
+    // Loaded pictures show with the screen; the others load now and show after the slide.
+    if app.software.sliding && !picture.is_empty() {
+        let mut held = app.software.held.borrow_mut();
+        if held.1.contains(&picture) || cx.images().get(&picture).is_none() {
+            cx.preload_images([picture.as_str()]);
+            held.0.push(h.image);
+            held.1.insert(std::mem::take(&mut picture));
+        }
+    }
     if let Some(mut image) = cx.get_mut(h.image) {
         image.set_source(picture);
     }
@@ -1124,6 +1155,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
     app.tools.view = None;
     app.software.page = Some(Page::List);
     app.software.grid_shown = None;
+    app.software.sliding = true;
     app.software.limit = PAGE_SIZE;
     app.software.filter_shown = None;
     app.software.letter_shown = None;
@@ -2457,6 +2489,46 @@ mod tests {
         h.ui.state.software.query = "game 1".into();
         run_ms(&mut h, 100.0);
         assert_eq!(offset(&h), 0.0, "a new search starts at the top");
+    }
+
+    /// Pictures that arrive while the list slides in wait for its end (a picture going on the
+    /// screen mid-slide stopped it for a moment); pictures loaded before show with the screen.
+    #[test]
+    fn pictures_wait_for_the_slide_and_loaded_ones_come_with_it() {
+        use drawnui::skia::Color as C;
+        let mut h = host(1100, 820);
+        let ids: Vec<(String, String)> = (0..12).map(|i| (format!("Game_{i}"), format!("Game {i} (1986)(Ocean)"))).collect();
+        let docs: Vec<(&str, &str)> = ids.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let shown = |h: &drawnui::testing::Headless<App>| -> usize {
+            let bound: Vec<ControlId> = h.ui.state.software.bound.borrow().keys().copied().collect();
+            bound.into_iter().filter(|k| h.ui.tree.find::<SkiaImage>(*k).is_some_and(|i| !i.p.source.is_empty())).count()
+        };
+        let t0 = h.ui.state.menu.titles[0];
+        click(&mut h, t0);
+        let i0 = h.ui.state.menu.items[0];
+        click(&mut h, i0);
+        h.ui.asset(FIRST_LOAD, archive_page(&docs));
+        let mut during = 0;
+        while h.ui.state.software.sliding {
+            h.frame_after(16.7);
+            h.deliver_images(|_| Some(png(C::RED)));
+            if h.ui.state.software.sliding {
+                during = during.max(shown(&h));
+            }
+            assert!(h.time_ms() < 60_000.0, "the slide never ended");
+        }
+        assert_eq!(during, 0, "a picture went on the screen mid-slide");
+        h.frame_after(16.7);
+        assert!(shown(&h) > 0, "no picture after the slide");
+        // Back to the CPC and in again: the loaded pictures come with the screen.
+        crate::tests::key(&mut h, "Escape");
+        run_ms(&mut h, 800.0);
+        let t0 = h.ui.state.menu.titles[0];
+        click(&mut h, t0);
+        let i0 = h.ui.state.menu.items[0];
+        click(&mut h, i0);
+        assert!(h.ui.state.software.sliding, "the slide is already over: the test checks nothing");
+        assert!(shown(&h) > 0, "loaded pictures waited for the slide");
     }
 
     #[test]
