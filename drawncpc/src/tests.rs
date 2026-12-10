@@ -104,7 +104,7 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    // Reset, Screenshot, Joystick, Fullscreen, Pixels, then Cat, Run, |cpm, List, Cls.
+    // Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, then Cat, Run, |cpm, List, Cls.
     let cls = h.ui.state.menu.items[9];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
@@ -142,7 +142,7 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Pixels, Cat, Run, |cpm, List, Cls.
+    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Cat, Run, |cpm, List, Cls.
     for _ in 0..9 {
         key(&mut h, "ArrowDown");
     }
@@ -1288,7 +1288,7 @@ fn the_bar_reset_button_resets_the_cpc() {
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
 
-/// Commands > Pixels from the keyboard: Raw (the default) and Sharp draw the CPC's own colors,
+/// Commands > Pixel smoothing from the keyboard: None (the default) and Crisp draw the CPC's own colors,
 /// where Smooth blends them at every pixel edge; the choice is kept in the settings file.
 #[test]
 fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
@@ -1311,7 +1311,7 @@ fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
     let pick = |h: &mut Headless<App>, downs: usize| {
         let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
         click(h, commands);
-        // Reset, Screenshot, Joystick, Fullscreen, Pixels.
+        // Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing.
         for _ in 0..5 {
             key(h, "ArrowDown");
         }
@@ -1322,7 +1322,7 @@ fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
         key(h, "Enter");
         run_ms(h, 100.0);
     };
-    // Raw, Sharp, Smooth.
+    // None, Crisp, Smooth.
     pick(&mut h, 1);
     assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Sharp);
     let sharp = colors(&mut h);

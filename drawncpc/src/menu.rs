@@ -94,7 +94,7 @@ enum Use {
     Open,
 }
 
-/// Commands > Pixels: the three looks from the CPC's own pixels to the most blended, the one in
+/// Commands > Pixel smoothing: the three looks from the CPC's own pixels to the most blended, the one in
 /// use checked.
 fn pixel_lines(app: &App) -> Vec<Entry> {
     crate::screen::PIXELS
@@ -174,7 +174,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
                 line(tr("Screenshot"), "", Action::Screenshot),
                 Entry::Line { text: tr("Joystick").into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
                 Entry::Line { text: tr("Fullscreen").into(), shortcut: "", action: Some(Action::ToggleFullscreen), checked: Some(app.fullscreen) },
-                Entry::Sub { text: tr("Pixels").into(), entries: pixel_lines(app), empty: "" },
+                Entry::Sub { text: tr("Pixel smoothing").into(), entries: pixel_lines(app), empty: "" },
                 Entry::Separator,
             ];
             macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));

@@ -32,7 +32,7 @@ pub enum Pixels {
 
 /// The looks in the order the menu and Settings show them: the CPC's own pixels first, then
 /// less and less sharp.
-pub const PIXELS: [(Pixels, &str); 3] = [(Pixels::Raw, crate::i18n::n_("Raw")), (Pixels::Sharp, crate::i18n::n_("Sharp")), (Pixels::Smooth, crate::i18n::n_("Smooth"))];
+pub const PIXELS: [(Pixels, &str); 3] = [(Pixels::Raw, crate::i18n::n_("None")), (Pixels::Sharp, crate::i18n::n_("Crisp")), (Pixels::Smooth, crate::i18n::n_("Smooth"))];
 
 /// Sharp scaling in one pass ("sharp bilinear"): the bilinear sample is pulled to the texel's
 /// center everywhere but a band one screen pixel wide (1/s texel, s = screen pixels per texel)

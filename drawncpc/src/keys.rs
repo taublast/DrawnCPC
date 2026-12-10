@@ -61,7 +61,7 @@ pub struct KeyMap {
     pub by_place: bool,
     /// The CRTC chip the CPC has (types 0, 1, 2 or 4).
     pub crtc: drawncpc_core::system::CrtcType,
-    /// How the CPC's pixels are scaled to the window (Commands > Pixels, Settings > Hardware).
+    /// How the CPC's pixels are scaled to the window (Commands > Pixel smoothing, Settings > Hardware).
     pub pixels: crate::screen::Pixels,
     file: Option<PathBuf>,
 }

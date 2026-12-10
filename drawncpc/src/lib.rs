@@ -692,7 +692,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         }
     }
 
-    // Commands > Pixels or Settings changed the look.
+    // Commands > Pixel smoothing or Settings changed the look.
     if let Some(mut screen) = cx.get_mut(app.screen)
         && screen.control_mut().pixels != app.keymap.pixels
     {
