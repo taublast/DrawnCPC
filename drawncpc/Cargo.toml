@@ -22,7 +22,7 @@ miniz_oxide = "0.9"
 # Sound: the DrawnUI audio add-on (DrawnUi.Rust repo on this PC; not published or pushed yet),
 # pinned to a commit so work in progress there never breaks this build.
 # Streams and a generator only: no sound-file decoders (about 650 KB less in the browser).
-drawnui-audio = { version = "0.1.2", default-features = false }
+drawnui-audio = { version = "0.1.3", default-features = false }
 
 # The native file dialog (Insert disk). The browser build has none yet.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
