@@ -40,6 +40,7 @@ DrawnCPC is my homage to Amstrad.
 | **Joystick on the keyboard** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings. |
 | **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
+| **Pure pixels** | CPC screen now shows its own raw pixels by default; Pixel smoothing: None, Crisp or Smooth. |
 | **Your language** | English, French, German, Italian, Portuguese and Spanish; System follows your computer. |
 | **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
