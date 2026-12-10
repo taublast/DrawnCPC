@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="DrawnCPC: Amstrad CPC 6128 for desktop and browser with apps catalog">
+  <img src="docs/banner.jpg" alt="DrawnCPC: Amstrad CPC 6128 for desktop and browser with apps search">
 </p>
 
 <p align="center">
-<b>Amstrad CPC 6128 for desktop and browser with apps catalog</b><br>
+<b>Amstrad CPC 6128 for desktop and browser with apps search</b><br>
 Runs on Mac, Windows and Web. Built with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.
 </p>
 

@@ -793,7 +793,7 @@ fn about_section() -> Build<SkiaLayout> {
                     .background_color(Color::new(SELECTED))
                     .horizontal_options(LayoutOptions::Center)
                     .children(tools::page_text(&trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(12).text_color(Color::new(ACCENT))),
-                tools::page_text(tr("Amstrad CPC 6128 for desktop and browser with apps catalog"))
+                tools::page_text(tr("Amstrad CPC 6128 for desktop and browser with apps search"))
                     .font_size(16)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::Center),
