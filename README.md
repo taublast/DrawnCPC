@@ -40,7 +40,8 @@ DrawnCPC is my homage to Amstrad.
 | **Joystick on the keyboard** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings. |
 | **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
-| **Pure pixels** | CPC screen now shows its own raw pixels by default; Pixel smoothing: None, Crisp or Smooth. |
+| **Curved screen** | The picture sits on the CPC monitor's curved glass: rounded corners, darker edges, faint reflection; flat on one switch. |
+| **Pure pixels** | CPC's own raw pixels by default; Pixel smoothing blends them when switched on. |
 | **Your language** | English, French, German, Italian, Portuguese and Spanish; System follows your computer. |
 | **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
@@ -67,7 +68,7 @@ DrawnCPC is my homage to Amstrad.
 
 * **Disks and tapes.** DSK images, and .cdt / .tzx tapes played in real time. A disk or tape you
   insert yourself (File → Insert disk or tape, File → Recent) goes into the running CPC, as on the
-  real machine. Autostart (Play in the catalog, the green Play in the bar, Commands → Start disk)
+  real machine. Autostart (Play in the catalog, the green Play in the bar, File → Autostart)
   types the command that starts it, as WinAPE's autorun does. A disk of music with no program of
   its own starts the program that plays it (Soundtrakker 128 for its songs, The Soundtrakker Player
   for compiled tunes).
@@ -78,7 +79,7 @@ DrawnCPC is my homage to Amstrad.
   browser the disk keeps them for the visit. File → Save disk as… saves the disk in drive A as a
   .dsk of your own, with everything written to it. In the browser, File → Recent keeps its disks
   and tapes across visits.
-* **Screenshots.** Alt+S (or Commands → Screenshot) saves the CPC's screen as a PNG, without the
+* **Screenshots.** Alt+S (or Tools → Screenshot) saves the CPC's screen as a PNG, without the
   window around it. The desktop asks once for a folder and keeps it; the browser downloads each
   picture. Settings → Screenshot puts it on any key and changes the folder.
 
@@ -115,8 +116,8 @@ disk, so the catalogue opens at once and updates in the background.
 * **Joystick on the keyboard.** Arrows move, Left Ctrl and Right Ctrl fire (the Command keys on a
   Mac, in the app and the browser); Settings → Joystick
   switches it on and off and puts it on any keys.
-* **Commands.** Reset starts the CPC afresh; Run, Cat, List and Cls are typed for you, and the
-  commands you typed are listed under Typed lately.
+* **Tools.** Reset starts the CPC afresh; Cat, List and Cls are typed for you, Run types RUN" and
+  waits for the program's name, and the commands you typed are listed under Typed lately.
 
 ### Sound
 
