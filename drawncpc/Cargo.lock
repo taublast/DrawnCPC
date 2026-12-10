@@ -833,9 +833,9 @@ dependencies = [
 
 [[package]]
 name = "drawnui"
-version = "1.8.1"
+version = "1.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "026441aeb1c40ec6eb77619fe83f5c19f2ce3cedda26dc78e54c8ef2bf17f284"
+checksum = "222d050cc0e1ab61dde74cd5fbe0c6f4a7d5f8d53cd1b3827baf9ae4ef1344f8"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -868,9 +868,9 @@ dependencies = [
 
 [[package]]
 name = "drawnui-audio"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7afada16ee54e1f649ae19f4149ed029e1090ccc41701a822f96f7c26498782"
+checksum = "9b54cd1c26aed4add2012316d821fa54e956548a308987eb2dc8914b303c172e"
 dependencies = [
  "cpal",
 ]
