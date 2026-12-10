@@ -3,7 +3,8 @@
 //! function keys and Alt, which stay the app's (the menus).
 
 use drawnui::prelude::*;
-use drawnui::skia::{FilterMode, Image, MipmapMode, Paint, SamplingOptions};
+use drawnui::skia::runtime_effect::ChildPtr;
+use drawnui::skia::{Data, FilterMode, Image, MipmapMode, Paint, RuntimeEffect, SamplingOptions, TileMode};
 use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 
 /// A key event for the CPC, in the order the host sent them.
@@ -15,8 +16,44 @@ pub enum KeyInput {
     Text(String),
 }
 
+/// How the CPC's pixels are scaled to the window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pixels {
+    /// Filtered (bilinear): soft edges.
+    #[default]
+    Smooth,
+    /// Each pixel drawn whole, only its edge blended over one screen pixel: crisp, and every pixel
+    /// the same size.
+    Sharp,
+    /// Nearest pixel: no blending, but at a size that is not an integer multiple some columns
+    /// and rows come out one screen pixel wider than others.
+    Raw,
+}
+
+/// Sharp scaling in one pass ("sharp bilinear"): the bilinear sample is pulled to the texel's
+/// center everywhere but a band one screen pixel wide (1/s texel, s = screen pixels per texel)
+/// at its edges.
+const SHARP_SKSL: &str = "
+uniform shader img;
+uniform float2 origin;
+uniform float k;
+uniform float s;
+half4 main(float2 p) {
+    float2 t = (p - origin) / k;
+    float2 d = fract(t) - 0.5;
+    float r = 0.5 - 0.5 / s;
+    return img.eval(floor(t) + (d - clamp(d, -r, r)) * s + 0.5);
+}";
+
+thread_local! {
+    static SHARP: Option<RuntimeEffect> = RuntimeEffect::make_for_shader(SHARP_SKSL, None)
+        .map_err(|e| eprintln!("drawncpc: sharp pixels shader: {e}"))
+        .ok();
+}
+
 pub struct Screen {
     pub frame: Option<Image>,
+    pub pixels: Pixels,
     /// Keys since the last emulator step.
     pub keys: Vec<KeyInput>,
     /// The screen lost the keyboard: every CPC key is released.
@@ -26,7 +63,7 @@ pub struct Screen {
 impl Screen {
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Build<Screen> {
-        Build::new(Screen { frame: None, keys: Vec::new(), focus_lost: false }).can_be_focused(true)
+        Build::new(Screen { frame: None, pixels: Pixels::default(), keys: Vec::new(), focus_lost: false }).can_be_focused(true)
     }
 }
 
@@ -39,8 +76,37 @@ impl Control for Screen {
         let k = (r.width() / w).min(r.height() / h);
         let (dw, dh) = (w * k, h * k);
         let dst = Rect::from_xywh(r.left + (r.width() - dw) / 2.0, r.top + (r.height() - dh) / 2.0, dw, dh);
-        let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
-        cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, sampling, &Paint::default());
+        let linear = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
+        match self.pixels {
+            Pixels::Smooth => {
+                cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, linear, &Paint::default());
+            }
+            Pixels::Raw => {
+                let nearest = SamplingOptions::new(FilterMode::Nearest, MipmapMode::None);
+                cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, nearest, &Paint::default());
+            }
+            Pixels::Sharp => {
+                // Screen pixels per CPC buffer pixel (points times the display's scale).
+                let device = cx.canvas.local_to_device_as_3x3().scale_x().abs().max(f32::EPSILON);
+                let s = (k * device).max(1.0);
+                let shader = SHARP.with(|effect| {
+                    let effect = effect.as_ref()?;
+                    let child = frame.to_shader((TileMode::Clamp, TileMode::Clamp), linear, None)?;
+                    let uniforms: Vec<u8> = [dst.left, dst.top, k, s].iter().flat_map(|v| v.to_ne_bytes()).collect();
+                    effect.make_shader(Data::new_copy(&uniforms), &[ChildPtr::from(child)], None)
+                });
+                match shader {
+                    Some(shader) => {
+                        let mut paint = Paint::default();
+                        paint.set_shader(shader);
+                        cx.canvas.draw_rect(dst, &paint);
+                    }
+                    None => {
+                        cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, linear, &Paint::default());
+                    }
+                }
+            }
+        }
     }
 
     /// A press on the screen gives it the keyboard. It takes the press and the tap: the canvas

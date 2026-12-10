@@ -505,6 +505,10 @@
  "Clear the search": "Suche leeren",
  "Clear": "Leeren",
  "Fullscreen": "Vollbild",
+ "Pixels": "Pixel",
+ "Smooth": "Weich",
+ "Sharp": "Scharf",
+ "Raw": "Roh",
  "Leave fullscreen": "Vollbild verlassen",
  "Hides the menus and the keyboard; Esc leaves it": "Blendet Menüs und Tastatur aus; Esc beendet es",
  "Find Software": "Software finden"

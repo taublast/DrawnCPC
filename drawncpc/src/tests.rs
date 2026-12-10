@@ -104,8 +104,8 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     click(&mut h, commands);
     assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU));
     shot(&mut h, "commands");
-    // Reset, Screenshot, Joystick, Fullscreen, then Cat, Run, |cpm, List, Cls.
-    let cls = h.ui.state.menu.items[8];
+    // Reset, Screenshot, Joystick, Fullscreen, Pixels, then Cat, Run, |cpm, List, Cls.
+    let cls = h.ui.state.menu.items[9];
     click(&mut h, cls);
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -125,7 +125,7 @@ fn a_typed_line_shows_in_recent_and_runs_again_from_there() {
     click(&mut h, recent);
     shot(&mut h, "recent");
     // Reset, Screenshot, Joystick, Fullscreen, the five macros, the typed line, then Clear typed lines.
-    assert_eq!(h.ui.state.menu.items.len(), 11);
+    assert_eq!(h.ui.state.menu.items.len(), 12);
     let line = h.ui.state.menu.items[9];
     click(&mut h, line);
     run_ms(&mut h, 600.0);
@@ -142,11 +142,11 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Cat, Run, |cpm, List, Cls.
-    for _ in 0..8 {
+    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Pixels, Cat, Run, |cpm, List, Cls.
+    for _ in 0..9 {
         key(&mut h, "ArrowDown");
     }
-    assert_eq!(h.ui.state.menu.highlighted, Some(8));
+    assert_eq!(h.ui.state.menu.highlighted, Some(9));
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
@@ -1286,4 +1286,59 @@ fn the_bar_reset_button_resets_the_cpc() {
     let after = yellow(&mut h);
     assert!(after > cleared * 5 && after > 200, "no boot text after Reset: {cleared} -> {after}");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+}
+
+/// Commands > Pixels from the keyboard: Sharp and Raw draw the CPC's own colors, where Smooth
+/// blends them at every pixel edge.
+#[test]
+fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
+    // A big window: about three screen pixels per CPC pixel.
+    let mut h = host(2560, 1600);
+    run_ms(&mut h, 3000.0);
+    let colors = |h: &mut Headless<App>| {
+        let r = h.rect(h.ui.state.screen);
+        let mut seen = Vec::new();
+        for y in (r.top as i32..r.bottom as i32).step_by(3) {
+            for x in (r.left as i32..r.right as i32).step_by(3) {
+                let c = h.pixel(x, y);
+                seen.push((c.r(), c.g(), c.b()));
+            }
+        }
+        seen
+    };
+    let smooth = colors(&mut h);
+    let mut pick = |h: &mut Headless<App>, downs: usize| {
+        let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
+        click(h, commands);
+        // Reset, Screenshot, Joystick, Fullscreen, Pixels.
+        for _ in 0..5 {
+            key(h, "ArrowDown");
+        }
+        key(h, "ArrowRight");
+        for _ in 0..downs {
+            key(h, "ArrowDown");
+        }
+        key(h, "Enter");
+        run_ms(h, 100.0);
+    };
+    pick(&mut h, 1);
+    assert_eq!(h.ui.state.pixels, crate::screen::Pixels::Sharp);
+    let sharp = colors(&mut h);
+    assert!(yellow(&mut h) > 0, "the CPC's text is still drawn");
+    pick(&mut h, 2);
+    assert_eq!(h.ui.state.pixels, crate::screen::Pixels::Raw);
+    let raw = colors(&mut h);
+    // Off the background (the paper color, the most common one): the share of pixels in the
+    // CPC's own colors (the ones Raw shows).
+    let palette: std::collections::HashSet<_> = raw.iter().copied().collect();
+    let paper = *palette.iter().max_by_key(|p| raw.iter().filter(|c| c == p).count()).unwrap();
+    let pure = |c: &[(u8, u8, u8)]| {
+        let ink: Vec<_> = c.iter().filter(|c| **c != paper).collect();
+        ink.iter().filter(|c| palette.contains(**c)).count() as f32 / ink.len() as f32
+    };
+    let (smooth, sharp) = (pure(&smooth), pure(&sharp));
+    assert!(palette.len() <= 4, "Raw blends colors: {}", palette.len());
+    // Blended pixels: Smooth blends over a whole CPC pixel (about three screen pixels here),
+    // Sharp over one screen pixel.
+    assert!(1.0 - sharp < (1.0 - smooth) / 2.0, "pure colors: smooth {smooth}, sharp {sharp}");
 }

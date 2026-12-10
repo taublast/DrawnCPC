@@ -505,6 +505,10 @@
  "Clear the search": "Cancella la ricerca",
  "Clear": "Cancella",
  "Fullscreen": "Schermo intero",
+ "Pixels": "Pixel",
+ "Smooth": "Morbidi",
+ "Sharp": "Nitidi",
+ "Raw": "Puri",
  "Leave fullscreen": "Esci dallo schermo intero",
  "Hides the menus and the keyboard; Esc leaves it": "Nasconde menu e tastiera; Esc per uscire",
  "Find Software": "Trova software"

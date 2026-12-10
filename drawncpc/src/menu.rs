@@ -45,6 +45,8 @@ pub enum Action {
     ToggleKeyboard,
     /// The CPC alone on the screen: no menus, no keyboard (Esc leaves).
     ToggleFullscreen,
+    /// How the CPC's pixels are scaled to the window.
+    Pixels(crate::screen::Pixels),
     /// Help > How to use.
     Help,
     /// Help > About.
@@ -90,6 +92,15 @@ const PANEL_MAX_WIDTH: f32 = 480.0;
 enum Use {
     Run(Action),
     Open,
+}
+
+/// Commands > Pixels: the three looks, the one in use checked.
+fn pixel_lines(app: &App) -> Vec<Entry> {
+    use crate::screen::Pixels;
+    [(Pixels::Smooth, tr("Smooth")), (Pixels::Sharp, tr("Sharp")), (Pixels::Raw, tr("Raw"))]
+        .into_iter()
+        .map(|(pixels, text)| Entry::Line { text: text.into(), shortcut: "", action: Some(Action::Pixels(pixels)), checked: Some(app.pixels == pixels) })
+        .collect()
 }
 
 fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
@@ -163,6 +174,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
                 line(tr("Screenshot"), "", Action::Screenshot),
                 Entry::Line { text: tr("Joystick").into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
                 Entry::Line { text: tr("Fullscreen").into(), shortcut: "", action: Some(Action::ToggleFullscreen), checked: Some(app.fullscreen) },
+                Entry::Sub { text: tr("Pixels").into(), entries: pixel_lines(app), empty: "" },
                 Entry::Separator,
             ];
             macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
