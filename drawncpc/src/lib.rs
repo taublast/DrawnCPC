@@ -183,6 +183,7 @@ pub struct App {
     /// The CPC's keyboard drawn under its screen, and what the pointer does on it.
     keyboard_view: Handle<SkiaLayout>,
     keyboard_button: Handle<SkiaShape>,
+    reset_button: Handle<SkiaShape>,
     /// The CPC alone on the screen: the top bar and the CPC's keyboard hidden, the window or the
     /// browser fullscreen.
     pub fullscreen: bool,
@@ -282,6 +283,7 @@ impl App {
             settings: settings::Settings::default(),
             keyboard_view: Handle::default(),
             keyboard_button: Handle::default(),
+            reset_button: Handle::default(),
             fullscreen: false,
             fullscreen_exit_ms: 0.0,
             keyboard_height: 0.0,
@@ -1536,6 +1538,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
             fullscreen_button(),
             keyboard_button(app),
             catalog_button(),
+            reset_button(app),
             play_button(),
             drive_button(SkiaRow::new().spacing(10).vertical_options(LayoutOptions::Center).children((
                 SkiaLabel::new(app.disk_text())
@@ -1563,6 +1566,29 @@ const PLAY_GREEN: u32 = 0xFF3D_C46A;
 
 /// Start in the bar, left of the drive: a green Play for the disk or the tape put in last,
 /// dimmed while there is neither.
+// Material Design "restart alt" (Apache 2.0).
+const RESET_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34A7.95 7.95 0 0 0 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z'/></svg>";
+
+/// In the bar, left of Autostart: resets the CPC, as Commands > Reset does.
+fn reset_button(app: &mut App) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_can_interact(Some(true))
+        .accessibility_label(tr("Reset"))
+        .tooltip(tr("Reset"))
+        .assign(&mut app.reset_button)
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(|_me, app: &mut App, cx| {
+            menu::leave_bar(app, cx);
+            run_action(app, cx, Action::Reset);
+            cx.focus(Some(app.screen));
+        })
+        .children(SkiaSvg::from_string(RESET_ICON).width_request(18).height_request(18).tint_color(Color::new(TEXT_DIM)))
+}
+
 fn play_button() -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)

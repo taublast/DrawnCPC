@@ -1270,3 +1270,20 @@ fn fullscreen_shows_the_cpc_alone_and_esc_leaves_it() {
     // The keyboard setting itself did not change.
     assert!(h.ui.state.keymap.shown);
 }
+
+/// The bar's Reset button, left of Autostart: a fresh CPC, its screen back at BASIC's Ready.
+#[test]
+fn the_bar_reset_button_resets_the_cpc() {
+    let mut h = host(1280, 800);
+    for code in ["KeyC", "KeyL", "KeyS", "Enter"] {
+        assert!(key(&mut h, code));
+    }
+    run_ms(&mut h, 500.0);
+    let cleared = yellow(&mut h);
+    let button = h.ui.state.reset_button;
+    click(&mut h, button);
+    run_ms(&mut h, 2500.0);
+    let after = yellow(&mut h);
+    assert!(after > cleared * 5 && after > 200, "no boot text after Reset: {cleared} -> {after}");
+    assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
+}
