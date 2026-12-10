@@ -716,6 +716,10 @@ pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
 
 /// File > Software: the catalogue, over the CPC.
 pub fn open(app: &mut App, cx: &mut Cx) {
+    // Already showing: it stays as it is, no second push.
+    if app.tools.route == "software" {
+        return;
+    }
     cx.pop_to_root(app.shell);
     cx.go_to(app.shell, "software", true);
     cx.focus(None::<ControlId>);
@@ -2453,6 +2457,28 @@ mod tests {
         h.ui.state.software.query = "game 1".into();
         run_ms(&mut h, 100.0);
         assert_eq!(offset(&h), 0.0, "a new search starts at the top");
+    }
+
+    #[test]
+    fn opening_the_software_screen_again_keeps_it_as_it_is() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        let ids: Vec<(String, String)> = (0..60).map(|i| (format!("Game_{i}"), format!("Game {i} (1986)(Ocean)"))).collect();
+        let docs: Vec<(&str, &str)> = ids.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        h.ui.asset(FIRST_LOAD, archive_page(&docs));
+        run_ms(&mut h, 200.0);
+        for _ in 0..20 {
+            h.wheel(550.0, 600.0, -10.0);
+            run_ms(&mut h, 30.0);
+        }
+        run_ms(&mut h, 1500.0);
+        let scroll = h.ui.state.software.list_scroll;
+        let offset = |h: &drawnui::testing::Headless<App>| h.ui.tree.find::<SkiaScroll>(scroll).map(|s| s.viewport_offset_y());
+        let before = offset(&h);
+        assert!(before.is_some_and(|o| o < -100.0), "the list did not scroll: {before:?}");
+        open_software(&mut h);
+        assert_eq!(ControlId::from(h.ui.state.software.list_scroll), ControlId::from(scroll), "the screen was pushed again");
+        assert_eq!(offset(&h), before, "the list moved");
     }
 
     #[test]
