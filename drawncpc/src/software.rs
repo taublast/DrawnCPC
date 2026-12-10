@@ -688,7 +688,7 @@ fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
 /// The routes of the Software screens.
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
     shell
-        .titles([("software", tr("Software")), ("software-item", tr("Software")), ("software-sources", tr("Sources"))])
+        .titles([("software", tr("Find Software")), ("software-item", tr("Software")), ("software-sources", tr("Sources"))])
         .route("software", |app: &mut App, _| list_page(app))
         .route("software-item", |app: &mut App, arguments| {
             let text = |key: &str| arguments.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
