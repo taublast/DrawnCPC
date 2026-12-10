@@ -61,16 +61,16 @@ pub struct KeyMap {
     pub by_place: bool,
     /// The CRTC chip the CPC has (types 0, 1, 2 or 4).
     pub crtc: drawncpc_core::system::CrtcType,
-    /// How the CPC's pixels are scaled to the window (Commands > Pixel smoothing, Settings > Hardware).
-    pub pixels: crate::screen::Pixels,
-    /// The picture drawn on the CTM644's curved glass (Commands > Curved screen, Settings > Hardware).
+    /// Blended pixels instead of the CPC's own (Tools > Pixel smoothing, Settings > Hardware).
+    pub smooth: bool,
+    /// The picture drawn on the CTM644's curved glass (Tools > Curved screen, Settings > Hardware).
     pub curved: bool,
     file: Option<PathBuf>,
 }
 
 impl KeyMap {
     pub fn load(file: Option<PathBuf>) -> Self {
-        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), screenshot: Some(SCREENSHOT_KEY), screenshot_alt: SCREENSHOT_ALT, screenshot_doubled: false, shown: false, model: Default::default(), by_place: false, crtc: drawncpc_core::system::CrtcType::Type0, pixels: Default::default(), curved: false, file };
+        let mut map = KeyMap { keys: KEYS.map(|(_, _, key)| key), menu: Some(MENU_KEY), screenshot: Some(SCREENSHOT_KEY), screenshot_alt: SCREENSHOT_ALT, screenshot_doubled: false, shown: false, model: Default::default(), by_place: false, crtc: drawncpc_core::system::CrtcType::Type0, smooth: false, curved: true, file };
         let text = map.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         let known = |value: &str| KEY_CODES.iter().copied().find(|k| *k == value.trim());
         for line in text.lines() {
@@ -96,12 +96,7 @@ impl KeyMap {
                     _ => CrtcType::Type0,
                 };
             } else if name == "Pixels" {
-                use crate::screen::Pixels;
-                map.pixels = match value.trim() {
-                    "Sharp" => Pixels::Sharp,
-                    "Smooth" => Pixels::Smooth,
-                    _ => Pixels::Raw,
-                };
+                map.smooth = value.trim() == "Smooth";
             } else if name == "Screen" {
                 map.curved = value.trim() == "Curved";
             } else if name == "Keys by place" {
@@ -125,7 +120,7 @@ impl KeyMap {
             CrtcType::Type2 => 2,
             CrtcType::Type4 => 4,
         };
-        let mut text = format!("Model={:?}\nCRTC type={crtc}\nPixels={:?}\nScreen={}\nKeys by place={}\nKeyboard shown={}\nMenu={}\nScreenshot={}{}\nScreenshot size={}", self.model, self.pixels, if self.curved { "Curved" } else { "Flat" }, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""), if self.screenshot_alt && self.screenshot.is_some() { "Alt+" } else { "" }, self.screenshot.unwrap_or(""), if self.screenshot_doubled { "Doubled" } else { "CPC" });
+        let mut text = format!("Model={:?}\nCRTC type={crtc}\nPixels={}\nScreen={}\nKeys by place={}\nKeyboard shown={}\nMenu={}\nScreenshot={}{}\nScreenshot size={}", self.model, if self.smooth { "Smooth" } else { "Raw" }, if self.curved { "Curved" } else { "Flat" }, self.by_place as u8, self.shown as u8, self.menu.unwrap_or(""), if self.screenshot_alt && self.screenshot.is_some() { "Alt+" } else { "" }, self.screenshot.unwrap_or(""), if self.screenshot_doubled { "Doubled" } else { "CPC" });
         for (i, (name, _, _)) in KEYS.iter().enumerate() {
             text.push_str(&format!("\n{name}={}", self.keys[i].unwrap_or("")));
         }
@@ -188,8 +183,8 @@ impl KeyMap {
         self.save();
     }
 
-    pub fn set_pixels(&mut self, pixels: crate::screen::Pixels) {
-        self.pixels = pixels;
+    pub fn set_smooth(&mut self, smooth: bool) {
+        self.smooth = smooth;
         self.save();
     }
 

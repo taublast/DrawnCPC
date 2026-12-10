@@ -221,7 +221,7 @@ pub struct App {
     rebuild: bool,
     /// What holds the window's content, built again on a new language.
     root: Handle<SkiaLayout>,
-    /// Commands > Screenshot: the folder the desktop saves them in.
+    /// Tools > Screenshot: the folder the desktop saves them in.
     pub screenshots: Screenshots,
 }
 
@@ -692,11 +692,11 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         }
     }
 
-    // Commands > Pixel smoothing, Curved screen or Settings changed the look.
+    // Tools > Curved screen, Pixel smoothing or Settings changed the look.
     if let Some(mut screen) = cx.get_mut(app.screen)
-        && (screen.control_mut().pixels, screen.control_mut().curved) != (app.keymap.pixels, app.keymap.curved)
+        && (screen.control_mut().smooth, screen.control_mut().curved) != (app.keymap.smooth, app.keymap.curved)
     {
-        screen.control_mut().pixels = app.keymap.pixels;
+        screen.control_mut().smooth = app.keymap.smooth;
         screen.control_mut().curved = app.keymap.curved;
         screen.mark(Dirty::DRAW);
     }
@@ -819,7 +819,7 @@ fn save_disk(app: &mut App) {
     save_file(format!("{stem}.dsk"), disk.image.clone());
 }
 
-/// Commands > Screenshot (and its key): the CPC's picture as a PNG, the app around it left out.
+/// Tools > Screenshot (and its key): the CPC's picture as a PNG, the app around it left out.
 /// The browser downloads it; the desktop saves it in the screenshots folder, asked for the first
 /// time.
 fn screenshot(app: &mut App, cx: &mut Cx) {
@@ -1180,7 +1180,7 @@ fn show_disk(app: &mut App, cx: &mut Cx) {
     app.status_shown = text;
 }
 
-/// Start disk (the Commands menu, the toolbar's Play, From Internet's Play): the command that starts the disk in
+/// Start disk (the Tools menu, the toolbar's Play, From Internet's Play): the command that starts the disk in
 /// drive A, typed once the CPC has booted (`after_boot`) or now; a disk of music with no program
 /// starts the program that plays it (`helpers`).
 pub(crate) fn start_disk(app: &mut App, cx: &mut Cx, after_boot: bool) {
@@ -1306,6 +1306,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             }
             app.typer.type_line(&line);
         }
+        Action::Start(text) => app.typer.type_text(text),
         Action::OpenRecent(path) => open_recent(app, cx, path),
         // Start disk resets the CPC first: the program starts as on a machine just switched on,
         // shown on the Home screen.
@@ -1336,7 +1337,10 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.keymap.set_shown(shown);
         }
         Action::ToggleFullscreen => set_fullscreen(app, cx, !app.fullscreen),
-        Action::Pixels(pixels) => app.keymap.set_pixels(pixels),
+        Action::ToggleSmooth => {
+            let smooth = !app.keymap.smooth;
+            app.keymap.set_smooth(smooth);
+        }
         Action::ToggleCurved => {
             let curved = !app.keymap.curved;
             app.keymap.set_curved(curved);
@@ -1582,7 +1586,7 @@ const PLAY_GREEN: u32 = 0xFF3D_C46A;
 // Material Design "restart alt" (Apache 2.0).
 const RESET_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34A7.95 7.95 0 0 0 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z'/></svg>";
 
-/// In the bar, left of Autostart: resets the CPC, as Commands > Reset does.
+/// In the bar, left of Autostart: resets the CPC, as Tools > Reset does.
 fn reset_button(app: &mut App) -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)

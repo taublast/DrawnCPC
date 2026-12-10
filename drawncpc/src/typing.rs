@@ -133,8 +133,13 @@ pub struct Typer {
 impl Typer {
     /// `line` then Enter.
     pub fn type_line(&mut self, line: &str) {
-        self.queue.extend(line.chars().filter_map(key_of));
+        self.type_text(line);
         self.queue.push_back(("Enter", false));
+    }
+
+    /// Types `text` and leaves the line open, without Enter.
+    pub fn type_text(&mut self, text: &str) {
+        self.queue.extend(text.chars().filter_map(key_of));
     }
 
     /// Waits `steps` emulator steps (20 ms each) before what is typed next.

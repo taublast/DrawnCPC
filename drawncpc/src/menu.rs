@@ -1,4 +1,4 @@
-//! The top bar's menus, as the DrawnUI Hello app's menu bar: File, Commands, Debug and Help as
+//! The top bar's menus, as the DrawnUI Hello app's menu bar: File, Tools, Debug and Help as
 //! titles on a wide window, each opening a dropdown; on a narrow one a hamburger opens a drawer
 //! holding them all. Mouse, keyboard (Alt alone
 //! or F10 onto the bar, Alt + a first letter, arrows, Enter, Escape) and screen readers.
@@ -45,8 +45,10 @@ pub enum Action {
     ToggleKeyboard,
     /// The CPC alone on the screen: no menus, no keyboard (Esc leaves).
     ToggleFullscreen,
-    /// How the CPC's pixels are scaled to the window.
-    Pixels(crate::screen::Pixels),
+    /// Blended pixels, or the CPC's own.
+    ToggleSmooth,
+    /// Types the start of a command and leaves the line open (RUN" waits for a name).
+    Start(&'static str),
     /// The picture on the monitor's curved glass, or flat.
     ToggleCurved,
     /// Help > How to use.
@@ -96,22 +98,13 @@ enum Use {
     Open,
 }
 
-/// Commands > Pixel smoothing: the three looks from the CPC's own pixels to the most blended, the one in
-/// use checked.
-fn pixel_lines(app: &App) -> Vec<Entry> {
-    crate::screen::PIXELS
-        .into_iter()
-        .map(|(pixels, text)| Entry::Line { text: tr(text).into(), shortcut: "", action: Some(Action::Pixels(pixels)), checked: Some(app.keymap.pixels == pixels) })
-        .collect()
-}
-
 fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
     Entry::Line { text: text.to_owned(), shortcut, action: Some(action), checked: None }
 }
 
 /// The titles of the bar: the software first, then what is typed into the CPC, the monitor, and
 /// Help last (as desktop apps do).
-const TITLES: [&str; 4] = [n_("File"), n_("Commands"), n_("Debug"), n_("Help")];
+const TITLES: [&str; 4] = [n_("File"), n_("Tools"), n_("Debug"), n_("Help")];
 
 /// Title `index` in the current language.
 fn title_text(index: usize) -> &'static str {
@@ -176,11 +169,14 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
                 line(tr("Screenshot"), "", Action::Screenshot),
                 Entry::Line { text: tr("Joystick").into(), shortcut: "", action: Some(Action::ToggleJoystick), checked: Some(app.joystick.on) },
                 Entry::Line { text: tr("Fullscreen").into(), shortcut: "", action: Some(Action::ToggleFullscreen), checked: Some(app.fullscreen) },
-                Entry::Sub { text: tr("Pixel smoothing").into(), entries: pixel_lines(app), empty: "" },
                 Entry::Line { text: tr("Curved screen").into(), shortcut: "", action: Some(Action::ToggleCurved), checked: Some(app.keymap.curved) },
+                Entry::Line { text: tr("Pixel smoothing").into(), shortcut: "", action: Some(Action::ToggleSmooth), checked: Some(app.keymap.smooth) },
                 Entry::Separator,
             ];
-            macros.extend([("Cat", "cat"), ("Run", "run"), ("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
+            // Run types RUN" and waits for the program's name.
+            macros.push(line("Cat", "", Action::Type("cat".into())));
+            macros.push(line("Run", "", Action::Start("run\"")));
+            macros.extend([("|cpm", "|cpm"), ("List", "list"), ("Cls", "cls")].iter().map(|(text, typed)| line(text, "", Action::Type((*typed).into()))));
             if !app.recent.items.is_empty() {
                 macros.push(Entry::Separator);
                 macros.push(Entry::Header(tr("Typed lately")));

@@ -143,7 +143,7 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     click(&mut h, commands);
     key(&mut h, "ArrowDown");
     shot(&mut h, "keyboard");
-    // Commands' lines: Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Curved screen, Cat, Run,
+    // Tools' lines: Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing, Curved screen, Cat, Run,
     // |cpm, List, Cls.
     for _ in 0..10 {
         key(&mut h, "ArrowDown");
@@ -731,12 +731,12 @@ fn help_shows_how_to_use_and_about_and_a_letter_opens_a_menu() {
     assert_eq!(h.ui.state.tools.route, "about");
     shot(&mut h, "about");
     key(&mut h, "Escape");
-    // F10 then C: the Commands menu.
+    // F10 then T: the Tools menu.
     let screen = h.ui.state.screen;
     click(&mut h, screen);
     key(&mut h, "F10");
-    key(&mut h, "KeyC");
-    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU), "C on the bar did not open Commands");
+    key(&mut h, "KeyT");
+    assert_eq!(h.ui.state.menu.open, Some(crate::menu::COMMANDS_MENU), "T on the bar did not open Tools");
 }
 
 #[test]
@@ -1114,10 +1114,10 @@ fn commands_joystick_switches_the_joystick_off_and_on() {
     let mut h = host(1280, 800);
     assert!(h.ui.state.joystick.on);
     menu_line(&mut h, crate::menu::COMMANDS_MENU, "Joystick");
-    assert!(!h.ui.state.joystick.on, "Commands > Joystick left the joystick on");
+    assert!(!h.ui.state.joystick.on, "Tools > Joystick left the joystick on");
     assert_eq!(h.ui.state.joystick.map("ArrowLeft"), None, "the arrows still move the joystick");
     menu_line(&mut h, crate::menu::COMMANDS_MENU, "Joystick");
-    assert!(h.ui.state.joystick.on, "Commands > Joystick did not switch it back on");
+    assert!(h.ui.state.joystick.on, "Tools > Joystick did not switch it back on");
 }
 
 /// Settings > Language > Deutsch: the window is built again in German and Settings stays open.
@@ -1290,14 +1290,15 @@ fn the_bar_reset_button_resets_the_cpc() {
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
 
-/// Commands > Pixel smoothing from the keyboard: None (the default) and Crisp draw the CPC's own colors,
-/// where Smooth blends them at every pixel edge; the choice is kept in the settings file.
+/// Tools > Pixel smoothing: off (the default) draws the CPC's own colors, on blends them at every
+/// pixel edge.
 #[test]
-fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
-    // A big window: about three screen pixels per CPC pixel.
+fn pixel_smoothing_blends_and_off_keeps_the_cpcs_colors() {
+    // A big window: about three screen pixels per CPC pixel, flat so the colors are the CPC's own.
     let mut h = host(2560, 1600);
+    h.ui.state.keymap.curved = false;
     run_ms(&mut h, 3000.0);
-    assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Raw);
+    assert!(!h.ui.state.keymap.smooth, "off by default");
     let colors = |h: &mut Headless<App>| {
         let r = h.rect(h.ui.state.screen);
         let mut seen = Vec::new();
@@ -1310,56 +1311,30 @@ fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
         seen
     };
     let raw = colors(&mut h);
-    let pick = |h: &mut Headless<App>, downs: usize| {
-        let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
-        click(h, commands);
-        // Reset, Screenshot, Joystick, Fullscreen, Pixel smoothing.
-        for _ in 0..5 {
-            key(h, "ArrowDown");
-        }
-        key(h, "ArrowRight");
-        for _ in 0..downs {
-            key(h, "ArrowDown");
-        }
-        key(h, "Enter");
-        run_ms(h, 100.0);
-    };
-    // None, Crisp, Smooth.
-    pick(&mut h, 1);
-    assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Sharp);
-    let sharp = colors(&mut h);
-    assert!(yellow(&mut h) > 0, "the CPC's text is still drawn");
-    pick(&mut h, 2);
-    assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Smooth);
+    menu_line(&mut h, crate::menu::COMMANDS_MENU, "Pixel smoothing");
+    run_ms(&mut h, 100.0);
+    assert!(h.ui.state.keymap.smooth);
     let smooth = colors(&mut h);
-    // Off the background (the paper color, the most common one): the share of pixels in the
-    // CPC's own colors (the ones Raw shows).
-    let palette: std::collections::HashSet<_> = raw.iter().copied().collect();
-    let paper = *palette.iter().max_by_key(|p| raw.iter().filter(|c| c == p).count()).unwrap();
-    let pure = |c: &[(u8, u8, u8)]| {
-        let ink: Vec<_> = c.iter().filter(|c| **c != paper).collect();
-        ink.iter().filter(|c| palette.contains(**c)).count() as f32 / ink.len() as f32
-    };
-    let (smooth, sharp) = (pure(&smooth), pure(&sharp));
-    assert!(palette.len() <= 4, "Raw blends colors: {}", palette.len());
-    // Blended pixels: Smooth blends over a whole CPC pixel (about three screen pixels here),
-    // Sharp over one screen pixel.
-    assert!(1.0 - sharp < (1.0 - smooth) / 2.0, "pure colors: smooth {smooth}, sharp {sharp}");
+    assert!(yellow(&mut h) > 0, "the CPC's text is still drawn");
+    // Off shows only the CPC's own colors; smoothing blends them at every edge.
+    let mut own = raw.clone();
+    own.sort();
+    own.dedup();
+    assert!(own.len() <= 4, "off: only the CPC's colors, got {}", own.len());
+    assert!(smooth.iter().any(|c| !own.contains(c)), "smoothing blends the edges");
 }
 
-/// The look is kept in the settings file, and a file without it starts on Raw.
 #[test]
 fn the_pixels_choice_is_saved() {
-    use crate::screen::Pixels;
     let file = std::env::temp_dir().join(format!("drawncpc-pixels-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&file);
-    assert_eq!(crate::keys::KeyMap::load(Some(file.clone())).pixels, Pixels::Raw);
-    crate::keys::KeyMap::load(Some(file.clone())).set_pixels(Pixels::Sharp);
-    assert_eq!(crate::keys::KeyMap::load(Some(file.clone())).pixels, Pixels::Sharp);
-    assert!(!crate::keys::KeyMap::load(Some(file.clone())).curved);
-    crate::keys::KeyMap::load(Some(file.clone())).set_curved(true);
+    assert!(!crate::keys::KeyMap::load(Some(file.clone())).smooth);
+    crate::keys::KeyMap::load(Some(file.clone())).set_smooth(true);
+    assert!(crate::keys::KeyMap::load(Some(file.clone())).smooth);
+    assert!(crate::keys::KeyMap::load(Some(file.clone())).curved, "curved by default");
+    crate::keys::KeyMap::load(Some(file.clone())).set_curved(false);
     let map = crate::keys::KeyMap::load(Some(file.clone()));
-    assert!(map.curved && map.pixels == Pixels::Sharp);
+    assert!(!map.curved && map.smooth);
     let _ = std::fs::remove_file(&file);
 }
 
@@ -1367,7 +1342,10 @@ fn the_pixels_choice_is_saved() {
 fn commands_curved_screen_bends_the_picture_and_rounds_its_corners() {
     let mut h = host(2560, 1600);
     run_ms(&mut h, 3000.0);
-    assert!(!h.ui.state.keymap.curved, "flat by default");
+    assert!(h.ui.state.keymap.curved, "curved by default");
+    menu_line(&mut h, crate::menu::COMMANDS_MENU, "Curved screen");
+    run_ms(&mut h, 100.0);
+    assert!(!h.ui.state.keymap.curved);
     let r = h.rect(h.ui.state.screen);
     // The picture's own corner: the CPC's border color when flat.
     let k = (r.width() / 768.0).min(r.height() / 544.0);

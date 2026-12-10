@@ -16,43 +16,11 @@ pub enum KeyInput {
     Text(String),
 }
 
-/// How the CPC's pixels are scaled to the window.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Pixels {
-    /// Nearest pixel: no blending, but at a size that is not an integer multiple some columns
-    /// and rows come out one screen pixel wider than others.
-    #[default]
-    Raw,
-    /// Each pixel drawn whole, only its edge blended over one screen pixel: crisp, and every pixel
-    /// the same size.
-    Sharp,
-    /// Filtered (bilinear): soft edges.
-    Smooth,
-}
-
-/// The looks in the order the menu and Settings show them: the CPC's own pixels first, then
-/// less and less sharp.
-pub const PIXELS: [(Pixels, &str); 3] = [(Pixels::Raw, crate::i18n::n_("None")), (Pixels::Sharp, crate::i18n::n_("Crisp")), (Pixels::Smooth, crate::i18n::n_("Smooth"))];
-
-/// Sharp scaling in one pass ("sharp bilinear"): the bilinear sample is pulled to the texel's
-/// center everywhere but a band one screen pixel wide (1/s texel, s = screen pixels per texel)
-/// at its edges.
-const SHARP_SKSL: &str = "
-uniform shader img;
-uniform float2 origin;
-uniform float k;
-uniform float s;
-half4 main(float2 p) {
-    float2 t = (p - origin) / k;
-    float2 d = fract(t) - 0.5;
-    float r = 0.5 - 0.5 / s;
-    return img.eval(floor(t) + (d - clamp(d, -r, r)) * s + 0.5);
-}";
-
 /// The CTM644's curved glass. The faceplate is a sphere (radius `r`) seen from a desk (distance `d`,
 /// both in half-diagonals of the picture): a point at distance `x` from the center bulges `z` toward the
 /// viewer and looks `d / (d - z)` times further out, so the picture's edges bow out and its corners
-/// round off. The raster is the same sharp scaling as Crisp (`s = 1` gives plain bilinear), then the
+/// round off. Each CPC pixel is drawn whole with only its edge blended over one screen pixel (`s` =
+/// screen pixels per CPC pixel; `s = 1` gives plain bilinear, the smoothed look), then the
 /// tube's look: edges darker than the center (the beam lands slanted there), rounded corners of the
 /// tube's opening, and a faint reflection of the room on the glass.
 const CURVED_SKSL: &str = "
@@ -93,9 +61,6 @@ const GLASS_RADIUS: f32 = 55.0 / 17.0;
 const VIEW_DISTANCE: f32 = 60.0 / 17.0;
 
 thread_local! {
-    static SHARP: Option<RuntimeEffect> = RuntimeEffect::make_for_shader(SHARP_SKSL, None)
-        .map_err(|e| eprintln!("drawncpc: sharp pixels shader: {e}"))
-        .ok();
     static CURVED: Option<RuntimeEffect> = RuntimeEffect::make_for_shader(CURVED_SKSL, None)
         .map_err(|e| eprintln!("drawncpc: curved screen shader: {e}"))
         .ok();
@@ -103,7 +68,8 @@ thread_local! {
 
 pub struct Screen {
     pub frame: Option<Image>,
-    pub pixels: Pixels,
+    /// Blended (bilinear) pixels instead of the CPC's own.
+    pub smooth: bool,
     /// Drawn on the CTM644's curved glass instead of flat.
     pub curved: bool,
     /// Keys since the last emulator step.
@@ -115,14 +81,14 @@ pub struct Screen {
 impl Screen {
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Build<Screen> {
-        Build::new(Screen { frame: None, pixels: Pixels::default(), curved: false, keys: Vec::new(), focus_lost: false }).can_be_focused(true)
+        Build::new(Screen { frame: None, smooth: false, curved: true, keys: Vec::new(), focus_lost: false }).can_be_focused(true)
     }
 
     /// The picture on curved glass; false when the shader cannot be made (then it is drawn flat).
     fn paint_curved(&self, cx: &mut PaintCx, frame: &Image, dst: Rect, k: f32, linear: SamplingOptions) -> bool {
         let device = cx.canvas.local_to_device_as_3x3().scale_x().abs().max(f32::EPSILON);
-        // Bent pixels land between CPC pixels: raw nearest would shimmer, so None draws as Crisp.
-        let s = if self.pixels == Pixels::Smooth { 1.0 } else { (k * device).max(1.0) };
+        // Bent pixels land between CPC pixels: nearest would shimmer, so each keeps a one-pixel soft edge.
+        let s = if self.smooth { 1.0 } else { (k * device).max(1.0) };
         let hd = 0.5 * (dst.width() * dst.width() + dst.height() * dst.height()).sqrt();
         let (r, d) = (GLASS_RADIUS, VIEW_DISTANCE);
         let half = (dst.width() * 0.5 / hd, dst.height() * 0.5 / hd);
@@ -157,36 +123,8 @@ impl Control for Screen {
         if self.curved && self.paint_curved(cx, frame, dst, k, linear) {
             return;
         }
-        match self.pixels {
-            Pixels::Smooth => {
-                cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, linear, &Paint::default());
-            }
-            Pixels::Raw => {
-                let nearest = SamplingOptions::new(FilterMode::Nearest, MipmapMode::None);
-                cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, nearest, &Paint::default());
-            }
-            Pixels::Sharp => {
-                // Screen pixels per CPC buffer pixel (points times the display's scale).
-                let device = cx.canvas.local_to_device_as_3x3().scale_x().abs().max(f32::EPSILON);
-                let s = (k * device).max(1.0);
-                let shader = SHARP.with(|effect| {
-                    let effect = effect.as_ref()?;
-                    let child = frame.to_shader((TileMode::Clamp, TileMode::Clamp), linear, None)?;
-                    let uniforms: Vec<u8> = [dst.left, dst.top, k, s].iter().flat_map(|v| v.to_ne_bytes()).collect();
-                    effect.make_shader(Data::new_copy(&uniforms), &[ChildPtr::from(child)], None)
-                });
-                match shader {
-                    Some(shader) => {
-                        let mut paint = Paint::default();
-                        paint.set_shader(shader);
-                        cx.canvas.draw_rect(dst, &paint);
-                    }
-                    None => {
-                        cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, linear, &Paint::default());
-                    }
-                }
-            }
-        }
+        let filter = if self.smooth { FilterMode::Linear } else { FilterMode::Nearest };
+        cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, SamplingOptions::new(filter, MipmapMode::None), &Paint::default());
     }
 
     /// A press on the screen gives it the keyboard. It takes the press and the tap: the canvas

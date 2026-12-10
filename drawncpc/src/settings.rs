@@ -214,6 +214,7 @@ const ICON_KEYBOARD: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M20 5
 const ICON_COPY: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z'/></svg>";
 const ICON_MENU: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z'/></svg>";
 const ICON_SCREEN_KEYS: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M21 4H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h18c1.1 0 1.99-.9 1.99-2L23 6c0-1.1-.9-2-2-2zm-2 14H5V6h14v12z'/></svg>";
+const ICON_MONITOR: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z'/></svg>";
 const ICON_GAMEPAD: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z'/></svg>";
 const ICON_CODE: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z'/></svg>";
 const ICON_SAVE: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z'/></svg>";
@@ -243,6 +244,9 @@ fn help_page() -> Build<SkiaLayout> {
         topic(ICON_SCREEN_KEYS, tr("CPC keyboard on screen"), &[
             tr("The keyboard button in the top bar shows the 6128's keyboard under the screen. Click or touch its keys; SHIFT and CONTROL stay down for the next key. The keys the CPC holds light up."),
         ]),
+        topic(ICON_MONITOR, tr("Picture"), &[
+            tr("The CPC's picture is drawn as on its own monitor: on curved glass, with rounded corners. Tools > Curved screen switches to a flat picture, Tools > Pixel smoothing blends the CPC's pixels into a softer one. Both are in Settings > Hardware too."),
+        ]),
         topic(ICON_GAMEPAD, tr("Joystick"), &[
             &format!(
                 "{}{}",
@@ -253,8 +257,8 @@ fn help_page() -> Build<SkiaLayout> {
                 if joystick::mac() { tr(" Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops.") } else { "" }
             ),
         ]),
-        topic(ICON_CODE, tr("Commands"), &[
-            tr("Commands > Reset starts the CPC afresh. Cat, Run, |cpm, List and Cls are typed for you, and the lines you typed come back under Typed lately."),
+        topic(ICON_CODE, tr("Tools"), &[
+            tr("Tools > Reset starts the CPC afresh. Cat, |cpm, List and Cls are typed for you; Run types RUN\" and waits for the program's name. The lines you typed come back under Typed lately."),
         ]),
         topic(ICON_SAVE, tr("Saving"), &[
             tr("SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit."),
@@ -281,7 +285,7 @@ fn page(app: &mut App) -> Build<SkiaLayout> {
             .padding(if narrow { (16, 16, 16, 24) } else { (40, 28, 40, 40) })
             .maximum_width_request(CONTENT_WIDTH + 80.0)
             .children((
-                hardware_section().observe(show(Section::Hardware)),
+                hardware_section(app).observe(show(Section::Hardware)),
                 keyboard_section(app).observe(show(Section::Keyboard)),
                 joystick_section(app).observe(show(Section::Joystick)),
                 sound_section(app).observe(show(Section::Sound)),
@@ -543,7 +547,7 @@ fn switch_row_following(app: &mut App, name: &'static str, on: bool, set: impl F
     row
 }
 
-fn hardware_section() -> Build<SkiaLayout> {
+fn hardware_section(app: &mut App) -> Build<SkiaLayout> {
     let rows: Vec<Detached> = vec![
         heading(tr("Hardware")).into(),
         choice_row(
@@ -567,10 +571,10 @@ fn hardware_section() -> Build<SkiaLayout> {
         )
         .into(),
         note(tr("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Some games and demos are made for type 0 only. Changing it restarts the CPC.")).into(),
-        choice_row(tr("Pixel smoothing"), crate::screen::PIXELS.map(|(pixels, text)| (tr(text), pixels)), |app| app.keymap.pixels, |app, pixels| app.keymap.set_pixels(pixels)).into(),
-        note(tr("The real CPC's picture is small: this chooses how it is enlarged to fill your bigger screen. None: the CPC's own pixels, no blending; when the window is not an exact multiple of the CPC screen, some pixels come out one screen pixel wider. Crisp: sharp pixels all the same size, each edge softened by one screen pixel. Smooth: softer, blended pixels. Also in Commands > Pixel smoothing.")).into(),
-        choice_row(tr("Screen"), [(tr("Flat"), false), (tr("Curved"), true)], |app| app.keymap.curved, |app, curved| app.keymap.set_curved(curved)).into(),
-        note(tr("Curved: the picture as on the CPC's own monitor, on its bulging glass, with rounded corners, darker edges and a faint reflection. Also in Commands > Curved screen.")).into(),
+        switch_row_following(app, tr("Curved screen"), app.keymap.curved, |app, on| app.keymap.set_curved(on), |app| Some(app.keymap.curved)).into(),
+        note(tr("The picture as on the CPC's own monitor: on its bulging glass, with rounded corners, darker edges and a faint reflection. Off: a flat picture. Also in Tools > Curved screen.")).into(),
+        switch_row_following(app, tr("Pixel smoothing"), app.keymap.smooth, |app, on| app.keymap.set_smooth(on), |app| Some(app.keymap.smooth)).into(),
+        note(tr("The real CPC's picture is small and is enlarged to fill your bigger screen. Off: the CPC's own sharp pixels. On: softer, blended pixels. Also in Tools > Pixel smoothing.")).into(),
     ];
     SkiaStack::new().spacing(6).fill_x().children(rows)
 }
@@ -654,7 +658,7 @@ fn joystick_section(app: &mut App) -> Build<SkiaLayout> {
 fn screenshot_section(app: &mut App) -> Build<SkiaLayout> {
     let mut rows: Vec<Detached> = vec![
         heading(tr("Screenshot")).into(),
-        note(tr("Saves the CPC's picture as a PNG file, without the window around it. Commands > Screenshot does it too.")).into(),
+        note(tr("Saves the CPC's picture as a PNG file, without the window around it. Tools > Screenshot does it too.")).into(),
         key_row(app, KeySetting::Screenshot, tr("Take a screenshot")).into(),
         choice_row(
             tr("Size"),
