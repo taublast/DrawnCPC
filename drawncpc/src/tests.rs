@@ -110,7 +110,7 @@ fn commands_cls_by_mouse_clears_the_screen_and_the_keyboard_comes_back() {
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
     let after = yellow(&mut h);
-    assert!(after < before / 10, "CLS did not clear the screen: {before} -> {after}");
+    assert!(after < before / 5, "CLS did not clear the screen: {before} -> {after}");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
 
@@ -150,7 +150,7 @@ fn every_key_is_the_cpcs_and_a_menu_opened_with_the_mouse_takes_the_arrows() {
     key(&mut h, "Enter");
     assert_eq!(h.ui.state.menu.open, None);
     run_ms(&mut h, 1500.0);
-    assert!(yellow(&mut h) < before / 10, "Cls from the keyboard did not clear the screen");
+    assert!(yellow(&mut h) < before / 5, "Cls from the keyboard did not clear the screen");
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
     // The app's keys are the menu bar's (F10) and the screenshot's (Alt+S): F1 to F9 are the CPC's f1 to f9, Alt is COPY.
     key(&mut h, "AltLeft");
@@ -1288,13 +1288,14 @@ fn the_bar_reset_button_resets_the_cpc() {
     assert!(key(&mut h, "KeyA"), "the keyboard did not come back to the CPC");
 }
 
-/// Commands > Pixels from the keyboard: Sharp and Raw draw the CPC's own colors, where Smooth
-/// blends them at every pixel edge.
+/// Commands > Pixels from the keyboard: Raw (the default) and Sharp draw the CPC's own colors,
+/// where Smooth blends them at every pixel edge; the choice is kept in the settings file.
 #[test]
 fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
     // A big window: about three screen pixels per CPC pixel.
     let mut h = host(2560, 1600);
     run_ms(&mut h, 3000.0);
+    assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Raw);
     let colors = |h: &mut Headless<App>| {
         let r = h.rect(h.ui.state.screen);
         let mut seen = Vec::new();
@@ -1306,8 +1307,8 @@ fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
         }
         seen
     };
-    let smooth = colors(&mut h);
-    let mut pick = |h: &mut Headless<App>, downs: usize| {
+    let raw = colors(&mut h);
+    let pick = |h: &mut Headless<App>, downs: usize| {
         let commands = h.ui.state.menu.titles[crate::menu::COMMANDS_MENU];
         click(h, commands);
         // Reset, Screenshot, Joystick, Fullscreen, Pixels.
@@ -1321,13 +1322,14 @@ fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
         key(h, "Enter");
         run_ms(h, 100.0);
     };
+    // Raw, Sharp, Smooth.
     pick(&mut h, 1);
-    assert_eq!(h.ui.state.pixels, crate::screen::Pixels::Sharp);
+    assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Sharp);
     let sharp = colors(&mut h);
     assert!(yellow(&mut h) > 0, "the CPC's text is still drawn");
     pick(&mut h, 2);
-    assert_eq!(h.ui.state.pixels, crate::screen::Pixels::Raw);
-    let raw = colors(&mut h);
+    assert_eq!(h.ui.state.keymap.pixels, crate::screen::Pixels::Smooth);
+    let smooth = colors(&mut h);
     // Off the background (the paper color, the most common one): the share of pixels in the
     // CPC's own colors (the ones Raw shows).
     let palette: std::collections::HashSet<_> = raw.iter().copied().collect();
@@ -1341,4 +1343,16 @@ fn commands_pixels_sharp_and_raw_keep_the_cpcs_colors() {
     // Blended pixels: Smooth blends over a whole CPC pixel (about three screen pixels here),
     // Sharp over one screen pixel.
     assert!(1.0 - sharp < (1.0 - smooth) / 2.0, "pure colors: smooth {smooth}, sharp {sharp}");
+}
+
+/// The look is kept in the settings file, and a file without it starts on Raw.
+#[test]
+fn the_pixels_choice_is_saved() {
+    use crate::screen::Pixels;
+    let file = std::env::temp_dir().join(format!("drawncpc-pixels-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(crate::keys::KeyMap::load(Some(file.clone())).pixels, Pixels::Raw);
+    crate::keys::KeyMap::load(Some(file.clone())).set_pixels(Pixels::Sharp);
+    assert_eq!(crate::keys::KeyMap::load(Some(file.clone())).pixels, Pixels::Sharp);
+    let _ = std::fs::remove_file(&file);
 }

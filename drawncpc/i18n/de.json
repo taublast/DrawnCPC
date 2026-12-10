@@ -397,7 +397,7 @@
  "The program in memory, protected or not.": "Das Programm im Speicher, geschützt oder nicht.",
  "The screenshot cannot be saved: {why}.": "Der Screenshot lässt sich nicht speichern: {why}.",
  "The tape is in the deck: type |TAPE then RUN\", or press Play.": "Die Kassette ist im Laufwerk: Tippe |TAPE und dann RUN\", oder drücke Play.",
- "The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.": "Der Videochip deines CPC: Die meisten CPCs haben Typ 0 oder 1, späte Sparmodelle Typ 4. Demos und Spiele, die den CRTC testen, laufen wie auf diesem Chip. Ein Wechsel startet den CPC neu.",
+ "The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Some games and demos are made for type 0 only. Changing it restarts the CPC.": "Der Videochip deines CPC: Die meisten CPCs haben Typ 0 oder 1, späte Sparmodelle Typ 4. Demos und Spiele, die den CRTC testen, laufen wie auf diesem Chip. Manche Spiele und Demos sind nur für Typ 0 gemacht. Ein Wechsel startet den CPC neu.",
  "The video chip: its 18 registers, where it is in the frame, its signals.": "Der Videochip: seine 18 Register, wo er im Bild steht, seine Signale.",
  "These CPC keys type no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.": "Diese CPC-Tasten tippen kein Zeichen: Wähle die PC-Taste, auf der jede liegt. Klicke auf eine Taste und drücke dann die neue; Escape behält die alte.",
  "This key takes the keyboard from the CPC to the menus; Escape gives it back.": "Diese Taste bringt die Tastatur vom CPC zu den Menüs; Escape gibt sie zurück.",
@@ -509,6 +509,7 @@
  "Smooth": "Weich",
  "Sharp": "Scharf",
  "Raw": "Roh",
+ "How the CPC screen is enlarged. Raw: the CPC's own pixels, no blending; when the window is not an exact multiple of the CPC screen, some pixels come out one screen pixel wider. Sharp: crisp pixels all the same size, each edge softened by one screen pixel. Smooth: softer, blended pixels. Also in Commands > Pixels.": "So wird der CPC-Bildschirm vergrößert. Roh: die eigenen Pixel des CPC, ohne Überblendung; ist das Fenster kein genaues Vielfaches des CPC-Bildschirms, werden manche Pixel einen Bildschirmpixel breiter. Scharf: klare Pixel, alle gleich groß, jede Kante um einen Bildschirmpixel weicher. Weich: weichere, überblendete Pixel. Auch unter Befehle > Pixel.",
  "Leave fullscreen": "Vollbild verlassen",
  "Hides the menus and the keyboard; Esc leaves it": "Blendet Menüs und Tastatur aus; Esc beendet es",
  "Find Software": "Software finden"

@@ -397,7 +397,7 @@
  "The program in memory, protected or not.": "El programa en memoria, protegido o no.",
  "The screenshot cannot be saved: {why}.": "No se puede guardar la captura: {why}.",
  "The tape is in the deck: type |TAPE then RUN\", or press Play.": "La cinta está en el lector: escribe |TAPE y luego RUN\", o pulsa Play.",
- "The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.": "El chip de vídeo de tu CPC: la mayoría tiene el tipo 0 o 1, los últimos modelos abaratados el tipo 4. Las demos y juegos que prueban el CRTC funcionan como en ese chip. Cambiarlo reinicia el CPC.",
+ "The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Some games and demos are made for type 0 only. Changing it restarts the CPC.": "El chip de vídeo de tu CPC: la mayoría tiene el tipo 0 o 1, los últimos modelos abaratados el tipo 4. Las demos y juegos que prueban el CRTC funcionan como en ese chip. Algunos juegos y demos están hechos solo para el tipo 0. Cambiarlo reinicia el CPC.",
  "The video chip: its 18 registers, where it is in the frame, its signals.": "El chip de vídeo: sus 18 registros, dónde va en la imagen, sus señales.",
  "These CPC keys type no character: pick the PC key each one sits on. Click a key, then press the new one; Escape keeps the old one.": "Estas teclas del CPC no escriben ningún carácter: elige la tecla del PC donde va cada una. Haz clic en una tecla y pulsa la nueva; Esc deja la anterior.",
  "This key takes the keyboard from the CPC to the menus; Escape gives it back.": "Esta tecla lleva el teclado del CPC a los menús; Esc lo devuelve.",
@@ -509,6 +509,7 @@
  "Smooth": "Suaves",
  "Sharp": "Nítidos",
  "Raw": "Puros",
+ "How the CPC screen is enlarged. Raw: the CPC's own pixels, no blending; when the window is not an exact multiple of the CPC screen, some pixels come out one screen pixel wider. Sharp: crisp pixels all the same size, each edge softened by one screen pixel. Smooth: softer, blended pixels. Also in Commands > Pixels.": "Cómo se amplía la pantalla del CPC. Puros: los píxeles propios del CPC, sin mezcla; si la ventana no es un múltiplo exacto de la pantalla del CPC, algunos píxeles salen un píxel de pantalla más anchos. Nítidos: píxeles definidos y todos del mismo tamaño, cada borde suavizado en un píxel de pantalla. Suaves: píxeles más suaves y mezclados. También en Órdenes > Píxeles.",
  "Leave fullscreen": "Salir de pantalla completa",
  "Hides the menus and the keyboard; Esc leaves it": "Oculta los menús y el teclado; Esc sale",
  "Find Software": "Buscar software"

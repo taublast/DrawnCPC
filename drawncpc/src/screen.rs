@@ -19,16 +19,20 @@ pub enum KeyInput {
 /// How the CPC's pixels are scaled to the window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Pixels {
-    /// Filtered (bilinear): soft edges.
+    /// Nearest pixel: no blending, but at a size that is not an integer multiple some columns
+    /// and rows come out one screen pixel wider than others.
     #[default]
-    Smooth,
+    Raw,
     /// Each pixel drawn whole, only its edge blended over one screen pixel: crisp, and every pixel
     /// the same size.
     Sharp,
-    /// Nearest pixel: no blending, but at a size that is not an integer multiple some columns
-    /// and rows come out one screen pixel wider than others.
-    Raw,
+    /// Filtered (bilinear): soft edges.
+    Smooth,
 }
+
+/// The looks in the order the menu and Settings show them: the CPC's own pixels first, then
+/// less and less sharp.
+pub const PIXELS: [(Pixels, &str); 3] = [(Pixels::Raw, crate::i18n::n_("Raw")), (Pixels::Sharp, crate::i18n::n_("Sharp")), (Pixels::Smooth, crate::i18n::n_("Smooth"))];
 
 /// Sharp scaling in one pass ("sharp bilinear"): the bilinear sample is pulled to the texel's
 /// center everywhere but a band one screen pixel wide (1/s texel, s = screen pixels per texel)

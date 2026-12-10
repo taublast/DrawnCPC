@@ -94,12 +94,12 @@ enum Use {
     Open,
 }
 
-/// Commands > Pixels: the three looks, the one in use checked.
+/// Commands > Pixels: the three looks from the CPC's own pixels to the most blended, the one in
+/// use checked.
 fn pixel_lines(app: &App) -> Vec<Entry> {
-    use crate::screen::Pixels;
-    [(Pixels::Smooth, tr("Smooth")), (Pixels::Sharp, tr("Sharp")), (Pixels::Raw, tr("Raw"))]
+    crate::screen::PIXELS
         .into_iter()
-        .map(|(pixels, text)| Entry::Line { text: text.into(), shortcut: "", action: Some(Action::Pixels(pixels)), checked: Some(app.pixels == pixels) })
+        .map(|(pixels, text)| Entry::Line { text: tr(text).into(), shortcut: "", action: Some(Action::Pixels(pixels)), checked: Some(app.keymap.pixels == pixels) })
         .collect()
 }
 

@@ -566,7 +566,9 @@ fn hardware_section() -> Build<SkiaLayout> {
             |app, crtc| app.set_crtc(crtc),
         )
         .into(),
-        note(tr("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Changing it restarts the CPC.")).into(),
+        note(tr("The video chip of your CPC: most CPCs have type 0 or 1, late cost-down models type 4. Demos and games that test the CRTC run as on that chip. Some games and demos are made for type 0 only. Changing it restarts the CPC.")).into(),
+        choice_row(tr("Pixels"), crate::screen::PIXELS.map(|(pixels, text)| (tr(text), pixels)), |app| app.keymap.pixels, |app, pixels| app.keymap.set_pixels(pixels)).into(),
+        note(tr("How the CPC screen is enlarged. Raw: the CPC's own pixels, no blending; when the window is not an exact multiple of the CPC screen, some pixels come out one screen pixel wider. Sharp: crisp pixels all the same size, each edge softened by one screen pixel. Smooth: softer, blended pixels. Also in Commands > Pixels.")).into(),
     ];
     SkiaStack::new().spacing(6).fill_x().children(rows)
 }

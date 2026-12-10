@@ -187,8 +187,6 @@ pub struct App {
     /// The CPC alone on the screen: the top bar and the CPC's keyboard hidden, the window or the
     /// browser fullscreen.
     pub fullscreen: bool,
-    /// Commands > Pixels.
-    pub pixels: screen::Pixels,
     /// How long the button that leaves fullscreen still shows, in ms: a mouse move or a touch
     /// brings it for a moment (a phone has no Esc).
     fullscreen_exit_ms: f32,
@@ -287,7 +285,6 @@ impl App {
             keyboard_button: Handle::default(),
             reset_button: Handle::default(),
             fullscreen: false,
-            pixels: screen::Pixels::default(),
             fullscreen_exit_ms: 0.0,
             keyboard_height: 0.0,
             drawn_keys: cpc_keyboard::DrawnKeys::default(),
@@ -695,6 +692,13 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         }
     }
 
+    // Commands > Pixels or Settings changed the look.
+    if let Some(mut screen) = cx.get_mut(app.screen)
+        && screen.control_mut().pixels != app.keymap.pixels
+    {
+        screen.control_mut().pixels = app.keymap.pixels;
+        screen.mark(Dirty::DRAW);
+    }
     if std::mem::take(&mut app.video.fresh) {
         let info = ImageInfo::new(
             (SCREEN_BUFFER_WIDTH as i32, SCREEN_BUFFER_HEIGHT as i32),
@@ -1331,13 +1335,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             app.keymap.set_shown(shown);
         }
         Action::ToggleFullscreen => set_fullscreen(app, cx, !app.fullscreen),
-        Action::Pixels(pixels) => {
-            app.pixels = pixels;
-            if let Some(mut screen) = cx.get_mut(app.screen) {
-                screen.control_mut().pixels = pixels;
-                screen.mark(Dirty::DRAW);
-            }
-        }
+        Action::Pixels(pixels) => app.keymap.set_pixels(pixels),
         Action::ToggleJoystick => {
             // Keys held now were pressed under the other places.
             app.release_all();

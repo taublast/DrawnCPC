@@ -145,6 +145,7 @@ mod tests {
             include_str!("music.rs"),
             include_str!("remote.rs"),
             include_str!("settings.rs"),
+            include_str!("screen.rs"),
             include_str!("shaker.rs"),
             include_str!("software.rs"),
             include_str!("sound.rs"),
