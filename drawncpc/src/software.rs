@@ -554,7 +554,7 @@ fn pouet_arrived(app: &mut App) {
     if let Ok(json) = serde_json::to_vec(&kept) {
         keep_list(list_file(app, POUET_LIST), &json);
     }
-    app.software.sources[i].entries = kept.prods.iter().map(remote::pouet_entry).collect();
+    replace_entries(app, i, kept.prods.iter().map(remote::pouet_entry).collect());
     app.software.sources[i].state = State::Ready;
     app.software.pouet_date = kept.date;
     app.software.generation += 1;
@@ -582,9 +582,9 @@ fn genesis_page(cx: &mut Cx, n: usize) {
             let done = n + 1 == remote::GENESIS_PAGES.len();
             if first_time || done {
                 let entries = genesis_entries(&app.software.genesis_fresh);
-                let source = &mut app.software.sources[i];
+                let source = &app.software.sources[i];
                 if first_time || entries.len() != source.entries.len() || entries.iter().zip(&source.entries).any(|(a, b)| a.id != b.id || a.description != b.description) {
-                    source.entries = entries;
+                    replace_entries(app, i, entries);
                     app.software.generation += 1;
                 }
                 if done {
@@ -614,6 +614,34 @@ fn kind_slug(kind: Kind) -> &'static str {
 
 fn kind_from_slug(slug: &str) -> Option<Kind> {
     [Kind::Index, Kind::Archive, Kind::CpcPower, Kind::Genesis, Kind::Pouet].into_iter().find(|k| kind_slug(*k) == slug)
+}
+
+/// Source `i`'s list becomes `entries` (a newer or longer one). The titles whose details were
+/// read or asked for keep them, and the title page shown stays on its title: a list arriving page
+/// by page never sends that page back to "Reading its details…".
+fn replace_entries(app: &mut App, i: usize, mut entries: Vec<Entry>) {
+    let old = std::mem::take(&mut app.software.sources[i].entries);
+    for read in old.iter().filter(|o| o.details != Details::Wanted) {
+        if let Some(entry) = entries.iter_mut().find(|e| e.id == read.id) {
+            entry.description = read.description.clone();
+            entry.screenshot = read.screenshot.clone();
+            entry.download = read.download.clone();
+            entry.details = read.details.clone();
+            entry.dumps = read.dumps.clone();
+        }
+    }
+    if let Some((s, e)) = app.software.item
+        && s == i
+        && let Some(shown) = old.get(e)
+    {
+        app.software.item = entries.iter().position(|n| n.id == shown.id).map(|e| (s, e));
+    }
+    app.software.sources[i].entries = entries;
+}
+
+/// Title `id` of source `s`, wherever its list has it now (lists are replaced while details load).
+fn entry_mut<'a>(app: &'a mut App, s: usize, id: &str) -> Option<&'a mut Entry> {
+    app.software.sources.get_mut(s)?.entries.iter_mut().find(|e| e.id == id)
 }
 
 /// Title `id` of the first source of `kind`, where the catalogue has it now.
@@ -650,7 +678,7 @@ fn archive_page(cx: &mut Cx, page: usize) {
                     now.len() == fetched && now.iter().zip(&app.software.archive_fresh).all(|(a, b)| a.id == b.id)
                 };
                 if !same {
-                    app.software.sources[i].entries = app.software.archive_fresh.clone();
+                    replace_entries(app, i, app.software.archive_fresh.clone());
                     app.software.generation += 1;
                 }
                 if first_time && !done {
@@ -703,9 +731,8 @@ fn cpc_power_list(cx: &mut Cx) {
                 keep_list(list_file(app, CPC_POWER_LIST), &json);
             }
             app.software.cpc_power_day = today();
-            let source = &mut app.software.sources[i];
-            source.entries = found;
-            source.state = State::Ready;
+            replace_entries(app, i, found);
+            app.software.sources[i].state = State::Ready;
             app.software.generation += 1;
         });
     });
@@ -714,19 +741,20 @@ fn cpc_power_list(cx: &mut Cx) {
 
 fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
     let file = list_file(app, &source_list(url));
-    let Some(source) = app.software.sources.get_mut(i).filter(|s| s.url.as_deref() == Some(url)) else { return };
+    if app.software.sources.get(i).is_none_or(|s| s.url.as_deref() != Some(url)) {
+        return;
+    }
     // No answer, or no index: the kept list stays when there is one.
-    let index = serde_json::from_slice::<Index>(&bytes);
-    match index {
+    match serde_json::from_slice::<Index>(&bytes) {
         Ok(index) => {
-            source.name = index.name;
-            source.entries = index.entries;
-            source.state = State::Ready;
+            replace_entries(app, i, index.entries);
+            app.software.sources[i].name = index.name;
+            app.software.sources[i].state = State::Ready;
             keep_list(file, &bytes);
         }
-        Err(_) if !source.entries.is_empty() => {}
-        Err(_) if bytes.is_empty() => source.state = State::Failed(tr("no answer from that address").into()),
-        Err(error) => source.state = State::Failed(format!("not a DrawnCPC index ({error})")),
+        Err(_) if !app.software.sources[i].entries.is_empty() => {}
+        Err(_) if bytes.is_empty() => app.software.sources[i].state = State::Failed(tr("no answer from that address").into()),
+        Err(error) => app.software.sources[i].state = State::Failed(format!("not a DrawnCPC index ({error})")),
     }
     app.software.generation += 1;
 }
@@ -1556,11 +1584,12 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
     let Some((s, e, entry)) = shown_entry(app) else { return };
     let remote = entry.remote.clone();
     if entry.details == Details::Wanted {
+        let key = entry.id.clone();
         app.software.sources[s].entries[e].details = Details::Loading;
         match remote.clone() {
             Remote::Archive(id) => cx.fetch_bytes(&remote::archive_metadata_url(&id), move |cx, bytes| {
                 cx.postpone_before_draw(move |app: &mut App, _cx| {
-                    let Some(entry) = app.software.sources.get_mut(s).and_then(|x| x.entries.get_mut(e)) else { return };
+                    let Some(entry) = entry_mut(app, s, &key) else { return };
                     match remote::archive_details(&id, &bytes) {
                         Some((description, screenshot, disk)) => {
                             entry.description = description;
@@ -1578,7 +1607,7 @@ fn item_tick(app: &mut App, cx: &mut Cx) {
                 // Its disks are on its dumps tab: asked for once the page is here.
                 cx.fetch_bytes(&remote::via(&remote::cpc_power_dumps_url(num)), move |cx, dumps| {
                     cx.postpone_before_draw(move |app: &mut App, _cx| {
-                        let Some(entry) = app.software.sources.get_mut(s).and_then(|x| x.entries.get_mut(e)) else { return };
+                        let Some(entry) = entry_mut(app, s, &key) else { return };
                         entry.description = remote::cpc_power_description(&remote::latin1(&page));
                         entry.dumps = remote::cpc_power_dumps(num, &remote::latin1(&dumps));
                         entry.details = if page.is_empty() { Details::Failed(tr("no answer from cpc-power.com").into()) } else { Details::Ready };
@@ -2581,6 +2610,33 @@ mod tests {
         // File > Recent keeps it with the disk.
         let path = h.ui.state.disk.as_ref().unwrap().path.clone();
         assert_eq!(h.ui.state.recent_media.link(&path).as_deref(), Some(link.as_str()));
+    }
+
+    /// A list that comes again (page by page, or a fresher one) keeps the details already read
+    /// and the shown title: its page no longer flips back to "Reading its details…".
+    #[test]
+    fn a_new_list_keeps_read_details_and_the_shown_title() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 200.0);
+        let app = &mut h.ui.state;
+        let s = source_index(app, Kind::Archive).unwrap();
+        let e = app.software.sources[s].entries.iter().position(|x| x.id == "Gryzor_1987_Ocean").unwrap();
+        app.software.item = Some((s, e));
+        let entry = &mut app.software.sources[s].entries[e];
+        entry.description = "Run and gun".into();
+        entry.download = "gryzor.dsk".into();
+        entry.details = Details::Ready;
+        // The new list has one more title before it.
+        let mut fresh = remote::archive_list(&archive_page(&[("Abu_Simbel", "Abu Simbel (1985)(Gremlin)")])).unwrap().1;
+        fresh.extend(remote::archive_list(&archive_page(&THREE)).unwrap().1);
+        replace_entries(app, s, fresh);
+        let (_, _, shown) = shown_entry(app).expect("the shown title was lost");
+        assert_eq!(shown.id, "Gryzor_1987_Ocean");
+        assert_eq!(shown.details, Details::Ready);
+        assert_eq!(shown.download, "gryzor.dsk");
+        assert_eq!(shown.description, "Run and gun");
     }
 
     #[test]
