@@ -426,7 +426,7 @@ impl Software {
 pub fn route_changed(app: &mut App, route: &str) {
     app.software.page = match split_route(route).0 {
         "software" => Some(Page::List),
-        "software-item" => Some(Page::Item),
+        "software-item" | "play" => Some(Page::Item),
         "software-sources" => Some(Page::Sources),
         _ => None,
     };
@@ -762,31 +762,43 @@ fn source_arrived(app: &mut App, i: usize, url: &str, bytes: Vec<u8>) {
 /// The routes of the Software screens.
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
     shell
-        .titles([("software", tr("Find Software")), ("software-item", tr("Software")), ("software-sources", tr("Sources"))])
+        .titles([("software", tr("Find Software")), ("software-item", tr("Software")), ("play", tr("Software")), ("software-sources", tr("Sources"))])
         .route("software", |app: &mut App, _| list_page(app))
         .route("software-item", |app: &mut App, arguments| {
             let text = |key: &str| arguments.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
             let number = |key: &str| text(key).and_then(|v| v.parse::<usize>().ok());
-            app.software.linked = None;
-            app.software.autoplay = text("play").as_deref() == Some("1");
-            match (text("from").and_then(|f| kind_from_slug(&f)), text("id")) {
-                (Some(kind), Some(id)) => match find_title(app, kind, &id) {
-                    Some(found) => app.software.item = Some(found),
-                    None => {
-                        app.software.item = None;
-                        app.software.linked = Some((kind, id));
-                    }
-                },
-                // An older link: the places in the lists.
-                _ => {
-                    if let (Some(source), Some(entry)) = (number("source"), number("entry")) {
-                        app.software.item = Some((source, entry));
-                    }
-                }
-            }
-            item_page(app)
+            let title = text("from").and_then(|f| kind_from_slug(&f)).zip(text("id"));
+            // An older link: the places in the lists.
+            let place = number("source").zip(number("entry"));
+            item_route(app, title, place, text("play").as_deref() == Some("1"))
+        })
+        // A link that starts a title: `play?archive=<id>`.
+        .route("play", |app: &mut App, arguments| {
+            let title = arguments.first().and_then(|(slug, id)| Some((kind_from_slug(slug)?, id.clone())));
+            item_route(app, title, None, true)
         })
         .route("software-sources", |app: &mut App, _| sources_page(app))
+}
+
+/// A title's page from a link: the title shows once its source has it; `autoplay` starts it.
+fn item_route(app: &mut App, title: Option<(Kind, String)>, place: Option<(usize, usize)>, autoplay: bool) -> Build<SkiaScroll> {
+    app.software.linked = None;
+    app.software.autoplay = autoplay;
+    match title {
+        Some((kind, id)) => match find_title(app, kind, &id) {
+            Some(found) => app.software.item = Some(found),
+            None => {
+                app.software.item = None;
+                app.software.linked = Some((kind, id));
+            }
+        },
+        None => {
+            if place.is_some() {
+                app.software.item = place;
+            }
+        }
+    }
+    item_page(app)
 }
 
 /// File > Software: the catalogue, over the CPC.
@@ -1566,15 +1578,16 @@ fn shown_link(app: &App) -> Option<String> {
     Some(play_link(app.software.sources[s].kind, &entry.id))
 }
 
-/// The address that opens title `id` of a `kind` source on the site and starts it.
+/// The address that opens title `id` of a `kind` source on the site and starts it:
+/// `#/play?archive=<id>`, short enough to stay one clickable line. The id's other characters
+/// are encoded twice: the hash's path is decoded once before its query is.
 fn play_link(kind: Kind, id: &str) -> String {
-    let route = format!("software-item?from={}&id={id}&play=1", kind_slug(kind));
-    let mut link = String::from("https://cpc.drawnui.net/#/software/");
-    for b in route.bytes() {
+    let mut link = format!("https://cpc.drawnui.net/#/play?{}=", kind_slug(kind));
+    for b in id.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
             link.push(b as char);
         } else {
-            link.push_str(&format!("%{b:02X}"));
+            link.push_str(&format!("%25{b:02X}"));
         }
     }
     link
@@ -2573,7 +2586,24 @@ mod tests {
     #[test]
     fn a_play_link_starts_the_title_and_file_copies_that_link() {
         let link = play_link(Kind::Archive, "Gryzor_1987_Ocean");
-        assert_eq!(link, "https://cpc.drawnui.net/#/software/software-item%3Ffrom%3Darchive%26id%3DGryzor_1987_Ocean%26play%3D1");
+        assert_eq!(link, "https://cpc.drawnui.net/#/play?archive=Gryzor_1987_Ocean");
+        // Other characters of an id come back as they were.
+        let odd = play_link(Kind::Archive, "a&b=c/d e");
+        // The shell decodes the hash's path once, then the query.
+        let path = &odd["https://cpc.drawnui.net/#/".len()..];
+        let mut once = Vec::new();
+        let mut i = 0;
+        while i < path.len() {
+            if path.as_bytes()[i] == b'%' {
+                once.push(u8::from_str_radix(&path[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                once.push(path.as_bytes()[i]);
+                i += 1;
+            }
+        }
+        let route = String::from_utf8(once).unwrap();
+        assert_eq!(split_route(&route).1, vec![("archive".to_owned(), "a&b=c/d e".to_owned())]);
         // The title's disk is in the cache: no download to serve.
         let cache = std::env::temp_dir().join(format!("drawncpc-playlink-{}", std::process::id()));
         std::fs::create_dir_all(&cache).unwrap();
