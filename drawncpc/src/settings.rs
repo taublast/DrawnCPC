@@ -812,6 +812,8 @@ fn about_section() -> Build<SkiaLayout> {
                     .font_size(16)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::Center),
+                small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC"))
+                    .horizontal_options(LayoutOptions::Center),
             )),
         ),
         card(SkiaStack::new().spacing(10).fill_x().children((
@@ -840,12 +842,9 @@ fn about_section() -> Build<SkiaLayout> {
             rights_contact(),
         ))),
         card(SkiaStack::new().spacing(10).fill_x().children((
-            sub_heading("Made by Nick Kovalsky").margin(0).text_color(Color::new(ACCENT)),
-            paragraph(tr("Need an app like this? I build cross-platform apps for desktop, mobile and web.")),
-            SkiaRow::new().spacing(8).children((
-                small_button(tr("Hire Me"), tr("Hire Nick Kovalsky"), |_app: &mut App, cx| cx.open_url(crate::HIRE_URL)),
-                small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC")),
-            )),
+            sub_heading(tr("Need an app?")).margin(0).text_color(Color::new(ACCENT)),
+            paragraph(tr("Hire me to build cross-platform apps for desktop, mobile and web.")),
+            small_button(tr("Contacts"), tr("Opens Nick Kovalsky's contacts in the browser"), |_app: &mut App, cx| cx.open_url(crate::HIRE_URL)).horizontal_options(LayoutOptions::Start),
         ))),
     ))
 }

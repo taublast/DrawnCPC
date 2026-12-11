@@ -523,6 +523,9 @@
  "Hire Me": "Contrátame",
  "Hire Nick Kovalsky": "Contratar a Nick Kovalsky",
  "Like DrawnCPC? Hire Me": "¿Te gusta DrawnCPC? Contrátame",
- "Need an app like this? I build cross-platform apps for desktop, mobile and web.": "¿Necesitas una app así? Creo apps multiplataforma para escritorio, móvil y web.",
- "Close": "Cerrar"
+ "Close": "Cerrar",
+ "Need an app?": "¿Necesitas una app?",
+ "Hire me to build cross-platform apps for desktop, mobile and web.": "Contrátame para crear apps multiplataforma para escritorio, móvil y web.",
+ "Contacts": "Contacto",
+ "Opens Nick Kovalsky's contacts in the browser": "Abre los contactos de Nick Kovalsky en el navegador"
 }
