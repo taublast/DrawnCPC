@@ -97,7 +97,8 @@ and the same title from several places grouped into one card:
 * index files you add by address.
 
 Play downloads the title, keeps it, puts it in drive A and starts it; Insert puts it in drive A
-without starting it. Save as… on a title's page saves its file as published. A ZIP of several disks offers
+without starting it. File → Copy link to this title gives a short link that opens DrawnCPC in the
+browser and starts that title. Save as… on a title's page saves its file as published. A ZIP of several disks offers
 each one; a ZIP of loose CPC files becomes a disk. On the desktop, lists and pictures are kept on
 disk, so the catalogue opens at once and updates in the background.
 

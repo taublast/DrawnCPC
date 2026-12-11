@@ -11,3 +11,4 @@
 - Desktop app for Windows and macOS: https://github.com/taublast/DrawnCPC
 - Pages in other languages: https://cpc.drawnui.net/fr/ (French), https://cpc.drawnui.net/es/ (Spanish), https://cpc.drawnui.net/de/ (German).
 - Interface drawn with DrawnUI for Rust: https://drawnui.net/articles/rust/
+- Rights: DrawnCPC hosts no disk or tape images; the catalog links to its sources and Play loads each disk from there. Removal requests: support@drawnui.net

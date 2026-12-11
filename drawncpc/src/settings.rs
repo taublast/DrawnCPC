@@ -229,6 +229,7 @@ fn help_page() -> Build<SkiaLayout> {
         topic(ICON_CLOUD, tr("Find software"), &[
             tr("File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts."),
             tr("Insert, next to Play, puts the title in drive A without starting it: type CAT to see what is on it, or press the green Play."),
+            tr("File > Copy link to this title gives a link that opens DrawnCPC in the browser and starts the title from the Internet you put in. Send it to a friend or put it on a web page. Your own disks have no link."),
             tr("Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one) puts it in without starting it. Green Play in the top bar starts what you put in last; File > Recent puts the last ones back."),
         ]),
         topic(ICON_KEYBOARD, tr("Type"), &[
@@ -818,6 +819,14 @@ fn about_section() -> Build<SkiaLayout> {
             credit("ST-Sound", tr(".YM tune player. Arnaud Carré, MIT license."), None),
             credit(tr("psg crate"), tr("AY sound chip."), None),
             credit("Amstrad", tr("Allows the CPC ROMs to be shipped with emulators."), None),
+        ))),
+        card(SkiaStack::new().spacing(10).fill_x().children((
+            sub_heading(tr("Catalog and rights")).margin(0),
+            paragraph(tr("DrawnCPC hosts no disk or tape images. Its catalog shows titles, descriptions and pictures as Internet Archive, CPC-Power, Genesis8bit and pouet.net publish them, with links to them. Play loads each disk straight from its source. Names and trademarks belong to their owners.")),
+            SkiaRow::new().spacing(12).fill_x().children((
+                paragraph(tr("Own the rights to a title and want it gone from the catalog? Write to us and we remove it.")).fill_x().vertical_options(LayoutOptions::Center),
+                small_button("support@drawnui.net", tr("Writes an email to support@drawnui.net"), |_app: &mut App, cx| cx.open_url("mailto:support@drawnui.net")),
+            )),
         ))),
         SkiaRow::new()
             .spacing(8)
