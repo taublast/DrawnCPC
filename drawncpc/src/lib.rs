@@ -1377,7 +1377,6 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
         Action::Settings => settings::open(app, cx),
         Action::Help => settings::open_page(app, cx, "help"),
         Action::About => settings::open_page(app, cx, "about"),
-        Action::HireMe => cx.open_url(HIRE_URL),
         Action::ToggleKeyboard => {
             let shown = !app.keymap.shown;
             app.keymap.set_shown(shown);

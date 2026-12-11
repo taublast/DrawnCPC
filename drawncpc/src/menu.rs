@@ -57,8 +57,6 @@ pub enum Action {
     Help,
     /// Help > About.
     About,
-    /// Help > Hire Me: Nick Kovalsky's page in the browser.
-    HireMe,
     ToggleFreeze,
     ToggleJoystick,
     HexEditor,
@@ -210,7 +208,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             line(tr("Gate Array…"), "", Action::GateArray),
             line(tr("Disk controller…"), "", Action::Fdc),
         ],
-        HELP_MENU => vec![line(tr("How to use"), "", Action::Help), line(tr("About"), "", Action::About), line(tr("Hire Me"), "", Action::HireMe)],
+        HELP_MENU => vec![line(tr("How to use"), "", Action::Help), line(tr("About"), "", Action::About)],
         _ => Vec::new(),
     }
 }
