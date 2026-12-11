@@ -198,7 +198,7 @@ fn card(content: impl IntoChildren) -> Build<SkiaShape> {
 
 /// A Help topic: its icon, its title and what to know, in a card.
 fn topic(icon: &'static str, title: &str, lines: &[&str]) -> Build<SkiaShape> {
-    let mut text: Vec<Detached> = vec![tools::page_text(title).font_size(17).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into()];
+    let mut text: Vec<Detached> = vec![tools::page_text(title).font_size(17).text_color(Color::new(ACCENT)).accessibility_role(Aria::HEADING).into()];
     text.extend(lines.iter().map(|l| paragraph(l).into()));
     card(
         SkiaRow::new().spacing(16).fill_x().children((
