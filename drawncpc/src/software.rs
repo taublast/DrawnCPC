@@ -232,6 +232,8 @@ pub struct Software {
     /// A title's page opened from a link before its source had it (a fresh page): its source and
     /// id, found once the catalogue has loaded.
     linked: Option<(Kind, String)>,
+    /// A link with `play=1`: the title starts as if Play was pressed, once its disk is known.
+    autoplay: bool,
     item_holder: Handle<SkiaLayout>,
     /// The buttons that download (Play, Insert, of the title and of its CPC-Power disks): off
     /// while a download or a check runs; `downloads_shown_busy` is what they show now.
@@ -738,6 +740,7 @@ pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
             let text = |key: &str| arguments.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
             let number = |key: &str| text(key).and_then(|v| v.parse::<usize>().ok());
             app.software.linked = None;
+            app.software.autoplay = text("play").as_deref() == Some("1");
             match (text("from").and_then(|f| kind_from_slug(&f)), text("id")) {
                 (Some(kind), Some(id)) => match find_title(app, kind, &id) {
                     Some(found) => app.software.item = Some(found),
@@ -854,7 +857,10 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
             }
         }
         Some(Page::Item) if app.software.linked.is_some() => waiting_tick(app, cx),
-        Some(Page::Item) => item_tick(app, cx),
+        Some(Page::Item) => {
+            item_tick(app, cx);
+            autoplay_tick(app, cx);
+        }
         Some(Page::Sources) => {
             let shown: String = app.software.sources.iter().map(|s| format!("{}{}{};", s.name, s.entries.len(), state_text(s))).collect();
             if app.software.list_shown.as_ref() != Some(&shown) {
@@ -1507,6 +1513,45 @@ fn waiting_tick(app: &mut App, cx: &mut Cx) {
     }
 }
 
+/// A link with `play=1`: Play, once the title's disk is known (CPC-Power titles have no Play of
+/// their own: the visitor picks a disk there).
+fn autoplay_tick(app: &mut App, cx: &mut Cx) {
+    if !app.software.autoplay || app.software.busy {
+        return;
+    }
+    let Some((_, _, entry)) = shown_entry(app) else { return };
+    if matches!(entry.remote, Remote::CpcPower(_)) {
+        app.software.autoplay = false;
+        return;
+    }
+    if entry.download.is_empty() {
+        return;
+    }
+    app.software.autoplay = false;
+    app.software.insert = false;
+    play(app, cx);
+}
+
+/// The address that starts the title the details page shows (File > Copy link to this title).
+fn shown_link(app: &App) -> Option<String> {
+    let (s, _, entry) = shown_entry(app)?;
+    Some(play_link(app.software.sources[s].kind, &entry.id))
+}
+
+/// The address that opens title `id` of a `kind` source on the site and starts it.
+fn play_link(kind: Kind, id: &str) -> String {
+    let route = format!("software-item?from={}&id={id}&play=1", kind_slug(kind));
+    let mut link = String::from("https://cpc.drawnui.net/#/software/");
+    for b in route.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            link.push(b as char);
+        } else {
+            link.push_str(&format!("%{b:02X}"));
+        }
+    }
+    link
+}
+
 fn item_tick(app: &mut App, cx: &mut Cx) {
     let Some((s, e, entry)) = shown_entry(app) else { return };
     let remote = entry.remote.clone();
@@ -2149,6 +2194,7 @@ fn recent_name(app: &App) -> Option<String> {
 #[cfg_attr(target_os = "emscripten", allow(dead_code))]
 fn start_tape(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     app.next_name = recent_name(app);
+    app.next_link = shown_link(app);
     if std::mem::take(&mut app.software.insert) {
         crate::insert_in_deck(app, cx, Disk { image, path });
         cx.pop_to_root(app.shell);
@@ -2163,6 +2209,7 @@ fn start(app: &mut App, cx: &mut Cx, image: Vec<u8>, path: PathBuf) {
     // A music title with no program of its own starts the program that plays it (Start disk).
     app.next_disk_music = shown_entry(app).is_some_and(|(_, _, e)| e.kind.to_lowercase().contains("music"));
     app.next_name = recent_name(app);
+    app.next_link = shown_link(app);
     if std::mem::take(&mut app.software.insert) {
         crate::insert_in_drive(app, cx, Disk { image, path });
         cx.pop_to_root(app.shell);
@@ -2492,6 +2539,45 @@ mod tests {
         assert_eq!(h.ui.state.software.page, Some(Page::Item));
         // Its rows came in where the page stood: its Play button is there.
         assert!(!h.rect(h.ui.state.software.play_button).is_empty(), "the title's page did not fill in");
+    }
+
+    #[test]
+    fn a_play_link_starts_the_title_and_file_copies_that_link() {
+        let link = play_link(Kind::Archive, "Gryzor_1987_Ocean");
+        assert_eq!(link, "https://cpc.drawnui.net/#/software/software-item%3Ffrom%3Darchive%26id%3DGryzor_1987_Ocean%26play%3D1");
+        // The title's disk is in the cache: no download to serve.
+        let cache = std::env::temp_dir().join(format!("drawncpc-playlink-{}", std::process::id()));
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut image = b"MV - CPCEMU Disk-File             ".to_vec();
+        image.resize(0x30, 0);
+        image.extend([1, 1, 0x00, 0x03]);
+        image.resize(0x100, 0);
+        image.extend(b"Track-Info\r\n");
+        image.resize(0x100 + 0x14, 0);
+        image.extend([2, 1, 0x4e, 0xe5]);
+        image.extend([0, 0, 0xc1, 2, 0, 0, 0, 0]);
+        image.resize(0x400, 0xe5);
+        std::fs::write(cache.join("Gryzor_1987_Ocean.dsk"), &image).unwrap();
+        let mut h = drawnui::testing::Headless::new(crate::ui(None, None, None), 1100, 820, 1.0);
+        h.ui.set_history_enabled(true);
+        h.ui.state.software.cache = Some(cache.clone());
+        drawnui::App::location(&mut h.ui, &link["https://cpc.drawnui.net/".len()..], None);
+        h.frame();
+        h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+        h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+        run_ms(&mut h, 500.0);
+        assert!(h.ui.state.software.autoplay, "the link's play=1 was not read");
+        h.ui.asset(FIRST_LOAD, archive_page(&THREE));
+        run_ms(&mut h, 300.0);
+        h.ui.asset(FIRST_LOAD + 4, br#"{"metadata":{},"files":[{"name":"gryzor.dsk"}]}"#.to_vec());
+        run_ms(&mut h, 500.0);
+        let _ = std::fs::remove_dir_all(&cache);
+        assert!(h.ui.state.disk.is_some(), "the link did not start the title");
+        assert!(h.ui.state.software.page.is_none(), "the CPC shows again");
+        assert!(!h.ui.state.software.autoplay);
+        // File > Copy link to this title gives the same address.
+        crate::tests::menu_line(&mut h, crate::menu::FILE_MENU, "Copy link to this title");
+        assert_eq!(h.take_clipboard().as_deref(), Some(link.as_str()));
     }
 
     #[test]

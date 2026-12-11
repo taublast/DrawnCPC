@@ -34,6 +34,8 @@ pub enum Action {
     /// Types what starts the disk in drive A, or (a tape put in last) |TAPE and RUN".
     StartDisk,
     SaveDisk,
+    /// Puts the address that starts the disk or tape put in last on the clipboard.
+    CopyLink,
     /// Puts a disk or tape of File > Recent back in and starts it.
     OpenRecent(std::path::PathBuf),
     RewindTape,
@@ -144,6 +146,9 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             file.push(line(tr("Insert disk or tape…"), "", Action::InsertDisk));
             let save = app.has_disk().then_some(Action::SaveDisk);
             file.push(Entry::Line { text: tr("Save disk as…").into(), shortcut: "", action: save, checked: None });
+            // A title started from From Internet: the address that starts it on the site.
+            let link = app.media_link.is_some().then_some(Action::CopyLink);
+            file.push(Entry::Line { text: tr("Copy link to this title").into(), shortcut: "", action: link, checked: None });
             // Autostart: what was put in last, the disk in drive A or the tape in the deck.
             let start = (app.has_disk() || app.tape_active()).then_some(Action::StartDisk);
             file.push(Entry::Line { text: tr("Autostart").into(), shortcut: "", action: start, checked: None });

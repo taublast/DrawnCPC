@@ -303,6 +303,8 @@
  "ST-Sound cannot read this file.": "ST-Sound ne peut pas lire ce fichier.",
  "Save as…": "Enregistrer sous…",
  "Save disk as…": "Enregistrer disquette sous…",
+ "Copy link to this title": "Copier le lien vers ce titre",
+ "Link copied: it opens DrawnCPC in the browser and starts this title.": "Lien copié : il ouvre DrawnCPC dans le navigateur et lance ce titre.",
  "Save {name} as a file": "Enregistrer {name} comme fichier",
  "Saved {name}": "{name} enregistré",
  "Saves the CPC's picture as a PNG file, without the window around it. Tools > Screenshot does it too.": "Enregistre l'image du CPC en fichier PNG, sans la fenêtre autour. Outils > Capture d'écran le fait aussi.",

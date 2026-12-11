@@ -172,6 +172,10 @@ pub struct App {
     recent_media: RecentMedia,
     /// The name File > Recent shows for the next disk or tape put in (From Internet sets it).
     next_name: Option<String>,
+    /// The address that starts the next disk or tape put in, when From Internet's Play put it in.
+    next_link: Option<String>,
+    /// The address that starts the disk or tape put in last (File > Copy link to this title).
+    media_link: Option<String>,
     led: Handle<SkiaShape>,
     led_lit: bool,
     sound: Sound,
@@ -274,6 +278,8 @@ impl App {
                 data.as_ref().filter(|_| cfg!(target_os = "emscripten")).map(|d| d.join("recent")),
             ),
             next_name: None,
+            next_link: None,
+            media_link: None,
             led: Handle::default(),
             led_lit: false,
             sound: Sound::new(audio, data.as_ref().map(|d| d.join("sound.txt"))),
@@ -1006,6 +1012,7 @@ pub(crate) fn insert_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
 /// RUN" (after |TAPE), or presses the green Play.
 pub(crate) fn insert_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
     if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
+        app.next_link = None;
         cx.show_toast(app.shell(), &trf("This tape cannot be read: {why}.", &[("why", &why)]), 6000.0);
         return;
     }
@@ -1038,6 +1045,7 @@ pub(crate) fn put_in_drive(app: &mut App, cx: &mut Cx, disk: Disk) {
 /// typed once BASIC is ready, and a key for its "Press PLAY then any key".
 pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
     if let Err(why) = drawncpc_core::system::bus::tape::read_cdt(&tape.image) {
+        app.next_link = None;
         cx.show_toast(app.shell(), &trf("This tape cannot be read: {why}.", &[("why", &why)]), 6000.0);
         return;
     }
@@ -1064,6 +1072,7 @@ pub(crate) fn start_tape(app: &mut App) {
 fn remember(app: &mut App, media: &Disk) {
     let path = &media.path;
     let name = app.next_name.take().unwrap_or_else(|| path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    app.media_link = app.next_link.take();
     app.recent_media.add(path, &name);
     app.recent_media.keep(path, &media.image);
 }
@@ -1290,6 +1299,12 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
         #[cfg(not(target_os = "emscripten"))]
         Action::InsertDisk => open_disk_dialog(app),
         Action::SaveDisk => save_disk(app),
+        Action::CopyLink => {
+            if let Some(link) = app.media_link.clone() {
+                cx.set_clipboard(link);
+                cx.show_toast(app.shell(), tr("Link copied: it opens DrawnCPC in the browser and starts this title."), 5000.0);
+            }
+        }
         #[cfg(target_os = "emscripten")]
         Action::InsertDisk => web_pick::open(),
         Action::Reset => app.reset(),
