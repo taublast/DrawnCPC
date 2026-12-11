@@ -782,6 +782,20 @@ fn credit(name: &str, what: &str, link: Option<(&'static str, &'static str)>) ->
     SkiaRow::new().spacing(12).fill_x().children(row)
 }
 
+/// About's line for rights holders, the address inside it a link that writes an email.
+fn rights_contact() -> Build<SkiaLabel> {
+    const EMAIL: &str = "support@drawnui.net";
+    let text = tr("Own the rights to a title and want it gone from the catalog? Write to {email} and we remove it.");
+    let (before, after) = text.split_once("{email}").unwrap_or((text, ""));
+    paragraph("")
+        .spans((
+            TextSpan::new(before),
+            TextSpan::new(EMAIL).text_color(Color::new(ACCENT)).underline(true).on_tapped(|_me, _app: &mut App, cx| cx.open_url(&format!("mailto:{EMAIL}"))),
+            TextSpan::new(after),
+        ))
+        .accessibility_label(text.replace("{email}", EMAIL))
+}
+
 fn about_section() -> Build<SkiaLayout> {
     SkiaStack::new().spacing(14).fill_x().children((
         card(
@@ -801,7 +815,7 @@ fn about_section() -> Build<SkiaLayout> {
             )),
         ),
         card(SkiaStack::new().spacing(10).fill_x().children((
-            sub_heading(tr("What's inside")).margin(0),
+            sub_heading(tr("What's inside")).margin(0).text_color(Color::new(ACCENT)),
             feature(tr("Games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net, or your own disks and tapes.")),
             feature(tr("Autostart: Play types the command that starts each disk or tape for you.")),
             feature(tr("Built-in music player for .YM chip tunes.")),
@@ -812,7 +826,7 @@ fn about_section() -> Build<SkiaLayout> {
             feature(tr("Whole interface drawn with DrawnUI for Rust.")),
         ))),
         card(SkiaStack::new().spacing(14).fill_x().children((
-            sub_heading(tr("Credits")).margin(0),
+            sub_heading(tr("Credits")).margin(0).text_color(Color::new(ACCENT)),
             credit(tr("Emulation core"), tr("Emulation core based on Ronald by Marc Dominik Migge (MIT license), reworked and enhanced."), Some(("Ronald", "https://github.com/mdm/ronald"))),
             credit("DrawnUI for Rust", tr("The interface."), Some(("DrawnUI for Rust", "https://github.com/DrawnUi/DrawnUi.Rust"))),
             credit("Amstrad CPC CRTC Compendium", tr("How the CRTC and Gate Array behave. Longshot, CC BY-NC-ND."), None),
@@ -821,12 +835,9 @@ fn about_section() -> Build<SkiaLayout> {
             credit("Amstrad", tr("Allows the CPC ROMs to be shipped with emulators."), None),
         ))),
         card(SkiaStack::new().spacing(10).fill_x().children((
-            sub_heading(tr("Catalog and rights")).margin(0),
+            sub_heading(tr("Catalog and rights")).margin(0).text_color(Color::new(ACCENT)),
             paragraph(tr("DrawnCPC hosts no disk or tape images. Its catalog shows titles, descriptions and pictures as Internet Archive, CPC-Power, Genesis8bit and pouet.net publish them, with links to them. Play loads each disk straight from its source. Names and trademarks belong to their owners.")),
-            SkiaRow::new().spacing(12).fill_x().children((
-                paragraph(tr("Own the rights to a title and want it gone from the catalog? Write to us and we remove it.")).fill_x().vertical_options(LayoutOptions::Center),
-                small_button("support@drawnui.net", tr("Writes an email to support@drawnui.net"), |_app: &mut App, cx| cx.open_url("mailto:support@drawnui.net")),
-            )),
+            rights_contact(),
         ))),
         SkiaRow::new()
             .spacing(8)
