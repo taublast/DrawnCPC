@@ -518,7 +518,8 @@ fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
                 .spans({
                     // The access letter underlined, wherever it sits in the title.
                     let (at, letter) = title_letter(index);
-                    let end = at + letter.len_utf8().min(text.len() - at);
+                    // No ASCII letter in the title ('?'): nothing underlined.
+                    let end = if letter == '?' { at } else { at + letter.len_utf8() };
                     (TextSpan::new(&text[..at]), TextSpan::new(&text[at..end]).underline(true), TextSpan::new(&text[end..]))
                 }),
         )
