@@ -2578,6 +2578,9 @@ mod tests {
         // File > Copy link to this title gives the same address.
         crate::tests::menu_line(&mut h, crate::menu::FILE_MENU, "Copy link to this title");
         assert_eq!(h.take_clipboard().as_deref(), Some(link.as_str()));
+        // File > Recent keeps it with the disk.
+        let path = h.ui.state.disk.as_ref().unwrap().path.clone();
+        assert_eq!(h.ui.state.recent_media.link(&path).as_deref(), Some(link.as_str()));
     }
 
     #[test]

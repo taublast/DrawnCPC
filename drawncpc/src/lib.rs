@@ -327,6 +327,8 @@ impl App {
             });
         }
         app.insert_disk();
+        // A disk From Internet put in last time keeps its link.
+        app.media_link = app.disk.as_ref().and_then(|d| app.recent_media.link(&d.path));
         // File > Recent's first entry: the disk in drive A, from before Recent was kept.
         if app.recent_media.items.is_empty()
             && let Some(disk) = &app.disk
@@ -1073,6 +1075,7 @@ fn remember(app: &mut App, media: &Disk) {
     let path = &media.path;
     let name = app.next_name.take().unwrap_or_else(|| path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     app.media_link = app.next_link.take();
+    app.recent_media.set_link(path, app.media_link.clone());
     app.recent_media.add(path, &name);
     app.recent_media.keep(path, &media.image);
 }
@@ -1088,6 +1091,7 @@ fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
     };
     // It keeps its name on the list.
     app.next_name = app.recent_media.items.iter().find(|(p, _)| *p == path).map(|(_, n)| n.clone());
+    app.next_link = app.recent_media.link(&path);
     let tape = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("cdt") || x.eq_ignore_ascii_case("tzx"));
     if tape {
         insert_in_deck(app, cx, Disk { image, path });
@@ -1102,6 +1106,8 @@ fn open_recent(app: &mut App, cx: &mut Cx, path: PathBuf) {
 #[derive(Default)]
 pub struct RecentMedia {
     pub items: Vec<(PathBuf, String)>,
+    /// The address that starts each one taken from From Internet ("path<TAB>name<TAB>link").
+    links: Vec<(PathBuf, String)>,
     file: Option<PathBuf>,
     /// The images of the ones put in this session, for where their file cannot be read again.
     images: Vec<(PathBuf, Vec<u8>)>,
@@ -1113,12 +1119,30 @@ const RECENT_MEDIA_MAX: usize = 5;
 
 impl RecentMedia {
     fn load(file: Option<PathBuf>, store: Option<PathBuf>) -> Self {
-        let items = file
-            .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .map(|text| text.lines().filter_map(|l| l.split_once('\t')).map(|(p, n)| (PathBuf::from(p), n.to_owned())).take(RECENT_MEDIA_MAX).collect())
-            .unwrap_or_default();
-        RecentMedia { items, file, images: Vec::new(), store }
+        let text = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+        let (mut items, mut links) = (Vec::new(), Vec::new());
+        for line in text.lines().take(RECENT_MEDIA_MAX) {
+            let mut parts = line.split('\t');
+            let (Some(path), Some(name)) = (parts.next(), parts.next()) else { continue };
+            items.push((PathBuf::from(path), name.to_owned()));
+            if let Some(link) = parts.next().filter(|l| !l.is_empty()) {
+                links.push((PathBuf::from(path), link.to_owned()));
+            }
+        }
+        RecentMedia { items, links, file, images: Vec::new(), store }
+    }
+
+    /// The address that starts `path`, when it came from From Internet.
+    pub fn link(&self, path: &std::path::Path) -> Option<String> {
+        self.links.iter().find(|(p, _)| p == path).map(|(_, l)| l.clone())
+    }
+
+    /// Kept with `path` at its next `add`.
+    fn set_link(&mut self, path: &std::path::Path, link: Option<String>) {
+        self.links.retain(|(p, _)| p != path);
+        if let Some(link) = link {
+            self.links.push((path.to_owned(), link));
+        }
     }
 
     /// The file `path`'s image is kept in, in the store.
@@ -1162,7 +1186,7 @@ impl RecentMedia {
         if let Some(folder) = file.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let text: String = self.items.iter().map(|(p, n)| format!("{}\t{n}\n", p.display())).collect();
+        let text: String = self.items.iter().map(|(p, n)| format!("{}\t{n}\t{}\n", p.display(), self.link(p).unwrap_or_default())).collect();
         let _ = std::fs::write(file, text);
         // The images of ones off the list go.
         if let Some(store) = &self.store

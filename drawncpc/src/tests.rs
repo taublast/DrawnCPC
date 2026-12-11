@@ -558,12 +558,16 @@ fn file_recent_keeps_the_last_five_disks_and_tapes_newest_first() {
         recent.add(std::path::Path::new(&format!("d{i}.dsk")), &format!("Disk {i}"));
     }
     // Put in again: back on top, once.
+    // One from From Internet keeps the link that starts it.
+    recent.set_link(std::path::Path::new("d3.dsk"), Some("https://cpc.drawnui.net/#/x".into()));
     recent.add(std::path::Path::new("d3.dsk"), "Disk 3");
     let names: Vec<&str> = recent.items.iter().map(|(_, n)| n.as_str()).collect();
     assert_eq!(names, ["Disk 3", "Disk 6", "Disk 5", "Disk 4", "Disk 2"]);
     // Kept across runs.
     let again = crate::RecentMedia::load(Some(file), None);
     assert_eq!(again.items, recent.items);
+    assert_eq!(again.link(std::path::Path::new("d3.dsk")).as_deref(), Some("https://cpc.drawnui.net/#/x"));
+    assert_eq!(again.link(std::path::Path::new("d6.dsk")), None, "a local disk has no link");
     let _ = std::fs::remove_dir_all(folder);
 }
 
