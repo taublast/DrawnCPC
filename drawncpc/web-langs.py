@@ -43,6 +43,7 @@ L = {
       <h3>Existe-t-il une version pour ordinateur ?</h3>
       <p>Oui : le même émulateur tourne en application pour Windows et macOS, à télécharger depuis <a href="https://github.com/taublast/DrawnCPC">sa page GitHub</a>.</p>
       <p>Interface dessinée avec DrawnUI for Rust. Amstrad autorise la distribution des ROM du CPC avec les émulateurs.</p>
+      <p>Tous les titres Amstrad CPC de A à Z : <a href="/links/">le catalogue complet</a> (en anglais).</p>
       <h2>Catalogue et droits</h2>
       <p>DrawnCPC n'héberge aucune image de disquette ni de cassette. Son catalogue montre les titres, descriptions et images tels que les publient Internet Archive, CPC-Power, Genesis8bit et pouet.net, avec des liens vers eux. Play charge chaque disquette directement depuis sa source dans votre navigateur. Les noms et marques appartiennent à leurs propriétaires. Vous détenez les droits d'un titre et voulez qu'il quitte le catalogue ? Écrivez à <a href="mailto:support@drawnui.net">support@drawnui.net</a> et nous le retirons.</p>
       <h2>Besoin d'une app ?</h2>
@@ -83,6 +84,7 @@ L = {
       <h3>¿Hay versión de escritorio?</h3>
       <p>Sí: el mismo emulador funciona como aplicación para Windows y macOS, desde <a href="https://github.com/taublast/DrawnCPC">su página de GitHub</a>.</p>
       <p>Interfaz dibujada con DrawnUI for Rust. Amstrad permite distribuir las ROM del CPC con los emuladores.</p>
+      <p>Todos los títulos de Amstrad CPC de la A a la Z: <a href="/links/">el catálogo completo</a> (en inglés).</p>
       <h2>Catálogo y derechos</h2>
       <p>DrawnCPC no aloja imágenes de discos ni de cintas. Su catálogo muestra títulos, descripciones e imágenes tal como los publican Internet Archive, CPC-Power, Genesis8bit y pouet.net, con enlaces a ellos. Play carga cada disco directamente desde su origen en tu navegador. Los nombres y las marcas pertenecen a sus dueños. ¿Tienes los derechos de un título y quieres que salga del catálogo? Escribe a <a href="mailto:support@drawnui.net">support@drawnui.net</a> y lo quitamos.</p>
       <h2>¿Necesitas una app?</h2>
@@ -123,6 +125,7 @@ L = {
       <h3>Gibt es eine Desktop-Version?</h3>
       <p>Ja: Derselbe Emulator läuft als App für Windows und macOS, zum Download auf <a href="https://github.com/taublast/DrawnCPC">seiner GitHub-Seite</a>.</p>
       <p>Oberfläche gezeichnet mit DrawnUI for Rust. Amstrad erlaubt, die CPC-ROMs mit Emulatoren weiterzugeben.</p>
+      <p>Alle Amstrad-CPC-Titel von A bis Z: <a href="/links/">der ganze Katalog</a> (auf Englisch).</p>
       <h2>Katalog und Rechte</h2>
       <p>DrawnCPC hostet keine Disketten- oder Kassettenabbilder. Der Katalog zeigt Titel, Beschreibungen und Bilder so, wie Internet Archive, CPC-Power, Genesis8bit und pouet.net sie veröffentlichen, mit Links dorthin. Play lädt jede Diskette direkt von ihrer Quelle in deinen Browser. Namen und Marken gehören ihren Inhabern. Du hast die Rechte an einem Titel und willst ihn aus dem Katalog haben? Schreib an <a href="mailto:support@drawnui.net">support@drawnui.net</a>, und wir entfernen ihn.</p>
       <h2>Brauchst du eine App?</h2>

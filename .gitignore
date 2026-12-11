@@ -22,3 +22,6 @@ CLAUDE.md
 /drawncpc-egui/tests/snapshots/*.old.png
 /drawncpc-egui/tests/snapshots/*.new.png
 /drawncpc-egui/tests/snapshots/*.diff.png
+
+# The site's /links catalog: built by the links tool (drawncpc/src/links.rs), not kept in git
+drawncpc/web/links/

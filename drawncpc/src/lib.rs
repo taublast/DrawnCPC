@@ -11,6 +11,8 @@ mod hexedit;
 mod i18n;
 mod joystick;
 mod keys;
+#[cfg(all(feature = "links", not(target_os = "emscripten")))]
+pub mod links;
 mod menu;
 mod music;
 mod screen;

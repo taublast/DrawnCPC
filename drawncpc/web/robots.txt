@@ -2,3 +2,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://cpc.drawnui.net/sitemap.xml
+Sitemap: https://cpc.drawnui.net/links/sitemap.xml

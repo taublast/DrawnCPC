@@ -11,6 +11,15 @@ autobins = false
 name = "DrawnCPC"
 path = "src/main.rs"
 
+# The site's /links catalog builder (desktop): `cargo run --release --features links --bin links -- <cache> web`.
+[[bin]]
+name = "links"
+path = "src/links_main.rs"
+required-features = ["links"]
+
+[features]
+links = []
+
 [dependencies]
 drawncpc-core = { path = "../drawncpc-core" }
 # The engine; Skia comes with it (drawnui-skia-safe). The http feature: web downloads and pictures.

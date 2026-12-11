@@ -9,6 +9,7 @@
 - Tools: debugger, hex editor, disassembler, BASIC listing.
 - Phones and tablets: CPC 6128 keyboard on screen.
 - Desktop app for Windows and macOS: https://github.com/taublast/DrawnCPC
+- Every title A to Z, with descriptions, source links and a Play link that starts it in the browser: https://cpc.drawnui.net/links/
 - Pages in other languages: https://cpc.drawnui.net/fr/ (French), https://cpc.drawnui.net/es/ (Spanish), https://cpc.drawnui.net/de/ (German).
 - Interface drawn with DrawnUI for Rust: https://drawnui.net/articles/rust/
 - Rights: DrawnCPC hosts no disk or tape images; the catalog links to its sources and Play loads each disk from there. Removal requests: support@drawnui.net

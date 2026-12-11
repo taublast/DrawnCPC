@@ -1581,7 +1581,7 @@ fn shown_link(app: &App) -> Option<String> {
 /// The address that opens title `id` of a `kind` source on the site and starts it:
 /// `#/play?archive=<id>`, short enough to stay one clickable line. The id's other characters
 /// are encoded twice: the hash's path is decoded once before its query is.
-fn play_link(kind: Kind, id: &str) -> String {
+pub(crate) fn play_link(kind: Kind, id: &str) -> String {
     let mut link = format!("https://cpc.drawnui.net/#/play?{}=", kind_slug(kind));
     for b in id.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
