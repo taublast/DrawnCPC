@@ -237,19 +237,19 @@ fn tosec(name: &str) -> (String, Option<u32>, String) {
     (title, year, author)
 }
 
+/// An item's description as text: MobyGames' Description paragraph when the item carries it,
+/// not the facts before it.
+pub fn archive_description(html: &str) -> String {
+    let text = html.split("<b>Description</b>").nth(1).unwrap_or(html);
+    let text = text.split("From Mobygames").next().unwrap_or(text);
+    html_text(text)
+}
+
 /// An item's metadata: its description, its emulator screenshot, its disk.
 pub fn archive_details(id: &str, json: &[u8]) -> Option<(String, Option<String>, Option<String>)> {
     let value: serde_json::Value = serde_json::from_slice(json).ok()?;
     // MobyGames' text when the item carries it: its Description paragraph, not the facts before.
-    let description = value
-        .pointer("/metadata/description")
-        .and_then(|d| d.as_str())
-        .map(|d| {
-            let text = d.split("<b>Description</b>").nth(1).unwrap_or(d);
-            let text = text.split("From Mobygames").next().unwrap_or(text);
-            html_text(text)
-        })
-        .unwrap_or_default();
+    let description = value.pointer("/metadata/description").and_then(|d| d.as_str()).map(archive_description).unwrap_or_default();
     let files: Vec<&str> = value.get("files")?.as_array()?.iter().filter_map(|f| f.get("name")?.as_str()).collect();
     let url = |name: &str| format!("{ARCHIVE_FILES}/{id}/{}", percent(name));
     let screenshot = files.iter().find(|n| n.to_lowercase().ends_with("_screenshot.png")).map(|n| url(n));

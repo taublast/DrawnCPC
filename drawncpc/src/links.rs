@@ -14,8 +14,6 @@ use crate::software::{Entry, Kind};
 const PAGE_SIZE: usize = 200;
 /// A description longer than this is cut at a word.
 const DESCRIPTION_CHARS: usize = 420;
-/// Internet Archive metadata requests at once.
-const ARCHIVE_READERS: usize = 6;
 const SITE: &str = "https://cpc.drawnui.net";
 
 pub fn run() {
@@ -25,7 +23,7 @@ pub fn run() {
         std::process::exit(2);
     };
     let cache = PathBuf::from(cache);
-    let _ = std::fs::create_dir_all(cache.join("archive"));
+    let _ = std::fs::create_dir_all(&cache);
     let mut titles: Vec<(Kind, Entry)> = Vec::new();
     titles.extend(archive(&cache).into_iter().map(|e| (Kind::Archive, e)));
     titles.extend(cpc_power(&cache).into_iter().map(|e| (Kind::CpcPower, e)));
@@ -53,44 +51,43 @@ fn cached(cache: &Path, name: &str, url: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The Internet Archive's library with each item's description (its metadata, read once).
+/// The Internet Archive's library with each item's description: its search answers with them,
+/// a thousand titles a request.
 fn archive(cache: &Path) -> Vec<Entry> {
     let mut entries = Vec::new();
     for page in 1.. {
-        let Some(json) = cached(cache, &format!("archive-{page}.json"), &remote::archive_search_url(page)) else { break };
-        let Some((total, list)) = remote::archive_list(&json) else { break };
-        let done = list.is_empty() || page * remote::ARCHIVE_PAGE >= total;
-        entries.extend(list);
+        let url = remote::archive_search_url(page).replace("&fl%5B%5D=title", "&fl%5B%5D=title&fl%5B%5D=description");
+        let Some(json) = cached(cache, &format!("archive-{page}.json"), &url) else { break };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&json) else { break };
+        let total = value.pointer("/response/numFound").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
+        let docs = value.pointer("/response/docs").and_then(|d| d.as_array()).cloned().unwrap_or_default();
+        let done = docs.is_empty() || page * remote::ARCHIVE_PAGE >= total;
+        for doc in docs {
+            let Some(id) = doc.get("identifier").and_then(|i| i.as_str()) else { continue };
+            let title = doc.get("title").and_then(|t| t.as_str()).unwrap_or(id).trim();
+            let mut entry = remote::archive_entry(id.to_owned(), title);
+            // One string, or a list of them.
+            let description = match doc.get("description") {
+                Some(serde_json::Value::String(d)) => d.clone(),
+                Some(serde_json::Value::Array(list)) => list.iter().filter_map(|d| d.as_str()).collect::<Vec<_>>().join("\n"),
+                _ => String::new(),
+            };
+            entry.description = archive_text(&description);
+            entries.push(entry);
+        }
         if done {
             break;
         }
     }
-    // A few readers at once: the metadata API answers each item in seconds.
-    let total = entries.len();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let slots: Vec<std::sync::Mutex<&mut Entry>> = entries.iter_mut().map(std::sync::Mutex::new).collect();
-    std::thread::scope(|scope| {
-        for _ in 0..ARCHIVE_READERS {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(slot) = slots.get(i) else { break };
-                    if i % 200 == 0 {
-                        eprintln!("archive details {i}/{total}");
-                    }
-                    let mut entry = slot.lock().unwrap();
-                    let name = format!("archive/{}.json", entry.id.replace(['/', '\\', ':'], "_"));
-                    if let Some(json) = cached(cache, &name, &remote::archive_metadata_url(&entry.id))
-                        && let Some((description, _, _)) = remote::archive_details(&entry.id, &json)
-                    {
-                        entry.description = description;
-                    }
-                }
-            });
-        }
-    });
-    drop(slots);
     entries
+}
+
+/// The search gives descriptions as plain text: MobyGames' facts, then "Description" and the
+/// text the app shows. Only that text is kept.
+fn archive_text(text: &str) -> String {
+    let text = remote::archive_description(text);
+    let text = text.split_once(" Description ").map_or(text.as_str(), |(_, after)| after);
+    text.split("From Mobygames").next().unwrap_or(text).trim().to_owned()
 }
 
 fn cpc_power(cache: &Path) -> Vec<Entry> {
@@ -168,7 +165,7 @@ header{padding-top:24px}a{color:#6ea8fe}a:hover{color:#9cc3ff}\
 .open{background:#3dc46a;color:#0d1a12;font-weight:600;padding:8px 16px;border-radius:8px;text-decoration:none}.open:hover{background:#5bd884;color:#0d1a12}\
 h1{font-size:28px;margin:24px 0 8px}.lead{color:#9aa1b5;margin:0 0 16px}\
 nav.letters{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}nav.letters a{display:inline-block;min-width:34px;text-align:center;padding:6px 8px;border-radius:6px;background:#272c3a;text-decoration:none;color:#e7eaf3}\
-nav.letters a:hover{background:#343b4f}nav.letters a[aria-current]{background:#6ea8fe;color:#0d1426}\
+nav.letters a:hover{background:#343b4f}nav.letters small{display:block;font-size:12px;color:#9aa1b5}nav.letters a[aria-current]{background:#6ea8fe;color:#0d1426}\
 article{background:#272c3a;border:1px solid #343b4f;border-radius:10px;padding:14px 16px;margin:12px 0}\
 article h2{font-size:18px;margin:0 0 4px}.meta{color:#9aa1b5;font-size:14px;margin:0 0 8px}article p{margin:0 0 8px}\
 .links a{margin-right:16px}.play{font-weight:600}\
@@ -177,10 +174,25 @@ footer{color:#9aa1b5;font-size:14px;padding:24px 20px 40px}";
 
 const RIGHTS: &str = "DrawnCPC hosts no disk or tape images. This catalog shows titles, descriptions and pictures as Internet Archive, CPC-Power, Genesis8bit and pouet.net publish them, with links to them. Play loads each disk straight from its source into your browser. Names and trademarks belong to their owners. Own the rights to a title and want it gone from the catalog? Write to <a href=\"mailto:support@drawnui.net\">support@drawnui.net</a> and we remove it.";
 
+/// 26232 as "26,232".
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The letters; the index shows how many titles each holds.
 fn letters_nav(current: Option<char>, counts: &[(char, usize)]) -> String {
     let mut nav = String::from("<nav class=\"letters\" aria-label=\"Titles by first letter\">");
-    for (l, _) in counts.iter().filter(|(_, n)| *n > 0) {
+    for (l, n) in counts.iter().filter(|(_, n)| *n > 0) {
         let name = if *l == '0' { "0-9".to_string() } else { l.to_string() };
+        let name = if current.is_none() { format!("{name}<small>{}</small>", thousands(*n)) } else { name };
         let current = if current == Some(*l) { " aria-current=\"page\"" } else { "" };
         let _ = write!(nav, "<a href=\"{}\"{current}>{name}</a>", page_path(*l, 1));
     }
@@ -210,7 +222,7 @@ fn write_pages(titles: &mut [(Kind, Entry)], out: &Path) -> usize {
     let _ = write!(
         body,
         "<p class=\"lead\">{} Amstrad CPC titles from Internet Archive, CPC-Power, Genesis8bit and pouet.net. Pick a letter, then press Play: the title opens in DrawnCPC, the Amstrad CPC 6128 emulator in your browser, and starts.</p>\n",
-        titles.len()
+        thousands(titles.len())
     );
     body.push_str(&letters_nav(None, &counts));
     write(out, "index.html", &page("Amstrad CPC games, demos and apps A to Z | DrawnCPC", "Every Amstrad CPC game, demo and app from Internet Archive, CPC-Power, Genesis8bit and pouet.net, A to Z. Press Play and it runs in your browser.", "/links/", &body));
@@ -223,7 +235,7 @@ fn write_pages(titles: &mut [(Kind, Entry)], out: &Path) -> usize {
             let chunk = &of_letter[(n - 1) * PAGE_SIZE..(n * PAGE_SIZE).min(*count)];
             let path = page_path(*l, n);
             let part = if pages > 1 { format!(", page {n} of {pages}") } else { String::new() };
-            let mut body = format!("<h1>Amstrad CPC titles: {shown}{part}</h1>\n<p class=\"lead\">{count} games, demos and apps starting with {shown}. Press Play to start one in DrawnCPC, right in your browser.</p>\n");
+            let mut body = format!("<h1>Amstrad CPC titles: {shown}{part}</h1>\n<p class=\"lead\">{} games, demos and apps starting with {shown}. Press Play to start one in DrawnCPC, right in your browser.</p>\n", thousands(*count));
             body.push_str(&letters_nav(Some(*l), &counts));
             for (kind, e) in chunk {
                 let mut meta: Vec<String> = Vec::new();
@@ -242,9 +254,11 @@ fn write_pages(titles: &mut [(Kind, Entry)], out: &Path) -> usize {
                 if !description.is_empty() {
                     let _ = write!(body, "<p>{}</p>", escape(&description));
                 }
+                // CPC-Power titles open on their page, where the visitor picks a disk or a tape.
+                let action = if *kind == Kind::CpcPower { "Open in DrawnCPC" } else { "Play in the browser" };
                 let _ = write!(
                     body,
-                    "<p class=\"links\"><a class=\"play\" href=\"{}\">Play in the browser</a><a href=\"{}\" rel=\"nofollow noopener\">On {}</a></p></article>\n",
+                    "<p class=\"links\"><a class=\"play\" href=\"{}\">{action}</a><a href=\"{}\" rel=\"nofollow noopener\">On {}</a></p></article>\n",
                     escape(&crate::software::play_link(*kind, &e.id)),
                     escape(&e.page),
                     source_name(*kind)
@@ -285,5 +299,7 @@ fn titles_file_by_letter_and_long_descriptions_cut_at_a_word() {
     let cut = short(&long);
     assert!(cut.ends_with("word…") && cut.chars().count() <= DESCRIPTION_CHARS + 1, "{cut}");
     assert_eq!(page_path('A', 1), "/links/a/");
+    assert_eq!(archive_text("Bomb Jack II (1987)(Elite) Released 1987 Genre Action Description Bomb Jack collects gold. From Mobygames.com"), "Bomb Jack collects gold.");
     assert_eq!(page_path('0', 2), "/links/0-9/2/");
+    assert_eq!((thousands(7), thousands(1919), thousands(26232)), ("7".into(), "1,919".into(), "26,232".into()));
 }
