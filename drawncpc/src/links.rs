@@ -166,7 +166,9 @@ header{padding-top:24px}a{color:#6ea8fe}a:hover{color:#9cc3ff}\
 h1{font-size:28px;margin:24px 0 8px}.lead{color:#9aa1b5;margin:0 0 16px}\
 nav.letters{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}nav.letters a{display:inline-block;min-width:34px;text-align:center;padding:6px 8px;border-radius:6px;background:#272c3a;text-decoration:none;color:#e7eaf3}\
 nav.letters a:hover{background:#343b4f}nav.letters small{display:block;font-size:12px;color:#9aa1b5}nav.letters a[aria-current]{background:#6ea8fe;color:#0d1426}\
-article{background:#272c3a;border:1px solid #343b4f;border-radius:10px;padding:14px 16px;margin:12px 0}\
+article{display:flex;gap:16px;align-items:flex-start;background:#272c3a;border:1px solid #343b4f;border-radius:10px;padding:14px 16px;margin:12px 0}\
+article img{flex:none;width:128px;height:96px;object-fit:cover;border-radius:6px;background:#121218}article>div{min-width:0}\
+@media(max-width:520px){article{flex-direction:column}article img{width:100%;height:auto;aspect-ratio:4/3}}\
 article h2{font-size:18px;margin:0 0 4px}.meta{color:#9aa1b5;font-size:14px;margin:0 0 8px}article p{margin:0 0 8px}\
 .links a{margin-right:16px}.play{font-weight:600}\
 nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0}nav.pages a{padding:4px 10px;border-radius:6px;background:#272c3a;text-decoration:none}nav.pages a[aria-current]{background:#6ea8fe;color:#0d1426}\
@@ -249,7 +251,11 @@ fn write_pages(titles: &mut [(Kind, Entry)], out: &Path) -> usize {
                     meta.push(escape(&e.kind));
                 }
                 meta.push(source_name(*kind).to_string());
-                let _ = write!(body, "<article><h2>{}</h2><p class=\"meta\">{}</p>", escape(&e.title), meta.join(" · "));
+                // Covers of Internet Archive and pouet.net titles, loaded when scrolled to; CPC-Power's stay on its site.
+                let cover = (*kind != Kind::CpcPower && !e.screenshot.is_empty())
+                    .then(|| format!("<img src=\"{}\" alt=\"{}\" width=\"128\" height=\"96\" loading=\"lazy\" decoding=\"async\">", escape(&e.screenshot), escape(&e.title)))
+                    .unwrap_or_default();
+                let _ = write!(body, "<article>{cover}<div><h2>{}</h2><p class=\"meta\">{}</p>", escape(&e.title), meta.join(" · "));
                 let description = short(&e.description);
                 if !description.is_empty() {
                     let _ = write!(body, "<p>{}</p>", escape(&description));
@@ -258,7 +264,7 @@ fn write_pages(titles: &mut [(Kind, Entry)], out: &Path) -> usize {
                 let action = if *kind == Kind::CpcPower { "Open in DrawnCPC" } else { "Play in the browser" };
                 let _ = write!(
                     body,
-                    "<p class=\"links\"><a class=\"play\" href=\"{}\">{action}</a><a href=\"{}\" rel=\"nofollow noopener\">On {}</a></p></article>\n",
+                    "<p class=\"links\"><a class=\"play\" href=\"{}\">{action}</a><a href=\"{}\" rel=\"nofollow noopener\">On {}</a></p></div></article>\n",
                     escape(&crate::software::play_link(*kind, &e.id)),
                     escape(&e.page),
                     source_name(*kind)
