@@ -1370,3 +1370,22 @@ fn commands_curved_screen_bends_the_picture_and_rounds_its_corners() {
     let bent = yellow(&mut h);
     assert!(bent > text / 2, "the CPC's text still shows: {text} -> {bent}");
 }
+
+#[test]
+fn hire_me_asks_once_a_few_minutes_into_the_first_program() {
+    let dir = std::env::temp_dir().join(format!("drawncpc-hire-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("hire-me.txt");
+    let mut h = host(1280, 800);
+    h.ui.state.hire = crate::Hire::load(Some(file.clone()));
+    run_ms(&mut h, 200.0);
+    assert!(!h.ui.state.hire.note, "never at the start");
+    crate::start_tape(&mut h.ui.state);
+    h.ui.state.hire.running_us = Some(crate::HIRE_NOTE_AFTER_US - 100_000.0);
+    run_ms(&mut h, 400.0);
+    assert!(h.ui.state.hire.note && file.exists(), "asks once the program ran its minutes, and notes it");
+    let mut next_start = crate::Hire::load(Some(file));
+    next_start.program_started();
+    assert!(next_start.running_us.is_none(), "never asks again");
+    let _ = std::fs::remove_dir_all(&dir);
+}

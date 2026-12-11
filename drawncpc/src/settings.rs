@@ -839,9 +839,13 @@ fn about_section() -> Build<SkiaLayout> {
             paragraph(tr("DrawnCPC hosts no disk or tape images. Its catalog shows titles, descriptions and pictures as Internet Archive, CPC-Power, Genesis8bit and pouet.net publish them, with links to them. Play loads each disk straight from its source. Names and trademarks belong to their owners.")),
             rights_contact(),
         ))),
-        SkiaRow::new()
-            .spacing(8)
-            .horizontal_options(LayoutOptions::Center)
-            .children(small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC"))),
+        card(SkiaStack::new().spacing(10).fill_x().children((
+            sub_heading("Made by Nick Kovalsky").margin(0).text_color(Color::new(ACCENT)),
+            paragraph(tr("Need an app like this? I build cross-platform apps for desktop, mobile and web.")),
+            SkiaRow::new().spacing(8).children((
+                small_button(tr("Hire Me"), tr("Hire Nick Kovalsky"), |_app: &mut App, cx| cx.open_url(crate::HIRE_URL)),
+                small_button("DrawnCPC on GitHub", "Opens DrawnCPC's source on GitHub in the browser", |_app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCPC")),
+            )),
+        ))),
     ))
 }

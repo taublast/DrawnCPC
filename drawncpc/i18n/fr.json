@@ -519,5 +519,10 @@
  "File > Copy link to this title gives a link that opens DrawnCPC in the browser and starts the title from the Internet you put in. Send it to a friend or put it on a web page. Your own disks have no link.": "Fichier > Copier le lien vers ce titre donne un lien qui ouvre DrawnCPC dans le navigateur et lance le titre d'Internet que vous avez mis. Envoyez-le à un ami ou mettez-le sur une page web. Vos propres disquettes n'ont pas de lien.",
  "Catalog and rights": "Catalogue et droits",
  "DrawnCPC hosts no disk or tape images. Its catalog shows titles, descriptions and pictures as Internet Archive, CPC-Power, Genesis8bit and pouet.net publish them, with links to them. Play loads each disk straight from its source. Names and trademarks belong to their owners.": "DrawnCPC n'héberge aucune image de disquette ni de cassette. Son catalogue montre les titres, descriptions et images tels que les publient Internet Archive, CPC-Power, Genesis8bit et pouet.net, avec des liens vers eux. Play charge chaque disquette directement depuis sa source. Les noms et marques appartiennent à leurs propriétaires.",
- "Own the rights to a title and want it gone from the catalog? Write to {email} and we remove it.": "Vous détenez les droits d'un titre et voulez qu'il quitte le catalogue ? Écrivez à {email} et nous le retirons."
+ "Own the rights to a title and want it gone from the catalog? Write to {email} and we remove it.": "Vous détenez les droits d'un titre et voulez qu'il quitte le catalogue ? Écrivez à {email} et nous le retirons.",
+ "Hire Me": "Engagez-moi",
+ "Hire Nick Kovalsky": "Engager Nick Kovalsky",
+ "Like DrawnCPC? Hire Me": "DrawnCPC vous plaît ? Engagez-moi",
+ "Need an app like this? I build cross-platform apps for desktop, mobile and web.": "Besoin d'une app comme celle-ci ? Je crée des apps multiplateformes pour ordinateur, mobile et web.",
+ "Close": "Fermer"
 }

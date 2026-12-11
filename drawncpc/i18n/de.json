@@ -519,5 +519,10 @@
  "File > Copy link to this title gives a link that opens DrawnCPC in the browser and starts the title from the Internet you put in. Send it to a friend or put it on a web page. Your own disks have no link.": "Datei > Link zu diesem Titel kopieren gibt einen Link, der DrawnCPC im Browser öffnet und den Titel aus dem Internet startet, den du eingelegt hast. Schick ihn einem Freund oder stell ihn auf eine Webseite. Eigene Disketten haben keinen Link.",
  "Catalog and rights": "Katalog und Rechte",
  "DrawnCPC hosts no disk or tape images. Its catalog shows titles, descriptions and pictures as Internet Archive, CPC-Power, Genesis8bit and pouet.net publish them, with links to them. Play loads each disk straight from its source. Names and trademarks belong to their owners.": "DrawnCPC hostet keine Disketten- oder Kassettenabbilder. Der Katalog zeigt Titel, Beschreibungen und Bilder so, wie Internet Archive, CPC-Power, Genesis8bit und pouet.net sie veröffentlichen, mit Links dorthin. Play lädt jede Diskette direkt von ihrer Quelle. Namen und Marken gehören ihren Inhabern.",
- "Own the rights to a title and want it gone from the catalog? Write to {email} and we remove it.": "Du hast die Rechte an einem Titel und willst ihn aus dem Katalog haben? Schreib an {email}, und wir entfernen ihn."
+ "Own the rights to a title and want it gone from the catalog? Write to {email} and we remove it.": "Du hast die Rechte an einem Titel und willst ihn aus dem Katalog haben? Schreib an {email}, und wir entfernen ihn.",
+ "Hire Me": "Engagiere mich",
+ "Hire Nick Kovalsky": "Nick Kovalsky engagieren",
+ "Like DrawnCPC? Hire Me": "Gefällt dir DrawnCPC? Engagiere mich",
+ "Need an app like this? I build cross-platform apps for desktop, mobile and web.": "Brauchst du so eine App? Ich baue plattformübergreifende Apps für Desktop, Mobilgeräte und Web.",
+ "Close": "Schließen"
 }
