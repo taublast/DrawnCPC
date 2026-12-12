@@ -215,7 +215,10 @@ pub struct Software {
     /// the data folder lives in its storage).
     favorites: std::collections::HashSet<String>,
     favorites_file: Option<PathBuf>,
-    favorite_button: Handle<SkiaButton>,
+    /// The title page's heart and its icon.
+    favorite_heart: (Handle<SkiaShape>, Handle<SkiaSvg>),
+    /// The cards' hearts: the card each one is on now (the grid recycles them).
+    hearts: std::cell::RefCell<std::collections::HashMap<ControlId, usize>>,
     letter_buttons: Vec<(Option<char>, Handle<SkiaButton>)>,
     letter_shown: Option<Option<char>>,
     limit: usize,
@@ -330,16 +333,63 @@ fn favorite_text(on: bool) -> &'static str {
     if on { tr("Remove from favorites") } else { tr("Add to favorites") }
 }
 
-/// The title shown goes in or out of the favorites, kept at once.
-fn toggle_favorite(app: &mut App, cx: &mut Cx) {
-    let Some((s, e)) = app.software.item else { return };
-    let Some(entry) = app.software.sources.get(s).and_then(|source| source.entries.get(e)) else { return };
-    let key = favorite_key(&app.software.sources[s], entry);
-    let on = !app.software.favorites.remove(&key);
-    if on {
-        app.software.favorites.insert(key);
+const HEART: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/></svg>";
+const HEART_OUTLINE: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/></svg>";
+const HEART_RED: u32 = 0xFFE8_4A5F;
+
+/// A heart that puts a title in the favorites or takes it out (`on`: it is in); `tapped` gets
+/// the heart's id.
+fn heart(on: bool, icon: &mut Handle<SkiaSvg>, tapped: impl Fn(&mut App, &mut Cx, ControlId) + 'static) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .width_request(34)
+        .height_request(34)
+        .corner_radius(17)
+        .background_color(Color::TRANSPARENT)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(favorite_text(on))
+        .accessibility_is_pressed(Some(on))
+        .tooltip(favorite_text(on))
+        .accessibility_hint(tr("Keeps this title in Favorites, or takes it out"))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(CARD_HOVER) } else { Color::TRANSPARENT }))
+        .on_tapped(move |me, app: &mut App, cx| tapped(app, cx, me.id()))
+        .children(
+            SkiaSvg::from_string(if on { HEART } else { HEART_OUTLINE })
+                .width_request(20)
+                .height_request(20)
+                .tint_color(Color::new(if on { HEART_RED } else { MUTED }))
+                .horizontal_options(LayoutOptions::Center)
+                .vertical_options(LayoutOptions::Center)
+                .accessibility_role(Aria::PRESENTATION)
+                .assign(icon),
+        )
+}
+
+/// A heart shows whether its title is in the favorites.
+fn show_heart(cx: &mut Cx, shape: Handle<SkiaShape>, icon: Handle<SkiaSvg>, on: bool) {
+    if let Some(mut s) = cx.get_mut(shape) {
+        s.set_accessibility_label(favorite_text(on));
+        s.set_accessibility_is_pressed(Some(on));
+        s.set_tooltip(favorite_text(on));
     }
-    // The grid shows the change when it shows again (the Favorites filter).
+    if let Some(mut i) = cx.get_mut(icon) {
+        i.set_svg_string(if on { HEART } else { HEART_OUTLINE });
+        i.set_tint_color(Color::new(if on { HEART_RED } else { MUTED }));
+    }
+}
+
+/// A title (all its versions, `group`) goes in or out of the favorites, kept at once: in, its
+/// first version; out, every version. Returns whether it is in now.
+fn toggle_favorite(app: &mut App, group: &[(usize, usize)]) -> bool {
+    let keys: Vec<String> = group.iter().filter_map(|&(s, e)| app.software.sources.get(s).and_then(|source| Some(favorite_key(source, source.entries.get(e)?)))).collect();
+    let on = !keys.iter().any(|k| app.software.favorites.contains(k));
+    if on {
+        app.software.favorites.extend(keys.into_iter().take(1));
+    } else {
+        for k in &keys {
+            app.software.favorites.remove(k);
+        }
+    }
+    // The grid shows its hearts again (and the Favorites filter its titles).
     app.software.generation += 1;
     if let Some(file) = &app.software.favorites_file {
         if let Some(folder) = file.parent() {
@@ -349,12 +399,7 @@ fn toggle_favorite(app: &mut App, cx: &mut Cx) {
         lines.sort();
         let _ = std::fs::write(file, lines.iter().map(|l| format!("{l}\n")).collect::<String>());
     }
-    // The button is out of the tree while its own handler runs: its text changes after.
-    cx.postpone_before_draw(move |app: &mut App, cx| {
-        if let Some(mut button) = cx.get_mut(app.software.favorite_button) {
-            button.set_text(favorite_text(on));
-        }
-    });
+    on
 }
 
 /// A stable hash of a text (FNV-1a), for file names.
@@ -902,7 +947,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 if let Some(mut label) = cx.get_mut(app.software.nothing) {
                     label.set_is_visible(empty);
                     label.set_text(if app.software.filter == Some(FAVORITES) && app.software.favorites.is_empty() {
-                        tr("No favorites yet: open a title and press Add to favorites.")
+                        tr("No favorites yet: press the heart on a title.")
                     } else {
                         tr("Nothing matches. Try another word, or another source.")
                     });
@@ -1120,6 +1165,8 @@ struct CardHandles {
     meta: Handle<SkiaLabel>,
     cover: Handle<SkiaShape>,
     cover_title: Handle<SkiaLabel>,
+    heart: Handle<SkiaShape>,
+    heart_icon: Handle<SkiaSvg>,
 }
 
 /// The CPC's own screen colors at power on: yellow on blue.
@@ -1196,8 +1243,20 @@ fn card_template() -> (Build<SkiaShape>, CardHandles) {
                 badge(&mut h.kind, &mut h.kind_chip).horizontal_options(LayoutOptions::Start).vertical_options(LayoutOptions::Start).margin(8),
                 badge(&mut h.count, &mut h.count_chip).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Start).margin(8),
             )),
-            SkiaLabel::new("").font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((4, 2, 4, 0)).accessibility_role(Aria::PRESENTATION).assign(&mut h.title),
-            SkiaLabel::new("").font_size(12).text_color(Color::new(MUTED)).max_lines(1).margin((4, 0, 4, 4)).accessibility_role(Aria::PRESENTATION).assign(&mut h.meta),
+            // Title and year, with the heart at their right.
+            SkiaLayer::new().fill_x().children((
+                SkiaStack::new().spacing(6).fill_x().margin((0, 0, 38, 0)).children((
+                    SkiaLabel::new("").font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((4, 2, 4, 0)).accessibility_role(Aria::PRESENTATION).assign(&mut h.title),
+                    SkiaLabel::new("").font_size(12).text_color(Color::new(MUTED)).max_lines(1).margin((4, 0, 4, 4)).accessibility_role(Aria::PRESENTATION).assign(&mut h.meta),
+                )),
+                heart(false, &mut h.heart_icon, |app, _cx, id| {
+                    let Some(group) = app.software.hearts.borrow().get(&id).and_then(|&i| app.software.groups.get(i)).cloned() else { return };
+                    toggle_favorite(app, &group);
+                })
+                .horizontal_options(LayoutOptions::End)
+                .vertical_options(LayoutOptions::Center)
+                .assign(&mut h.heart),
+            )),
         )))
         .assign(&mut h.card);
     (card, h)
@@ -1252,6 +1311,8 @@ fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
             l.set_text(entry.title.to_uppercase());
         }
     }
+    app.software.hearts.borrow_mut().insert(h.heart.into(), index);
+    show_heart(cx, h.heart, h.heart_icon, group.iter().any(|&(s, e)| is_favorite(app, s, e)));
     text(cx, h.kind, tr_any(&entry.kind).to_owned());
     text(cx, h.count, format!("×{count}"));
     for (chip, on) in [(h.kind_chip, !entry.kind.is_empty()), (h.count_chip, count > 1)] {
@@ -1511,11 +1572,32 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
     app.software.picked.clear();
     // Title, then the buttons at once (they stay put), then what arrives later below them: the
     // status, CPC-Power's disks, the description.
+    let mut heart_icon = Handle::default();
+    let favorite = app.software.item.is_some_and(|(s, e)| is_favorite(app, s, e));
     let mut details: Vec<Detached> = vec![
-        tools::page_text(entry.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).into(),
+        // The title, with its heart at the right.
+        SkiaLayer::new()
+            .fill_x()
+            .children((
+                tools::page_text(entry.title.clone()).font_size(22).text_color(Color::new(TEXT)).accessibility_role(Aria::HEADING).margin((0, 0, 44, 0)),
+                heart(favorite, &mut heart_icon, |app, cx, _id| {
+                    let Some(item) = app.software.item else { return };
+                    let on = toggle_favorite(app, &[item]);
+                    // The heart is out of the tree while its own handler runs: it changes after.
+                    cx.postpone_before_draw(move |app: &mut App, cx| {
+                        let (shape, icon) = app.software.favorite_heart;
+                        show_heart(cx, shape, icon, on);
+                    });
+                })
+                .horizontal_options(LayoutOptions::End)
+                .vertical_options(LayoutOptions::Center)
+                .assign(&mut app.software.favorite_heart.0),
+            ))
+            .into(),
         tools::page_text(meta(&entry)).font_size(14).text_color(Color::new(MUTED)).into(),
         chip(tr_any(&entry.kind)).horizontal_options(LayoutOptions::Start).into(),
     ];
+    app.software.favorite_heart.1 = heart_icon;
     let mut buttons: Vec<Detached> = Vec::new();
     app.software.download_buttons.clear();
     app.software.downloads_shown_busy = None;
@@ -1537,12 +1619,6 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
         app.software.download_buttons.extend([play_handle, insert_handle]);
         buttons.push(button(tr("Save as…"), tr("Downloads the title's file in the browser, as it is published"), |app: &mut App, cx| save_title(app, cx)).into());
     }
-    let favorite = app.software.item.is_some_and(|(s, e)| is_favorite(app, s, e));
-    buttons.push(
-        button(favorite_text(favorite), tr("Keeps this title in Favorites, or takes it out"), toggle_favorite)
-            .assign(&mut app.software.favorite_button)
-            .into(),
-    );
     if !page_url.is_empty() {
         let text = if source.url.is_none() && source.kind == Kind::Index { tr("Author's page") } else { tr("Its page") };
         buttons.push(button(text, tr("Opens the title's page in the browser"), move |_app: &mut App, cx| cx.open_url(page_url.clone())).into());
@@ -2842,7 +2918,19 @@ mod tests {
         h.ui.asset(FIRST_LOAD, archive_page(&THREE));
         run_ms(&mut h, 200.0);
         assert_eq!(items(&h), 3);
+        // A card's heart: in the favorites and out again, without leaving the list.
+        // (The grid binds its cards again after a change: the first card's heart is looked up each time.)
+        let heart = |h: &drawnui::testing::Headless<App>| *h.ui.state.software.hearts.borrow().iter().find(|(_, i)| **i == 0).unwrap().0;
+        let first = heart(&h);
+        click(&mut h, first);
+        run_ms(&mut h, 100.0);
+        assert_eq!((h.ui.state.software.page, h.ui.state.software.favorites.len()), (Some(Page::List), 1), "the heart opened the title or kept nothing");
         shot(&mut h, "software_list");
+        run_ms(&mut h, 600.0);
+        let first = heart(&h);
+        click(&mut h, first);
+        run_ms(&mut h, 100.0);
+        assert!(h.ui.state.software.favorites.is_empty(), "the heart did not take it out");
         h.ui.state.software.query = "boulder".into();
         run_ms(&mut h, 100.0);
         assert_eq!(items(&h), 1, "the search finds Boulder Dash III only");
@@ -2854,11 +2942,11 @@ mod tests {
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         shot(&mut h, "software_item");
         // Add to favorites: kept, and the button says so.
-        let favorite = h.ui.state.software.favorite_button;
+        let favorite = h.ui.state.software.favorite_heart.0;
         click(&mut h, favorite);
         run_ms(&mut h, 100.0);
         assert_eq!(h.ui.state.software.favorites.len(), 1, "the title did not go in the favorites");
-        assert_eq!(h.ui.tree.find::<SkiaButton>(h.ui.state.software.favorite_button).unwrap().p.text, "Remove from favorites");
+        assert_eq!(h.ui.tree.find::<SkiaSvg>(h.ui.state.software.favorite_heart.1).unwrap().p.svg_string, HEART, "the heart shows it");
         // While a download runs, Play and Insert take no taps; after it, they do again.
         let takes = |h: &drawnui::testing::Headless<App>| h.ui.state.software.download_buttons.iter().map(|b| h.ui.tree.find::<SkiaButton>(*b).is_some_and(|b| b.p.responds_to_gestures)).collect::<Vec<_>>();
         assert_eq!(takes(&h), [true, true]);
