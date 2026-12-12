@@ -19,9 +19,14 @@ try {
     if (-not $glue.Contains('"DrawnCPC.wasm"')) { throw "the glue no longer names DrawnCPC.wasm" }
     $glue = $glue.Replace('"DrawnCPC.wasm"', "`"DrawnCPC.wasm?v=$(& $stamp DrawnCPC.wasm)`"")
     [IO.File]::WriteAllText("$PWD\dist\DrawnCPC.js", $glue)
+    # The build's name, in every page and in version.json: an open page compares the two to offer
+    # a reload when a newer build is deployed.
+    $build = & $stamp DrawnCPC.js
+    [IO.File]::WriteAllText("$PWD\dist\version.json", "{`"build`":`"$build`"}")
     # Every page: the root and the language pages (fr, es, de).
     foreach ($file in Get-ChildItem dist -Recurse -Filter index.html) {
     $page = (Get-Content $file.FullName -Raw).
+        Replace('__DRAWNCPC_BUILD__', $build).
         Replace('src="DrawnCPC.js"', "src=`"DrawnCPC.js?v=$(& $stamp DrawnCPC.js)`"").
         Replace('src="drawnui_host.js"', "src=`"drawnui_host.js?v=$(& $stamp drawnui_host.js)`"").
         Replace('favicon.ico"', "favicon.ico?v=$(& $stamp favicon.ico)`"").

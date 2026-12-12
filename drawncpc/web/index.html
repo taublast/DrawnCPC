@@ -106,6 +106,17 @@
       #loader .bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #6ea8fe; animation: slide 1.1s ease-in-out infinite; }
       @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
       @media (prefers-reduced-motion: reduce) { #loader .bar::after { animation: none; width: 100%; opacity: 0.5; } }
+      /* A new version is out: a card over the app, its buttons in the app's look. */
+      #update { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(10, 12, 18, 0.55); z-index: 2; font: 14px/1.45 system-ui, sans-serif; }
+      #update .card { width: min(360px, 88vw); padding: 20px 22px 18px; border-radius: 12px; background: #20242f; border: 1px solid #3b4256; color: #e7eaf3; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5); }
+      #update h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+      #update p { margin: 0 0 16px; color: #9aa1b5; }
+      #update .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+      #update button { font: inherit; height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent; color: #e7eaf3; background: #2b3042; cursor: pointer; }
+      #update button:hover { background: #363c52; }
+      #update button.go { background: #1e3a66; border-color: #6ea8fe; }
+      #update button.go:hover { background: #26497f; }
+      #update button:focus-visible { outline: 2px solid #6ea8fe; outline-offset: 2px; }
     </style>
   </head>
   <body>
@@ -168,6 +179,8 @@
           module.FS.syncfs(false, () => (busy = false));
         };
         module.addRunDependency("drawncpc-files");
+        // The update prompt saves the files before it reloads.
+        window.drawncpcSave = (done) => module.FS.syncfs(false, done);
         module.FS.syncfs(true, () => {
           module.removeRunDependency("drawncpc-files");
           setInterval(save, 2000);
@@ -185,6 +198,72 @@
           setTimeout(() => loader.remove(), 300);
         }));
       });
+
+      // Updates: when the page comes back to the front (at most every 5 minutes), the build
+      // deployed now is compared with this one; a newer one offers a reload that skips the cache.
+      const build = "__DRAWNCPC_BUILD__";
+      const words = {
+        en: ["New version of DrawnCPC", "Reload to use it now. The CPC starts again.", "Reload", "Later"],
+        fr: ["Nouvelle version de DrawnCPC", "Rechargez pour l'utiliser. Le CPC redémarre.", "Recharger", "Plus tard"],
+        es: ["Nueva versión de DrawnCPC", "Recarga para usarla ya. El CPC vuelve a empezar.", "Recargar", "Más tarde"],
+        de: ["Neue Version von DrawnCPC", "Lade neu, um sie gleich zu nutzen. Der CPC startet neu.", "Neu laden", "Später"],
+        it: ["Nuova versione di DrawnCPC", "Ricarica per usarla subito. Il CPC riparte.", "Ricarica", "Più tardi"],
+        pt: ["Nova versão do DrawnCPC", "Recarrega para a usares já. O CPC recomeça.", "Recarregar", "Mais tarde"],
+      };
+      let checked = 0;
+      const check = async () => {
+        if (document.hidden || document.getElementById("update") || Date.now() - checked < 300000) return;
+        checked = Date.now();
+        try {
+          const r = await fetch("version.json", { cache: "no-store" });
+          const latest = (await r.json()).build;
+          if (latest && latest !== build && sessionStorage.getItem("drawncpc-later") !== latest) offer(latest);
+        } catch {}
+      };
+      const offer = (latest) => {
+        const lang = (navigator.language || "en").slice(0, 2);
+        const [title, text, reload, later] = words[lang] || words.en;
+        const back = document.activeElement;
+        const box = document.createElement("div");
+        box.id = "update";
+        box.innerHTML = '<div class="card" role="alertdialog" aria-modal="true" aria-labelledby="update-title" aria-describedby="update-text">'
+          + '<h2 id="update-title"></h2><p id="update-text"></p><div class="buttons"><button class="later"></button><button class="go"></button></div></div>';
+        box.querySelector("h2").textContent = title;
+        box.querySelector("p").textContent = text;
+        const go = box.querySelector(".go"), wait = box.querySelector(".later");
+        go.textContent = reload;
+        wait.textContent = later;
+        const close = () => {
+          box.remove();
+          back?.focus?.();
+        };
+        wait.onclick = () => {
+          sessionStorage.setItem("drawncpc-later", latest);
+          close();
+        };
+        go.onclick = () => {
+          go.disabled = wait.disabled = true;
+          const reloadHard = async () => {
+            try { await fetch(location.href, { cache: "reload" }); } catch {}
+            location.reload();
+          };
+          window.drawncpcSave ? window.drawncpcSave(reloadHard) : reloadHard();
+        };
+        // The keys stay in the card: Escape is Later, Tab moves between the two buttons.
+        box.addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") wait.click();
+          if (e.key === "Tab") {
+            e.preventDefault();
+            (document.activeElement === go ? wait : go).focus();
+          }
+        });
+        box.addEventListener("keyup", (e) => e.stopPropagation());
+        document.body.appendChild(box);
+        go.focus();
+      };
+      document.addEventListener("visibilitychange", check);
+      addEventListener("focus", check);
     </script>
   </body>
 </html>
