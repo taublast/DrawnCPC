@@ -12,7 +12,7 @@ L = {
  desc="Jouez aux jeux Amstrad en ligne : émulateur CPC 6128 dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick.",
  alt="DrawnCPC affiche un coucher de soleil en BASIC en mode 0, clavier du CPC 6128 dessiné en dessous",
  names=["Émulateur Amstrad CPC en ligne", "Émulateur Amstrad CPC 6128", "Jeux Amstrad en ligne"],
- features=["Plus de 20 000 jeux, démos et musiques Amstrad CPC d'Internet Archive, CPC-Power, Genesis8bit et pouet.net", "Démarrage automatique des disquettes et cassettes", "Vos propres fichiers DSK, CDT, TZX et ZIP", "Disquettes qui gardent sauvegardes et meilleurs scores", "Clavier du CPC 6128 à l'écran, joystick sur les touches de votre choix", "Puce sonore AY, bruits du lecteur de disquette et lecteur de musique YM", "Débogueur, éditeur hexadécimal, désassembleur et listing BASIC"],
+ features=["Plus de 20 000 jeux, démos et musiques Amstrad CPC d'Internet Archive, CPC-Power, Genesis8bit et pouet.net", "Démarrage automatique des disquettes et cassettes", "Vos propres fichiers DSK, CDT, TZX et ZIP", "Disquettes qui gardent sauvegardes et meilleurs scores", "Clavier du CPC 6128 à l'écran, joystick sur les touches de votre choix", "Puce sonore AY, bruits du lecteur de disquette et lecteur de musique YM", "Débogueur, éditeur hexadécimal, carte mémoire, désassembleur et listing BASIC"],
  about="""<h1>Émulateur Amstrad CPC en ligne</h1>
       <p>Jouez aux jeux Amstrad CPC en ligne, dans votre navigateur : DrawnCPC est un émulateur Amstrad CPC 6128 avec un catalogue de plus de 20 000 jeux, démos et musiques, à un clic. Rien à installer, aucune ROM à chercher.</p>
       <h2>Jeux, logiciels, démos et musiques Amstrad</h2>
@@ -27,7 +27,7 @@ L = {
         <li>CPC 6128 français (AZERTY) ou anglais (QWERTY), touches à votre goût, clavier du 6128 à l'écran, téléphones et tablettes compris.</li>
         <li>Joystick sur les touches de votre choix.</li>
         <li>Puce sonore AY, bruits du lecteur de disquette et lecteur de musique YM.</li>
-        <li>Outils de débogage : Hard Pause, débogueur, éditeur hexadécimal, désassembleur et listing BASIC.</li>
+        <li>Outils de débogage : Hard Pause, débogueur, éditeur hexadécimal, carte mémoire, désassembleur et listing BASIC.</li>
       </ul>
       <h2>Questions</h2>
       <h3>Comment jouer aux jeux Amstrad CPC en ligne ?</h3>
@@ -53,7 +53,7 @@ L = {
  desc="Juega a juegos de Amstrad online: emulador CPC 6128 en tu navegador con más de 20.000 juegos, programas, demos y música a un clic. Discos que guardan, cintas, joystick.",
  alt="DrawnCPC muestra una puesta de sol en BASIC en modo 0, con el teclado del CPC 6128 dibujado debajo",
  names=["Emulador Amstrad CPC online", "Emulador Amstrad CPC 6128", "Juegos de Amstrad online"],
- features=["Más de 20.000 juegos, demos y música de Amstrad CPC de Internet Archive, CPC-Power, Genesis8bit y pouet.net", "Arranque automático de discos y cintas", "Tus propios archivos DSK, CDT, TZX y ZIP", "Discos que conservan partidas guardadas y récords", "Teclado del CPC 6128 en pantalla, joystick en las teclas que quieras", "Chip de sonido AY, sonidos de la disquetera y reproductor de música YM", "Depurador, editor hexadecimal, desensamblador y listado BASIC"],
+ features=["Más de 20.000 juegos, demos y música de Amstrad CPC de Internet Archive, CPC-Power, Genesis8bit y pouet.net", "Arranque automático de discos y cintas", "Tus propios archivos DSK, CDT, TZX y ZIP", "Discos que conservan partidas guardadas y récords", "Teclado del CPC 6128 en pantalla, joystick en las teclas que quieras", "Chip de sonido AY, sonidos de la disquetera y reproductor de música YM", "Depurador, editor hexadecimal, mapa de memoria, desensamblador y listado BASIC"],
  about="""<h1>Emulador Amstrad CPC online</h1>
       <p>Juega a juegos de Amstrad CPC online, en tu navegador: DrawnCPC es un emulador de Amstrad CPC 6128 con un catálogo de más de 20.000 juegos, demos y música, a un clic. Sin instalar nada y sin buscar ROMs.</p>
       <h2>Juegos, programas, demos y música de Amstrad</h2>
@@ -68,7 +68,7 @@ L = {
         <li>CPC 6128 inglés (QWERTY) o francés (AZERTY), teclas a tu gusto, teclado del 6128 en pantalla, también en móviles y tabletas.</li>
         <li>Joystick en las teclas que quieras.</li>
         <li>Chip de sonido AY, sonidos de la disquetera y reproductor de música YM.</li>
-        <li>Herramientas de depuración: Hard Pause, depurador, editor hexadecimal, desensamblador y listado BASIC.</li>
+        <li>Herramientas de depuración: Hard Pause, depurador, editor hexadecimal, mapa de memoria, desensamblador y listado BASIC.</li>
       </ul>
       <h2>Preguntas</h2>
       <h3>¿Cómo juego a juegos de Amstrad CPC online?</h3>
@@ -94,7 +94,7 @@ L = {
  desc="Amstrad- und Schneider-CPC-Spiele online spielen: CPC-6128-Emulator im Browser mit über 20.000 Spielen, Programmen, Demos und Musik, einen Klick entfernt. Disketten, die speichern, Kassetten, Joystick.",
  alt="DrawnCPC zeigt einen BASIC-Sonnenuntergang in Mode 0, darunter die gezeichnete Tastatur des CPC 6128",
  names=["Amstrad CPC Emulator online", "Schneider CPC Emulator", "CPC-Spiele online"],
- features=["Über 20.000 Spiele, Demos und Musiktitel für den CPC aus Internet Archive, CPC-Power, Genesis8bit und pouet.net", "Autostart von Disketten und Kassetten", "Eigene DSK-, CDT-, TZX- und ZIP-Dateien", "Disketten, die Spielstände und Highscores behalten", "CPC-6128-Tastatur auf dem Bildschirm, Joystick auf beliebigen Tasten", "AY-Soundchip, Laufwerksgeräusche und YM-Musikplayer", "Debugger, Hex-Editor, Disassembler und BASIC-Listing"],
+ features=["Über 20.000 Spiele, Demos und Musiktitel für den CPC aus Internet Archive, CPC-Power, Genesis8bit und pouet.net", "Autostart von Disketten und Kassetten", "Eigene DSK-, CDT-, TZX- und ZIP-Dateien", "Disketten, die Spielstände und Highscores behalten", "CPC-6128-Tastatur auf dem Bildschirm, Joystick auf beliebigen Tasten", "AY-Soundchip, Laufwerksgeräusche und YM-Musikplayer", "Debugger, Hex-Editor, Speicherkarte, Disassembler und BASIC-Listing"],
  about="""<h1>Amstrad CPC Emulator online (Schneider CPC)</h1>
       <p>Spiele für den Amstrad CPC, in Deutschland als Schneider CPC bekannt, online im Browser spielen: DrawnCPC ist ein CPC-6128-Emulator mit einem Katalog von über 20.000 Spielen, Demos und Musiktiteln, einen Klick entfernt. Keine Installation, keine ROM-Dateien suchen.</p>
       <h2>Spiele, Programme, Demos und Musik für den CPC</h2>
@@ -109,7 +109,7 @@ L = {
         <li>Englischer (QWERTY) oder französischer CPC 6128 (AZERTY), Tasten nach Wunsch, 6128-Tastatur auf dem Bildschirm, auch auf Handys und Tablets.</li>
         <li>Joystick auf beliebigen Tasten.</li>
         <li>AY-Soundchip, Laufwerksgeräusche und YM-Musikplayer.</li>
-        <li>Debug-Werkzeuge: Hard Pause, Debugger, Hex-Editor, Disassembler und BASIC-Listing.</li>
+        <li>Debug-Werkzeuge: Hard Pause, Debugger, Hex-Editor, Speicherkarte, Disassembler und BASIC-Listing.</li>
       </ul>
       <h2>Fragen</h2>
       <h3>Wie spiele ich Amstrad-CPC-Spiele online?</h3>
