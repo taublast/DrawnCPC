@@ -143,10 +143,10 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
     match index {
         // Find software, or a disk or tape of one's own; start it; then the last ones put in.
         FILE_MENU => {
-            let mut file = vec![line(tr("From Internet…"), "", Action::Software)];
-            file.push(line(tr("Insert disk or tape…"), "", Action::InsertDisk));
+            let mut file = vec![line(tr("From Internet"), "", Action::Software)];
+            file.push(line(tr("Insert disk or tape"), "", Action::InsertDisk));
             let save = app.has_disk().then_some(Action::SaveDisk);
-            file.push(Entry::Line { text: tr("Save disk as…").into(), shortcut: "", action: save, checked: None });
+            file.push(Entry::Line { text: tr("Save disk as").into(), shortcut: "", action: save, checked: None });
             // A title started from From Internet: the address that starts it on the site.
             let link = app.media_link.is_some().then_some(Action::CopyLink);
             file.push(Entry::Line { text: tr("Copy link to this title").into(), shortcut: "", action: link, checked: None });
@@ -160,7 +160,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             let recent: Vec<Entry> = app.recent_media.items.iter().map(|(path, name)| line(name, "", Action::OpenRecent(path.clone()))).collect();
             file.push(Entry::Separator);
             file.push(Entry::Sub { text: tr("Recent").into(), entries: recent, empty: tr("No disks or tapes yet") });
-            file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings)]);
+            file.extend([Entry::Separator, line(tr("Settings"), "", Action::Settings)]);
             #[cfg(not(target_os = "emscripten"))]
             file.extend([Entry::Separator, line(tr("Exit"), "", Action::Exit)]);
             file

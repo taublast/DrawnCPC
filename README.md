@@ -31,7 +31,7 @@ DrawnCPC is my homage to Amstrad.
 
 | | |
 |---|---|
-| **Over 20,000 titles, one search away** | No games, apps, demos or music are included: File → From Internet… searches the Internet Archive, CPC-Power, Genesis8bit and pouet.net; Play downloads, inserts and starts. |
+| **Over 20,000 titles, one search away** | No games, apps, demos or music are included: File → From Internet searches the Internet Archive, CPC-Power, Genesis8bit and pouet.net; Play downloads, inserts and starts. |
 | **Your own files** | DSK, CDT, TZX or a ZIP holding one; disks keep what you SAVE. |
 | **Autostart** | Play types the command that starts each disk or tape for you; a music disk starts the program that plays it. |
 | **Built-in music player** | .YM chip tunes play in their own player: play, pause, previous, next, title, author and length. |
@@ -46,7 +46,7 @@ DrawnCPC is my homage to Amstrad.
 | **Sound** | AY-3-8912, disk drive clicks and hum. |
 | **Saves** | SAVE, high scores and FORMAT go back into your disk. |
 | **Screenshots** | Alt+S saves the CPC's screen as a PNG, without the window around it. |
-| **Debug tools** | Hard Pause, debugger with breakpoints, hex editor, disassembler, BASIC listing, chip views. |
+| **Debug tools** | Hard Pause, debugger with breakpoints, hex editor, memory map, disassembler, BASIC listing, chip views. |
 
 ## Specs
 
@@ -85,7 +85,7 @@ DrawnCPC is my homage to Amstrad.
 
 ### Find software
 
-No games, apps, demos or music are included: File → From Internet… is a catalogue of over 20,000
+No games, apps, demos or music are included: File → From Internet is a catalogue of over 20,000
 CPC titles on external sources, with search, a filter per source,
 and the same title from several places grouped into one card:
 
@@ -141,6 +141,8 @@ The Debug menu gives what a Multiface or a monitor gave on the real machine, eac
 * **Debugger**: the Z80's registers (each can be set, each flag switched), step into, over
   and out, and breakpoints on an address, on a memory read or write, or on a register value.
 * **Hex editor**: memory, RAM banks and ROMs, edited in hex or as text.
+* **Memory map**: the RAM a program uses, in 256-byte blocks coloured by code run, bytes written and
+  bytes read, with the 6128's extra 64K and the banks the CPU sees now; a click opens a block's code or bytes.
 * **Disassemble**: the code around any address; a click on a line sets a breakpoint there.
 * **Listing**: the BASIC program in memory, protected or not, as LIST would show it.
 * **CRTC, Gate Array, Disk controller**: the video chip's registers, the screen mode and palette, the

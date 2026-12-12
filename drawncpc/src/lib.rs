@@ -826,7 +826,7 @@ fn disk_dialog_answer(app: &mut App, cx: &mut Cx) {
     }
 }
 
-/// File > Save disk as…: the disk in drive A, with what the CPC wrote to it, saved as a .dsk file
+/// File > Save disk as: the disk in drive A, with what the CPC wrote to it, saved as a .dsk file
 /// (the desktop asks where; the browser downloads it).
 fn save_disk(app: &mut App) {
     app.keep_written_disk();
@@ -1541,7 +1541,7 @@ fn show_fullscreen(app: &mut App, cx: &mut Cx, on: bool) {
 // Material Design "cloud download" (Apache 2.0), the icon Help shows for Find software.
 const CATALOG_ICON: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z'/></svg>";
 
-/// In the bar, between the keyboard and Play: opens the software catalog, as File > From Internet… does.
+/// In the bar, between the keyboard and Play: opens the software catalog, as File > From Internet does.
 fn catalog_button() -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
@@ -1693,7 +1693,7 @@ fn drive_button(content: Build<SkiaLayout>) -> Build<SkiaShape> {
         .accessibility_role(Aria::BUTTON)
         .accessibility_can_interact(Some(true))
         .accessibility_label(tr("Insert a disk or a tape"))
-        .tooltip(tr("Insert disk or tape…"))
+        .tooltip(tr("Insert disk or tape"))
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { Color::TRANSPARENT }))
         .on_tapped(|_me, app: &mut App, cx| {
             menu::leave_bar(app, cx);

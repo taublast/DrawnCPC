@@ -267,9 +267,9 @@ fn play_test_makes_the_drive_audible_and_it_stops_after() {
 
 /// Opens Settings from File and shows `section`.
 fn open_settings(h: &mut Headless<App>, section: crate::settings::Section) {
-    menu_line(h, crate::menu::FILE_MENU, "Settings…");
+    menu_line(h, crate::menu::FILE_MENU, "Settings");
     run_ms(h, 400.0);
-    assert_eq!(h.ui.state.tools.route, "settings", "File > Settings… did not open Settings");
+    assert_eq!(h.ui.state.tools.route, "settings", "File > Settings did not open Settings");
     h.ui.state.settings.section = section;
     run_ms(h, 100.0);
 }

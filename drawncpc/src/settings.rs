@@ -227,10 +227,10 @@ fn help_page() -> Build<SkiaLayout> {
     SkiaStack::new().spacing(14).fill_x().children((
         hero(tr("How to use DrawnCPC"), tr("From finding a game to looking inside the CPC, in the order you meet it.")),
         topic(ICON_CLOUD, tr("Find software"), &[
-            tr("File > From Internet… lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts."),
+            tr("File > From Internet lists games, demos and music from the Internet Archive, CPC-Power, Genesis8bit and pouet.net. Search or pick a source, open a title, then Play: it downloads, goes into drive A and starts."),
             tr("Insert, next to Play, puts the title in drive A without starting it: type CAT to see what is on it, or press the green Play."),
             tr("File > Copy link to this title gives a link that opens DrawnCPC in the browser and starts the title from the Internet you put in. Send it to a friend or put it on a web page. Your own disks have no link."),
-            tr("Your own disk or tape: File > Insert disk or tape… (.dsk, .cdt, .tzx, or a .zip holding one) puts it in without starting it. Green Play in the top bar starts what you put in last; File > Recent puts the last ones back."),
+            tr("Your own disk or tape: File > Insert disk or tape (.dsk, .cdt, .tzx, or a .zip holding one) puts it in without starting it. Green Play in the top bar starts what you put in last; File > Recent puts the last ones back."),
         ]),
         topic(ICON_KEYBOARD, tr("Type"), &[
             &trf("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on {key}, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.", &[("key", &key_label("AltLeft"))]),
@@ -263,7 +263,7 @@ fn help_page() -> Build<SkiaLayout> {
         ]),
         topic(ICON_SAVE, tr("Saving"), &[
             tr("SAVE, a game's high scores and FORMAT go into the disk in drive A. On the desktop they go into its file too, after a copy of the file as it was (name.dsk.bak); in the browser the disk keeps them for the visit."),
-            tr("File > Save disk as… saves the disk in drive A as a .dsk file of your own, with everything written to it: the browser downloads it, the desktop asks where."),
+            tr("File > Save disk as saves the disk in drive A as a .dsk file of your own, with everything written to it: the browser downloads it, the desktop asks where."),
         ]),
         topic(ICON_PLAY, tr("Tapes"), &[
             tr("A tape plays in real time, as on the CPC: Play types |TAPE and RUN\" for you, then the loading takes its minutes. The top bar shows how far it is."),
