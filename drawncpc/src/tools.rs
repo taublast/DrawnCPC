@@ -517,6 +517,11 @@ pub(crate) fn is_tool_route(route: &str) -> bool {
 
 /// Shows the screen of `view`, in place of another tool's.
 pub fn open(app: &mut App, cx: &mut Cx, view: View) {
+    show(app, cx, view, false);
+}
+
+/// Shows the screen of `view`: over the tool showing now (Back returns to it), or in its place.
+fn show(app: &mut App, cx: &mut Cx, view: View, over: bool) {
     let address = if view == View::Code { program_counter(app) } else { app.tools.address };
     if app.tools.view == Some(view) {
         show_address(app, cx, address);
@@ -526,7 +531,7 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
     if view == View::Map && !memory_map::on() {
         memory_map::record(true);
     }
-    if app.tools.view.is_some() {
+    if app.tools.view.is_some() && !over {
         cx.pop_to_root(app.shell);
     }
     let route = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, route, _)| route);
@@ -546,6 +551,11 @@ pub fn route_changed(app: &mut App, cx: &mut Cx, route: &str) {
     }
     app.tools.route = route.to_owned();
     crate::software::route_changed(app, route);
+    // Back from a screen opened over another tool: that tool shows again.
+    let name = route.split(['?', '/']).next().unwrap_or(route);
+    if let Some((view, ..)) = ROUTES.iter().find(|(_, r, _)| *r == name) {
+        app.tools.view = Some(*view);
+    }
     if route.is_empty() {
         app.tools.view = None;
         app.software.page = None;
@@ -788,17 +798,18 @@ fn map_tick(app: &mut App, cx: &mut Cx) {
     }
 }
 
-/// A block picked on the map: its code in the disassembly, else its bytes in the hex editor.
+/// A block picked on the map: its code in the disassembly, else its bytes in the hex editor,
+/// over the map (Back returns to it).
 fn open_block(app: &mut App, cx: &mut Cx, block: usize, kind: u8) {
     let address = ((block % memmap::PANEL_BLOCKS) * 256) as u16;
     if block < memmap::PANEL_BLOCKS && kind & memory_map::CODE != 0 {
-        open(app, cx, View::Code);
+        show(app, cx, View::Code, true);
         show_address(app, cx, address);
         return;
     }
     app.tools.source = if block < memmap::PANEL_BLOCKS { Source::Ram } else { Source::Extended };
     app.tools.address = address;
-    open(app, cx, View::Memory);
+    show(app, cx, View::Memory, true);
 }
 
 /// The wheel over the code: one instruction a notch.
@@ -994,6 +1005,14 @@ mod tests {
         let r = h.rect(h.ui.state.tools.grid);
         click_at(&mut h, r.left + 12.5 * 8.4, r.top + 1.5 * 21.0);
         assert_eq!(h.ui.tree.find::<HexGrid>(h.ui.state.tools.grid).unwrap().cursor, 0x4012, "the click did not reach the byte");
+        // Back (Escape) returns to the map, then to the CPC.
+        h.press_key("Escape");
+        run_ms(&mut h, 600.0);
+        assert!(h.ui.state.tools.view == Some(View::Map), "Back did not return to the map: {:?}", h.ui.state.tools.route);
+        assert_eq!(h.ui.state.tools.route, "memory-map");
+        h.press_key("Escape");
+        run_ms(&mut h, 600.0);
+        assert!(h.ui.state.tools.route.is_empty() && h.ui.state.tools.view.is_none());
     }
 
     #[test]

@@ -40,6 +40,10 @@ pub fn check(app: &mut App, cx: &mut Cx) {
         return;
     }
     app.update.checked = Some(std::time::Instant::now());
+    // Tests hand their answers in (`answer`): no request to GitHub, none in the test's asset queue.
+    if cfg!(test) {
+        return;
+    }
     cx.fetch_bytes(LATEST, |cx, bytes| cx.postpone_before_draw(move |app: &mut App, cx| arrived(app, cx, &bytes)));
 }
 
