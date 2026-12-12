@@ -1845,6 +1845,21 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         })
 }
 
+/// A screen opened from the menus goes over the one showing, so Back returns to it. False: it
+/// shows already, on top. Open lower in the stack: the stack goes back to the CPC first, so a
+/// screen is never there twice.
+pub(crate) fn screen_over(app: &App, cx: &mut Cx, route: &str) -> bool {
+    let base = |r: &str| r.split(['?', '/']).next().unwrap_or(r).to_owned();
+    let stack: Vec<String> = cx.find::<SkiaShell>(app.shell).map(|s| s.navigation_stack().map(base).collect()).unwrap_or_default();
+    if stack.last().is_some_and(|top| top == route) {
+        return false;
+    }
+    if stack.iter().any(|r| r == route) {
+        cx.pop_to_root(app.shell);
+    }
+    true
+}
+
 /// A disk image given on the command line, for drive A.
 fn disk_from_args() -> Option<Disk> {
     #[cfg(target_os = "emscripten")]

@@ -801,13 +801,12 @@ fn item_route(app: &mut App, title: Option<(Kind, String)>, place: Option<(usize
     item_page(app)
 }
 
-/// File > Software: the catalogue, over the CPC.
+/// File > From Internet: the catalogue, over the screen showing.
 pub fn open(app: &mut App, cx: &mut Cx) {
     // Already showing: it stays as it is, no second push.
-    if app.tools.route == "software" {
+    if !crate::screen_over(app, cx, "software") {
         return;
     }
-    cx.pop_to_root(app.shell);
     // It slides in: the shell's navigated event (`slide_done`) says when it is in place. A link
     // or the browser's history shows it at once, without a slide.
     app.software.sliding = true;

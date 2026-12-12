@@ -515,13 +515,8 @@ pub(crate) fn is_tool_route(route: &str) -> bool {
     ROUTES.iter().any(|(_, r, _)| *r == name)
 }
 
-/// Shows the screen of `view`, in place of another tool's.
+/// Shows the screen of `view` over the screen showing (Back returns to it).
 pub fn open(app: &mut App, cx: &mut Cx, view: View) {
-    show(app, cx, view, false);
-}
-
-/// Shows the screen of `view`: over the tool showing now (Back returns to it), or in its place.
-fn show(app: &mut App, cx: &mut Cx, view: View, over: bool) {
     let address = if view == View::Code { program_counter(app) } else { app.tools.address };
     if app.tools.view == Some(view) {
         show_address(app, cx, address);
@@ -531,10 +526,10 @@ fn show(app: &mut App, cx: &mut Cx, view: View, over: bool) {
     if view == View::Map && !memory_map::on() {
         memory_map::record(true);
     }
-    if app.tools.view.is_some() && !over {
-        cx.pop_to_root(app.shell);
-    }
     let route = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, route, _)| route);
+    if !crate::screen_over(app, cx, route) {
+        return;
+    }
     cx.go_to(app.shell, route, true);
     // The keyboard leaves the CPC while a tool shows (Escape goes back, not the CPC's ESC); the
     // hex editor takes it, to type at once.
@@ -551,13 +546,10 @@ pub fn route_changed(app: &mut App, cx: &mut Cx, route: &str) {
     }
     app.tools.route = route.to_owned();
     crate::software::route_changed(app, route);
-    // Back from a screen opened over another tool: that tool shows again.
+    // The tool on top, if the top screen is one (Back from a screen over it shows it again).
     let name = route.split(['?', '/']).next().unwrap_or(route);
-    if let Some((view, ..)) = ROUTES.iter().find(|(_, r, _)| *r == name) {
-        app.tools.view = Some(*view);
-    }
+    app.tools.view = ROUTES.iter().find(|(_, r, _)| *r == name).map(|(view, ..)| *view);
     if route.is_empty() {
-        app.tools.view = None;
         app.software.page = None;
         cx.focus(Some(app.screen));
     }
@@ -803,13 +795,13 @@ fn map_tick(app: &mut App, cx: &mut Cx) {
 fn open_block(app: &mut App, cx: &mut Cx, block: usize, kind: u8) {
     let address = ((block % memmap::PANEL_BLOCKS) * 256) as u16;
     if block < memmap::PANEL_BLOCKS && kind & memory_map::CODE != 0 {
-        show(app, cx, View::Code, true);
+        open(app, cx, View::Code);
         show_address(app, cx, address);
         return;
     }
     app.tools.source = if block < memmap::PANEL_BLOCKS { Source::Ram } else { Source::Extended };
     app.tools.address = address;
-    show(app, cx, View::Memory, true);
+    open(app, cx, View::Memory);
 }
 
 /// The wheel over the code: one instruction a notch.
@@ -943,7 +935,7 @@ mod tests {
         assert_eq!(h.ui.state.driver.peek(0x4004), 0x59);
         shot(&mut h, "tools_memory");
 
-        // Another tool from the menu takes the screen's place.
+        // Another tool from the menu goes over it.
         act(&mut h, 7);
         assert!(h.ui.state.tools.view == Some(View::Code));
         assert!(h.ui.state.tools.shown.lines().next().is_some_and(|l| l.contains('▶')), "{}", h.ui.state.tools.shown);
@@ -964,7 +956,10 @@ mod tests {
         // The CPC runs on under a tool screen.
         run_ms(&mut h, 200.0);
         assert_ne!(format!("{:?}", h.ui.state.driver.debug_view().master_clock), clock);
-        // Escape: back to the CPC, which has the keyboard again.
+        // Escape: back to the hex editor, then to the CPC, which has the keyboard again.
+        crate::tests::key(&mut h, "Escape");
+        run_ms(&mut h, 400.0);
+        assert!(h.ui.state.tools.view == Some(View::Memory), "Escape did not go back to the hex editor");
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
         assert!(h.ui.state.tools.view.is_none(), "Escape did not go back to the CPC");

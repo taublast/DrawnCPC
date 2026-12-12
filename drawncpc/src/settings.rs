@@ -106,26 +106,20 @@ fn assign(app: &mut App, setting: KeySetting, key: InputKey, alt: bool) {
     }
 }
 
-/// Opens Settings over the CPC; the keyboard leaves the CPC while it shows.
+/// Opens Settings over the screen showing; the keyboard leaves the CPC while it shows.
 pub fn open(app: &mut App, cx: &mut Cx) {
-    if app.tools.route == "settings" {
+    if !crate::screen_over(app, cx, "settings") {
         return;
-    }
-    if !app.tools.route.is_empty() {
-        cx.pop_to_root(app.shell);
     }
     app.settings.capturing = None;
     cx.go_to(app.shell, "settings", true);
     cx.focus(None::<ControlId>);
 }
 
-/// Opens Help's page `route` ("help" or "about") over the CPC.
+/// Opens Help's page `route` ("help" or "about") over the screen showing.
 pub fn open_page(app: &mut App, cx: &mut Cx, route: &str) {
-    if app.tools.route == route {
+    if !crate::screen_over(app, cx, route) {
         return;
-    }
-    if !app.tools.route.is_empty() {
-        cx.pop_to_root(app.shell);
     }
     cx.go_to(app.shell, route, true);
     cx.focus(None::<ControlId>);

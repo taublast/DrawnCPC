@@ -734,7 +734,12 @@ fn help_shows_how_to_use_and_about_and_a_letter_opens_a_menu() {
     run_ms(&mut h, 400.0);
     assert_eq!(h.ui.state.tools.route, "about");
     shot(&mut h, "about");
+    // About went over How to use: Escape goes back to it, then to the CPC.
     key(&mut h, "Escape");
+    run_ms(&mut h, 400.0);
+    assert_eq!(h.ui.state.tools.route, "help");
+    key(&mut h, "Escape");
+    run_ms(&mut h, 400.0);
     // F10 then T: the Tools menu.
     let screen = h.ui.state.screen;
     click(&mut h, screen);
