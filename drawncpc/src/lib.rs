@@ -24,6 +24,7 @@ mod sound;
 mod tools;
 mod tune;
 mod typing;
+mod update;
 #[cfg(target_os = "emscripten")]
 mod web_pick;
 mod ym;
@@ -213,6 +214,8 @@ pub struct App {
     backed_up: Vec<PathBuf>,
     /// Freeze and the monitor screens.
     tools: tools::Tools,
+    /// A newer release offered (desktop).
+    update: update::Update,
     /// The CPC, with the tool screens over it.
     shell: Handle<SkiaShell>,
     /// The debugger screens' state.
@@ -304,6 +307,7 @@ impl App {
             disk_check_us: 0.0,
             backed_up: Vec::new(),
             tools: tools::Tools::default(),
+            update: update::Update::default(),
             shell: Handle::default(),
             debugger: debugger::Debugger::default(),
             software: software::Software::load(files),
@@ -570,6 +574,7 @@ impl App {
 /// One drawn frame: the keys that came in, then the emulated time that passed, then the newest
 /// CPC frame onto the screen.
 fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
+    update::first(app, cx);
     if std::mem::take(&mut app.rebuild) {
         cx.postpone_before_draw(rebuild);
         return;
@@ -1792,7 +1797,7 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
             // Minimized or in a hidden tab the CPC runs on in real time (its music plays); nothing is drawn.
             .allow_in_background(InBackground::Loop)
             .on_game_loop(|_me, app: &mut App, cx, delta| tick(app, cx, delta))
-            .children((shell.root(cpc), toolbar(app), menu::drawer_layer(app))),
+            .children((shell.root(cpc), toolbar(app), menu::drawer_layer(app), update::card(app))),
     )
     // Real mouse moves: the mouse takes the menus back from the keyboard.
     .consume_gestures(|_me, app: &mut App, cx, g| {
@@ -1812,7 +1817,7 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .background(Color::BLACK)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
-        .on_key_down(|app: &mut App, event, cx| menu::key(app, event, cx) || tools::escape(app, event, cx))
+        .on_key_down(|app: &mut App, event, cx| update::escape(app, event, cx) || menu::key(app, event, cx) || tools::escape(app, event, cx))
         .on_popup_window_closed(|app: &mut App, id, cx| {
             menu::popup_closed(app, id, cx);
             tune::popup_closed(app, id, cx);
@@ -1830,6 +1835,9 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
             }
         })
         .on_window_focus(|app: &mut App, focused, cx| {
+            if focused {
+                update::check(app, cx);
+            }
             if !focused {
                 app.release_all();
                 menu::window_unfocused(app, cx);

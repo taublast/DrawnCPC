@@ -554,5 +554,11 @@
  "Extra 64K: blocks {blocks} used ({count} of 4)": "Zusätzliche 64K: Blöcke {blocks} benutzt ({count} von 4)",
  "Each square is 256 bytes of RAM, coloured by what the CPU did there. Clear, then run your program.": "Jedes Quadrat sind 256 Bytes RAM, gefärbt nach dem, was die CPU dort tat. Leere die Karte, dann starte dein Programm.",
  "Starts or pauses the recording; it goes on while you use the CPC": "Startet oder pausiert die Aufzeichnung; sie läuft weiter, während du den CPC benutzt",
- "Extra 64K: block {n} used (1 of 4)": "Zusätzliche 64K: Block {n} benutzt (1 von 4)"
+ "Extra 64K: block {n} used (1 of 4)": "Zusätzliche 64K: Block {n} benutzt (1 von 4)",
+ "New version of DrawnCPC": "Neue Version von DrawnCPC",
+ "DrawnCPC {version} is ready to download.": "DrawnCPC {version} steht zum Download bereit.",
+ "Later": "Später",
+ "Download": "Herunterladen",
+ "Hides this until DrawnCPC starts again": "Blendet das aus, bis DrawnCPC neu startet",
+ "Opens the release page in the browser": "Öffnet die Versionsseite im Browser"
 }
