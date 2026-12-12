@@ -50,6 +50,8 @@ pub struct HexGrid {
     focused: bool,
     /// Character width and line height in pixels, from the last paint (hits need them).
     cell: Cell<(f32, f32)>,
+    /// The grid's top left corner at the last paint: gesture points are in the same space.
+    origin: Cell<(f32, f32)>,
 }
 
 impl HexGrid {
@@ -72,6 +74,7 @@ impl HexGrid {
             hover: None,
             focused: false,
             cell: Cell::new((0.0, 0.0)),
+            origin: Cell::new((0.0, 0.0)),
         }
     }
 
@@ -116,9 +119,12 @@ impl HexGrid {
         }
     }
 
-    /// The byte under a point of the grid (pixels, its own space), and whether it is in the text.
+    /// The byte under a gesture point (pixels, the space of the grid's rect), and whether it is in
+    /// the text.
     fn hit(&self, x: f32, y: f32) -> Option<(u16, bool)> {
         let (w, h) = self.cell.get();
+        let (left, top) = self.origin.get();
+        let (x, y) = (x - left, y - top);
         if w <= 0.0 || x < 0.0 || y < 0.0 {
             return None;
         }
@@ -157,6 +163,7 @@ impl Control for HexGrid {
         let h = FONT_SIZE * LINE * cx.scale;
         self.cell.set((w, h));
         let r = cx.rect;
+        self.origin.set((r.left, r.top));
         let baseline = (h + FONT_SIZE * cx.scale * 0.7) / 2.0;
         let mut paint = Paint::default();
         paint.set_anti_alias(true);

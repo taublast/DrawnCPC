@@ -7,6 +7,7 @@ use crate::debug::DebugSource;
 use crate::debug::Debuggable;
 use crate::debug::Snapshottable;
 use crate::debug::event::MemoryDebugEvent;
+use crate::debug::memory_map::{self, EXTENDED};
 use crate::debug::view::MemoryDebugView;
 use crate::system::clock::MasterClockTick;
 
@@ -339,17 +340,20 @@ impl MemRead for MemoryCpcX64 {
                     return upper_rom.read_byte(address - 0xc000);
                 }
                 None => {
+                    memory_map::read(address);
                     return self.ram.read_byte(address);
                 }
             }
         }
 
+        memory_map::read(address);
         self.ram.read_byte(address)
     }
 }
 
 impl MemWrite for MemoryCpcX64 {
     fn write_byte(&mut self, address: usize, value: u8) {
+        memory_map::written(address);
         self.ram.write_byte(address, value);
     }
 }
@@ -501,6 +505,7 @@ impl MemRead for MemoryCpc6128 {
 
         let (is_extended_ram, mapped_address) = self.map_address(address);
         if is_extended_ram {
+            memory_map::read(EXTENDED + mapped_address);
             self.extended_ram.read_byte(mapped_address)
         } else {
             self.memory.read_byte(mapped_address)
@@ -514,6 +519,8 @@ impl MemRead for MemoryCpc6128 {
 
         let (is_extended_ram, mapped_address) = self.map_address(address);
         if is_extended_ram {
+            memory_map::read(EXTENDED + mapped_address);
+            memory_map::read(EXTENDED + ((mapped_address + 1) & 0xFFFF));
             self.extended_ram.read_word(mapped_address)
         } else {
             self.memory.read_word(mapped_address)
@@ -530,6 +537,7 @@ impl MemWrite for MemoryCpc6128 {
 
         let (is_extended_ram, mapped_address) = self.map_address(address);
         if is_extended_ram {
+            memory_map::written(EXTENDED + mapped_address);
             self.extended_ram.write_byte(mapped_address, value);
         } else {
             self.memory.write_byte(mapped_address, value);
@@ -544,6 +552,8 @@ impl MemWrite for MemoryCpc6128 {
 
         let (is_extended_ram, mapped_address) = self.map_address(address);
         if is_extended_ram {
+            memory_map::written(EXTENDED + mapped_address);
+            memory_map::written(EXTENDED + ((mapped_address + 1) & 0xFFFF));
             self.extended_ram.write_word(mapped_address, value);
         } else {
             self.memory.write_word(mapped_address, value);

@@ -138,6 +138,7 @@ mod tests {
             include_str!("drive_sound.rs"),
             include_str!("helpers.rs"),
             include_str!("hexedit.rs"),
+            include_str!("memmap.rs"),
             include_str!("joystick.rs"),
             include_str!("keys.rs"),
             include_str!("lib.rs"),

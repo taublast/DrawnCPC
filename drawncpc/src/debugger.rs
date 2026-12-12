@@ -842,7 +842,7 @@ mod tests {
         h.ui.state.driver.debug_view().cpu.register_pc
     }
 
-    /// Runs line `item` of the Tools menu: 0 Freeze, 1 Step into, 3 Step out, 4 Debugger, 5 Hex editor, 8 CRTC, 9 Gate Array, 10 Disk.
+    /// Runs line `item` of the Tools menu: 0 Freeze, 1 Step into, 3 Step out, 4 Debugger, 5 Hex editor, 9 CRTC, 10 Gate Array, 11 Disk.
     fn open(h: &mut drawnui::testing::Headless<App>, item: usize) {
         click(h, h.ui.state.menu.titles[crate::menu::DEBUG_MENU]);
         click(h, h.ui.state.menu.items[item]);
@@ -902,7 +902,7 @@ mod tests {
     #[test]
     fn the_chip_screens_show_their_state() {
         let mut h = host(1000, 900);
-        for (item, has, name) in [(8, "Horizontal total", "debugger_crtc"), (9, "Screen mode", "debugger_gate_array"), (10, "Phase", "debugger_fdc")] {
+        for (item, has, name) in [(9, "Horizontal total", "debugger_crtc"), (10, "Screen mode", "debugger_gate_array"), (11, "Phase", "debugger_fdc")] {
             open(&mut h, item);
             assert!(h.ui.state.debugger.values_shown.replace(GAP, " ").contains(has), "{}", h.ui.state.debugger.values_shown);
             shot(&mut h, name);

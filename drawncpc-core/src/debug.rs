@@ -7,6 +7,7 @@ use crate::system::clock::MasterClockTick;
 
 pub mod breakpoint;
 pub mod event;
+pub mod memory_map;
 pub mod view;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

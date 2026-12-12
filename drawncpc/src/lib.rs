@@ -8,6 +8,7 @@ mod disk_start;
 mod drive_sound;
 mod helpers;
 mod hexedit;
+mod memmap;
 mod i18n;
 mod joystick;
 mod keys;
@@ -1403,6 +1404,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: Action) {
             tools::set_frozen(app, cx, frozen);
         }
         Action::HexEditor => tools::open(app, cx, tools::View::Memory),
+        Action::MemoryMap => tools::open(app, cx, tools::View::Map),
         Action::Software => software::open(app, cx),
         Action::Debugger => tools::open(app, cx, tools::View::Cpu),
         Action::Crtc => tools::open(app, cx, tools::View::Crtc),

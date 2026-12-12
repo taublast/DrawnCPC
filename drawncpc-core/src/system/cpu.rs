@@ -1012,7 +1012,9 @@ where
 
         let pc = self.registers.read_word(&Register16::PC);
 
+        crate::debug::memory_map::fetching(true);
         let (instruction, next_address) = self.decoder.decode(memory, pc as usize);
+        crate::debug::memory_map::fetching(false);
         self.registers.count_refresh(self.decoder.opcode_fetches());
 
         log::trace!("{:#06X}: {}", pc, instruction);

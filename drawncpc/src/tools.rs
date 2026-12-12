@@ -10,6 +10,8 @@ use drawnui::prelude::*;
 use crate::App;
 use crate::basic::{self, Keywords};
 use crate::hexedit::HexGrid;
+use crate::memmap::{self, MapPanel};
+use drawncpc_core::debug::memory_map;
 use crate::menu::BUTTON_HOVER;
 
 /// The tool screens and their nav bar.
@@ -34,6 +36,8 @@ pub enum View {
     /// The debugger: registers, stepping, breakpoints.
     Cpu,
     Memory,
+    /// Which RAM the program uses.
+    Map,
     Code,
     Listing,
     Crtc,
@@ -42,9 +46,10 @@ pub enum View {
 }
 
 /// Each tool's screen: its route and title.
-const ROUTES: [(View, &str, &str); 7] = [
+const ROUTES: [(View, &str, &str); 8] = [
     (View::Cpu, "debugger", n_("Debugger")),
     (View::Memory, "hex", n_("Hex editor")),
+    (View::Map, "memory-map", n_("Memory map")),
     (View::Code, "code", n_("Disassembly")),
     (View::Listing, "listing", n_("BASIC listing")),
     (View::Crtc, "crtc", n_("CRTC")),
@@ -107,6 +112,12 @@ pub struct Tools {
     pub(crate) note: Handle<SkiaLabel>,
     pub badge: Handle<SkiaShape>,
     keywords: Option<Keywords>,
+    /// The memory map's panels (main 64 KB, the 6128's extra 64 KB), its lines and its buttons.
+    map_panels: Vec<Handle<MapPanel>>,
+    map_summary: Handle<SkiaLabel>,
+    map_info: Handle<SkiaLabel>,
+    map_record: Handle<SkiaButton>,
+    map_shown: (String, String, Option<bool>),
 }
 
 impl Tools {
@@ -216,6 +227,7 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
     }
     match app.tools.view {
         Some(View::Memory) => hex_tick(app, cx),
+        Some(View::Map) => map_tick(app, cx),
         Some(View::Code) => code_tick(app, cx),
         Some(View::Listing) | None => {}
         Some(view) => crate::debugger::tick(app, cx, view),
@@ -511,6 +523,9 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
         return;
     }
     app.tools.address = address;
+    if view == View::Map && !memory_map::on() {
+        memory_map::record(true);
+    }
     if app.tools.view.is_some() {
         cx.pop_to_root(app.shell);
     }
@@ -554,6 +569,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| tr(title));
     let hint = match view {
         View::Memory => tr("Click a byte or use the arrows, then type hex digits to change it; Tab switches to the text. Changed bytes show in blue."),
+        View::Map => tr("Each square is 256 bytes of RAM, coloured by what the CPU did there. Clear, then run your program."),
         View::Code => tr("Click a line to set or clear a breakpoint (●). ▶ marks where the CPC stands while frozen. The mouse wheel scrolls."),
         View::Listing => tr("The program in memory, protected or not."),
         View::Cpu => tr("The Z80's registers: set any, click a flag to switch it. Step while frozen; the CPC stops by itself at a breakpoint."),
@@ -631,6 +647,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
                 .collect();
             rows.push(Detached::from(SkiaStack::new().spacing(0).fill_x().children(lines).consume_gestures(|_me, app: &mut App, cx, g| scroll(app, cx, g))));
         }
+        View::Map => rows.extend(map_rows(app)),
         view @ (View::Cpu | View::Crtc | View::GateArray | View::Fdc) => rows.extend(crate::debugger::rows(app, view)),
         View::Listing => {
             rows.push(Detached::from(SkiaRow::new().spacing(8).children((
@@ -651,6 +668,137 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         .fill()
         .background_color(Color::new(PAGE))
         .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(820).children(rows))
+}
+
+/// The names of the main 64 KB's four parts; the one the CRTC shows says so.
+fn map_parts(screen: usize) -> [String; 4] {
+    std::array::from_fn(|part| {
+        let range = format!("&{:04X}–&{:04X}", part * 0x4000, part * 0x4000 + 0x3FFF);
+        if part == screen { format!("{range}\n{}", tr("screen")) } else { range }
+    })
+}
+
+/// The extra 64 KB's parts, by the block numbers the RAM configurations use.
+fn extra_parts() -> [String; 4] {
+    std::array::from_fn(|part| trf("Block {n}", &[("n", &(part + 4).to_string())]))
+}
+
+/// The 16 KB part of the main 64 KB the CRTC shows (register 12's bits 4 and 5).
+fn screen_part(app: &mut App) -> usize {
+    ((app.driver.debug_view().crtc.registers[12] >> 4) & 3) as usize
+}
+
+fn record_text() -> &'static str {
+    if memory_map::on() { tr("Pause recording") } else { tr("Record") }
+}
+
+/// A colour and its meaning, under the map.
+fn swatch(color: u32, text: &str, frame: bool) -> Detached {
+    let square = SkiaShape::new().width_request(12).height_request(12).corner_radius(2).vertical_options(LayoutOptions::Center);
+    let square = if frame { square.stroke_color(Color::new(0xFFE0B060)).stroke_width(1.5) } else { square.background_color(Color::new(color)) };
+    SkiaRow::new().spacing(6).children((square, caption(text))).into()
+}
+
+/// The memory map's screen: its buttons, the panels, what the colours mean, the summary.
+fn map_rows(app: &mut App) -> Vec<Detached> {
+    let screen = screen_part(app);
+    let extended = !app.driver.debug_view().memory.extended_ram.is_empty();
+    app.tools.map_shown = (String::new(), String::new(), Some(memory_map::on()));
+    app.tools.map_panels = vec![Handle::default(); if extended { 2 } else { 1 }];
+    let panels: Vec<Detached> = app
+        .tools
+        .map_panels
+        .iter_mut()
+        .enumerate()
+        .map(|(n, handle)| {
+            let (title, parts) = if n == 0 { (tr("Main 64K"), map_parts(screen)) } else { (tr("Extra 64K"), extra_parts()) };
+            MapPanel::new(n * memmap::PANEL_BLOCKS, title.to_owned(), parts).accessibility_label(title).assign(handle).into()
+        })
+        .collect();
+    vec![
+        Detached::from(SkiaRow::new().spacing(8).children((
+            button(record_text(), tr("Starts or pauses the recording; it goes on while you use the CPC"), |_app: &mut App, _cx| memory_map::record(!memory_map::on())).assign(&mut app.tools.map_record),
+            button(tr("Clear"), tr("Forgets what was recorded and starts again"), |_app: &mut App, _cx| memory_map::clear()),
+        ))),
+        Detached::from(SkiaWrap::new().spacing(28).fill_x().children(panels)),
+        Detached::from(SkiaWrap::new().spacing(16).fill_x().children(vec![
+            swatch(memmap::CODE_COLOR, tr("Code run"), false),
+            swatch(memmap::WRITTEN_COLOR, tr("Written"), false),
+            swatch(memmap::READ_COLOR, tr("Read only"), false),
+            swatch(memmap::UNUSED_COLOR, tr("Not used"), false),
+            swatch(0, tr("Seen by the CPU now"), true),
+        ])),
+        Detached::from(caption(tr("Point at a block to see its addresses; click it to open it.")).font_family(MONO).fill_x().assign(&mut app.tools.map_info)),
+        Detached::from(page_text("").font_family(MONO).font_size(14).line_height(1.4).text_color(Color::new(TEXT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.tools.map_summary)),
+    ]
+}
+
+/// Every frame: the panels take the blocks recorded so far, the lines follow.
+fn map_tick(app: &mut App, cx: &mut Cx) {
+    let blocks = memory_map::blocks();
+    let config = app.driver.debug_view().memory.extended_ram_config;
+    let screen = screen_part(app);
+    let seen = memmap::seen_blocks(config);
+    let mut info = None;
+    let mut opened = None;
+    for (n, handle) in app.tools.map_panels.clone().into_iter().enumerate() {
+        let Some(mut panel) = cx.get_mut(handle) else { continue };
+        let p = panel.control_mut();
+        let first = n * memmap::PANEL_BLOCKS;
+        let parts: [bool; 4] = std::array::from_fn(|part| seen.contains(&(n * 4 + part)));
+        let names = if n == 0 { map_parts(screen) } else { p.parts.clone() };
+        let changed = p.blocks[..] != blocks[first..first + memmap::PANEL_BLOCKS] || p.seen != parts || p.parts != names;
+        if changed {
+            p.blocks.copy_from_slice(&blocks[first..first + memmap::PANEL_BLOCKS]);
+            (p.seen, p.parts) = (parts, names);
+        }
+        if let Some(i) = p.hover {
+            info = Some(p.describe(i));
+        }
+        opened = opened.or(p.opened.take());
+        let description = p.describe(p.cursor);
+        if changed {
+            panel.mark(Dirty::DRAW);
+        }
+        panel.set_accessibility_label(description);
+    }
+    let info = info.unwrap_or_else(|| tr("Point at a block to see its addresses; click it to open it.").to_owned());
+    let summary = memmap::summary(&blocks, app.tools.map_panels.len() > 1);
+    let recording = memory_map::on();
+    if info != app.tools.map_shown.0
+        && let Some(mut label) = cx.get_mut(app.tools.map_info)
+    {
+        label.set_text(info.clone());
+        app.tools.map_shown.0 = info;
+    }
+    if summary != app.tools.map_shown.1
+        && let Some(mut label) = cx.get_mut(app.tools.map_summary)
+    {
+        label.set_text(summary.clone());
+        app.tools.map_shown.1 = summary;
+    }
+    if Some(recording) != app.tools.map_shown.2
+        && let Some(mut button) = cx.get_mut(app.tools.map_record)
+    {
+        button.set_text(record_text());
+        app.tools.map_shown.2 = Some(recording);
+    }
+    if let Some(block) = opened {
+        open_block(app, cx, block, blocks[block]);
+    }
+}
+
+/// A block picked on the map: its code in the disassembly, else its bytes in the hex editor.
+fn open_block(app: &mut App, cx: &mut Cx, block: usize, kind: u8) {
+    let address = ((block % memmap::PANEL_BLOCKS) * 256) as u16;
+    if block < memmap::PANEL_BLOCKS && kind & memory_map::CODE != 0 {
+        open(app, cx, View::Code);
+        show_address(app, cx, address);
+        return;
+    }
+    app.tools.source = if block < memmap::PANEL_BLOCKS { Source::Ram } else { Source::Extended };
+    app.tools.address = address;
+    open(app, cx, View::Memory);
 }
 
 /// The wheel over the code: one instruction a notch.
@@ -706,7 +854,7 @@ mod tests {
         run_ms(h, 40.0);
     }
 
-    /// Runs line `item` of the Tools menu: 0 Freeze, 5 Hex editor, 6 Disassemble, 7 Listing.
+    /// Runs line `item` of the Debug menu: 0 Freeze, 5 Hex editor, 6 Memory map, 7 Disassemble, 8 Listing.
     fn act(h: &mut drawnui::testing::Headless<App>, item: usize) {
         click(h, h.ui.state.menu.titles[crate::menu::DEBUG_MENU]);
         click(h, h.ui.state.menu.items[item]);
@@ -733,7 +881,7 @@ mod tests {
         // RUN turns the GOTO targets into line addresses: still listed as numbers.
         type_lines(&mut h, &["run"]);
         assert_eq!(listing_text(&mut h.ui.state), expected);
-        act(&mut h, 7);
+        act(&mut h, 8);
         shot(&mut h, "tools_listing");
         // A word selected with a double click; a right click on it opens Copy, which copies it.
         let body = h.ui.state.tools.body;
@@ -785,7 +933,7 @@ mod tests {
         shot(&mut h, "tools_memory");
 
         // Another tool from the menu takes the screen's place.
-        act(&mut h, 6);
+        act(&mut h, 7);
         assert!(h.ui.state.tools.view == Some(View::Code));
         assert!(h.ui.state.tools.shown.lines().next().is_some_and(|l| l.contains('▶')), "{}", h.ui.state.tools.shown);
         shot(&mut h, "tools_code");
@@ -810,6 +958,42 @@ mod tests {
         run_ms(&mut h, 400.0);
         assert!(h.ui.state.tools.view.is_none(), "Escape did not go back to the CPC");
         assert_eq!(h.ui.focused(), Some(ControlId::from(h.ui.state.screen)));
+    }
+
+    #[test]
+    fn the_memory_map_shows_what_a_program_writes_and_which_extra_block() {
+        let mut h = host(1000, 900);
+        run_ms(&mut h, 1500.0);
+        act(&mut h, 6);
+        assert!(h.ui.state.tools.view == Some(View::Map));
+        assert!(memory_map::on(), "opening the map did not start the recording");
+        memory_map::clear();
+        // A loop writing &4000-&40FF, then one byte in the extra 64K's block 4 (configuration 4
+        // puts it at &4000).
+        type_lines(&mut h, &["10 FOR i=&4000 TO &40FF:POKE i,1:NEXT", "20 OUT &7F00,&C4:POKE &4000,2:OUT &7F00,&C0", "run"]);
+        let blocks = memory_map::blocks();
+        assert!(blocks[0x40] & memory_map::WRITTEN != 0, "&4000 not written on the map");
+        assert!(blocks[256] & memory_map::WRITTEN != 0, "block 4 not written on the map");
+        assert!(blocks[257..].iter().all(|b| *b == 0), "other extra blocks marked");
+        run_ms(&mut h, 100.0);
+        let summary = h.ui.state.tools.map_shown.1.clone();
+        assert!(summary.contains("block 4 used (1 of 4)"), "{summary}");
+        shot(&mut h, "tools_memory_map");
+        // A click on a written block opens its bytes.
+        let panel = h.ui.state.tools.map_panels[0];
+        let r = h.rect(panel);
+        let s = r.width() / (104.0 + 16.0 * 16.0);
+        let (x, y) = (r.left + (104.0 + 7.0) * s, r.top + (26.0 + 4.0 * 16.0 + 10.0 + 7.0) * s);
+        click_at(&mut h, x, y);
+        run_ms(&mut h, 400.0);
+        assert!(h.ui.state.tools.view == Some(View::Memory), "the click did not open the hex editor");
+        assert_eq!(h.ui.state.tools.address, 0x4000);
+        memory_map::record(false);
+        // A click on a byte puts the cursor on it: row 2, byte 3 (14 px JetBrains Mono, 0.6 em
+        // a character, 1.5 lines).
+        let r = h.rect(h.ui.state.tools.grid);
+        click_at(&mut h, r.left + 12.5 * 8.4, r.top + 1.5 * 21.0);
+        assert_eq!(h.ui.tree.find::<HexGrid>(h.ui.state.tools.grid).unwrap().cursor, 0x4012, "the click did not reach the byte");
     }
 
     #[test]
