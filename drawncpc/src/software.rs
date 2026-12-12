@@ -202,7 +202,8 @@ pub struct Software {
     groups: Vec<Vec<(usize, usize)>>,
     /// The sources changed (titles came in): the grid builds again.
     generation: u64,
-    /// The source the grid shows (`None`: all), and its buttons.
+    /// The source the grid shows (`None`: all; `FAVORITES`: the favorites of every source), and
+    /// its buttons.
     pub filter: Option<usize>,
     filters: Vec<(Option<usize>, Handle<SkiaButton>)>,
     filter_shown: Option<Option<usize>>,
@@ -210,6 +211,11 @@ pub struct Software {
     /// kept in `letter_file` for the next run.
     pub letter: Option<char>,
     letter_file: Option<PathBuf>,
+    /// The titles marked as favorites (`favorite_key`), kept in `favorites_file` (in the browser too:
+    /// the data folder lives in its storage).
+    favorites: std::collections::HashSet<String>,
+    favorites_file: Option<PathBuf>,
+    favorite_button: Handle<SkiaButton>,
     letter_buttons: Vec<(Option<char>, Handle<SkiaButton>)>,
     letter_shown: Option<Option<char>>,
     limit: usize,
@@ -287,6 +293,13 @@ pub struct Software {
 }
 
 impl Software {
+    /// The favorites, kept in `data` (the browser's too: it keeps the settings' folder, not the lists').
+    pub fn with_favorites(mut self, data: Option<&std::path::Path>) -> Self {
+        self.favorites_file = data.map(|d| d.join("favorites.txt"));
+        self.favorites = self.favorites_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| t.lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default();
+        self
+    }
+
     /// The window was built again: every part is shown anew.
     pub fn forget_shown(&mut self) {
         self.grid_shown = None;
@@ -298,6 +311,50 @@ impl Software {
         // Keyed by the old cards' images: the new cards add their own.
         self.covers.borrow_mut().clear();
     }
+}
+
+/// The source filter showing the favorites of every source.
+pub const FAVORITES: usize = usize::MAX;
+
+/// A title as the favorites keep it: its source (address, or kind for the built-in ones) and id.
+fn favorite_key(source: &Source, entry: &Entry) -> String {
+    format!("{}\t{}", source.url.clone().unwrap_or_else(|| format!("{:?}", source.kind)), entry.id)
+}
+
+fn is_favorite(app: &App, s: usize, e: usize) -> bool {
+    let source = &app.software.sources[s];
+    app.software.favorites.contains(&favorite_key(source, &source.entries[e]))
+}
+
+fn favorite_text(on: bool) -> &'static str {
+    if on { tr("Remove from favorites") } else { tr("Add to favorites") }
+}
+
+/// The title shown goes in or out of the favorites, kept at once.
+fn toggle_favorite(app: &mut App, cx: &mut Cx) {
+    let Some((s, e)) = app.software.item else { return };
+    let Some(entry) = app.software.sources.get(s).and_then(|source| source.entries.get(e)) else { return };
+    let key = favorite_key(&app.software.sources[s], entry);
+    let on = !app.software.favorites.remove(&key);
+    if on {
+        app.software.favorites.insert(key);
+    }
+    // The grid shows the change when it shows again (the Favorites filter).
+    app.software.generation += 1;
+    if let Some(file) = &app.software.favorites_file {
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let mut lines: Vec<&String> = app.software.favorites.iter().collect();
+        lines.sort();
+        let _ = std::fs::write(file, lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+    }
+    // The button is out of the tree while its own handler runs: its text changes after.
+    cx.postpone_before_draw(move |app: &mut App, cx| {
+        if let Some(mut button) = cx.get_mut(app.software.favorite_button) {
+            button.set_text(favorite_text(on));
+        }
+    });
 }
 
 /// A stable hash of a text (FNV-1a), for file names.
@@ -844,6 +901,11 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
                 let empty = app.software.groups.is_empty();
                 if let Some(mut label) = cx.get_mut(app.software.nothing) {
                     label.set_is_visible(empty);
+                    label.set_text(if app.software.filter == Some(FAVORITES) && app.software.favorites.is_empty() {
+                        tr("No favorites yet: open a title and press Add to favorites.")
+                    } else {
+                        tr("Nothing matches. Try another word, or another source.")
+                    });
                 }
                 let total: usize = app.software.groups.iter().map(Vec::len).sum();
                 let titles = app.software.groups.len();
@@ -919,13 +981,17 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
 /// The titles shown: every ready source's, matching the search in title, author, kind or text.
 fn visible(app: &App) -> Vec<Vec<(usize, usize)>> {
     let query = app.software.query.trim().to_lowercase();
+    let favorites = app.software.filter == Some(FAVORITES);
     let mut list = Vec::new();
     for (s, source) in app.software.sources.iter().enumerate() {
-        if app.software.filter.is_some_and(|f| f != s) {
+        if app.software.filter.is_some_and(|f| f != s && f != FAVORITES) {
             continue;
         }
         for (e, entry) in source.entries.iter().enumerate() {
             if app.software.letter.is_some_and(|l| first_letter(&entry.title) != l) {
+                continue;
+            }
+            if favorites && !app.software.favorites.contains(&favorite_key(source, entry)) {
                 continue;
             }
             let text = format!("{} {} {} {}", entry.title, entry.author, entry.kind, entry.description).to_lowercase();
@@ -935,11 +1001,11 @@ fn visible(app: &App) -> Vec<Vec<(usize, usize)>> {
         }
     }
     list.sort_by_cached_key(|(s, e)| app.software.sources[*s].entries[*e].title.to_lowercase());
-    if app.software.filter.is_some() {
+    if app.software.filter.is_some() && !favorites {
         return list.into_iter().map(|x| vec![x]).collect();
     }
-    // All sources: one card for a title several of them carry (or one carries in versions),
-    // the first source's in front.
+    // All sources (and the favorites): one card for a title several of them carry (or one
+    // carries in versions), the first source's in front.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (s, e) in list {
@@ -1275,7 +1341,7 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 .into()
         })
         .collect();
-    let mut filters: Vec<Option<usize>> = vec![None];
+    let mut filters: Vec<Option<usize>> = vec![None, Some(FAVORITES)];
     filters.extend((0..app.software.sources.len()).map(Some));
     app.software.filters = filters.iter().map(|f| (*f, Handle::default())).collect();
     let names: Vec<String> = app.software.sources.iter().map(|s| s.name.clone()).collect();
@@ -1287,7 +1353,11 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
         .map(|(filter, handle)| {
             let filter = *filter;
             let on = filter == current;
-            let name = filter.map_or(tr("All").to_owned(), |i| names[i].clone());
+            let name = match filter {
+                None => tr("All").to_owned(),
+                Some(FAVORITES) => tr("Favorites").to_owned(),
+                Some(i) => names[i].clone(),
+            };
             SkiaButton::new(name)
                 .font_size(13)
                 .text_color(Color::new(TEXT))
@@ -1467,11 +1537,18 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
         app.software.download_buttons.extend([play_handle, insert_handle]);
         buttons.push(button(tr("Save as…"), tr("Downloads the title's file in the browser, as it is published"), |app: &mut App, cx| save_title(app, cx)).into());
     }
+    let favorite = app.software.item.is_some_and(|(s, e)| is_favorite(app, s, e));
+    buttons.push(
+        button(favorite_text(favorite), tr("Keeps this title in Favorites, or takes it out"), toggle_favorite)
+            .assign(&mut app.software.favorite_button)
+            .into(),
+    );
     if !page_url.is_empty() {
         let text = if source.url.is_none() && source.kind == Kind::Index { tr("Author's page") } else { tr("Its page") };
         buttons.push(button(text, tr("Opens the title's page in the browser"), move |_app: &mut App, cx| cx.open_url(page_url.clone())).into());
     }
-    details.push(SkiaRow::new().spacing(10).margin((0, 6, 0, 0)).children(buttons).into());
+    // A row that wraps: the buttons stay whole in narrow windows and longer languages.
+    details.push(SkiaWrap::new().spacing(10).fill_x().margin((0, 6, 0, 0)).children(buttons).into());
     details.push(tools::page_text("").font_size(13).text_color(Color::new(tools::ACCENT)).fill_x().accessibility_live(Aria::LIVE_POLITE).assign(&mut app.software.status).into());
     // CPC-Power: its disks, and the site's download check once one is picked.
     details.push(SkiaStack::new().spacing(8).fill_x().assign(&mut app.software.extra).into());
@@ -2776,6 +2853,12 @@ mod tests {
         let (s, e) = h.ui.state.software.item.unwrap();
         assert_eq!(h.ui.state.software.sources[s].entries[e].title, "Boulder Dash III");
         shot(&mut h, "software_item");
+        // Add to favorites: kept, and the button says so.
+        let favorite = h.ui.state.software.favorite_button;
+        click(&mut h, favorite);
+        run_ms(&mut h, 100.0);
+        assert_eq!(h.ui.state.software.favorites.len(), 1, "the title did not go in the favorites");
+        assert_eq!(h.ui.tree.find::<SkiaButton>(h.ui.state.software.favorite_button).unwrap().p.text, "Remove from favorites");
         // While a download runs, Play and Insert take no taps; after it, they do again.
         let takes = |h: &drawnui::testing::Headless<App>| h.ui.state.software.download_buttons.iter().map(|b| h.ui.tree.find::<SkiaButton>(*b).is_some_and(|b| b.p.responds_to_gestures)).collect::<Vec<_>>();
         assert_eq!(takes(&h), [true, true]);
@@ -2840,6 +2923,33 @@ mod tests {
         h.ui.asset(FIRST_LOAD, archive_page(&THREE[..2]));
         run_ms(&mut h, 100.0);
         assert_eq!(items(&h), 2, "the new list takes its place");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn favorites_show_once_and_are_kept() {
+        let data = std::env::temp_dir().join(format!("drawncpc-favorites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        h.ui.asset(FIRST_LOAD, archive_page(&[("a", "Alpha (1986)(X)"), ("v0", "3D Voicechess (1985)(Rainbird)"), ("v1", "3D Voicechess (1985)(Rainbird)[a]")]));
+        run_ms(&mut h, 200.0);
+        // Both versions in the favorites: one card, under Favorites and under All alike.
+        let sw = &mut h.ui.state.software;
+        let source = &sw.sources[0];
+        let keys: Vec<String> = source.entries.iter().filter(|e| e.title.contains("Voicechess")).map(|e| favorite_key(source, e)).collect();
+        sw.favorites.extend(keys.iter().cloned());
+        sw.filter = Some(FAVORITES);
+        run_ms(&mut h, 100.0);
+        assert_eq!(h.ui.state.software.groups.len(), 1, "favorites: one card for the title");
+        assert_eq!(items(&h), 1);
+        h.ui.state.software.filter = None;
+        run_ms(&mut h, 100.0);
+        assert_eq!(h.ui.state.software.groups.len(), 2, "All shows each title once");
+        // Kept in the data folder: the next run has them.
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("favorites.txt"), keys.join("\n")).unwrap();
+        assert_eq!(Software::load(None).with_favorites(Some(&data)).favorites.len(), 2);
         let _ = std::fs::remove_dir_all(&data);
     }
 

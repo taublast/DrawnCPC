@@ -553,5 +553,10 @@
  "Later": "Später",
  "Download": "Herunterladen",
  "Hides this until DrawnCPC starts again": "Blendet das aus, bis DrawnCPC neu startet",
- "Opens the release page in the browser": "Öffnet die Versionsseite im Browser"
+ "Opens the release page in the browser": "Öffnet die Versionsseite im Browser",
+ "Favorites": "Favoriten",
+ "Add to favorites": "Zu Favoriten",
+ "Remove from favorites": "Aus Favoriten entfernen",
+ "Keeps this title in Favorites, or takes it out": "Legt diesen Titel in die Favoriten oder nimmt ihn heraus",
+ "No favorites yet: open a title and press Add to favorites.": "Noch keine Favoriten: Öffne einen Titel und drücke Zu Favoriten."
 }

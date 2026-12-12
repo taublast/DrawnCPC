@@ -310,7 +310,7 @@ impl App {
             update: update::Update::default(),
             shell: Handle::default(),
             debugger: debugger::Debugger::default(),
-            software: software::Software::load(files),
+            software: software::Software::load(files).with_favorites(data.as_deref()),
             hidden: false,
             language: "",
             language_file: data.as_ref().map(|d| d.join("language.txt")),
