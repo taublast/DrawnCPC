@@ -86,8 +86,8 @@ DrawnCPC is my homage to Amstrad.
 ### Find software
 
 No games, apps, demos or music are included: File → From Internet is a catalogue of over 20,000
-CPC titles on external sources, with search, a filter per source,
-and the same title from several places grouped into one card:
+CPC titles on external sources, with search, a filter per source, favorites (the heart on each
+title, and their own filter), and the same title from several places grouped into one card:
 
 * Internet Archive's CPC library,
 * CPC-Power, its database of 20,000 programs (its export, fetched once a day),
