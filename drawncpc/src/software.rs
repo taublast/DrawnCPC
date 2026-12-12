@@ -336,6 +336,8 @@ fn favorite_text(on: bool) -> &'static str {
 const HEART: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/></svg>";
 const HEART_OUTLINE: &str = "<svg viewBox='0 0 24 24'><path fill='#fff' d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/></svg>";
 const HEART_RED: u32 = 0xFFE8_4A5F;
+/// A heart that is off: quiet, a step above the card's edge.
+const HEART_OFF: u32 = 0xFF4E5568;
 
 /// A heart that puts a title in the favorites or takes it out (`on`: it is in); `tapped` gets
 /// the heart's id.
@@ -356,7 +358,7 @@ fn heart(on: bool, icon: &mut Handle<SkiaSvg>, tapped: impl Fn(&mut App, &mut Cx
             SkiaSvg::from_string(if on { HEART } else { HEART_OUTLINE })
                 .width_request(20)
                 .height_request(20)
-                .tint_color(Color::new(if on { HEART_RED } else { MUTED }))
+                .tint_color(Color::new(if on { HEART_RED } else { HEART_OFF }))
                 .horizontal_options(LayoutOptions::Center)
                 .vertical_options(LayoutOptions::Center)
                 .accessibility_role(Aria::PRESENTATION)
@@ -373,7 +375,7 @@ fn show_heart(cx: &mut Cx, shape: Handle<SkiaShape>, icon: Handle<SkiaSvg>, on: 
     }
     if let Some(mut i) = cx.get_mut(icon) {
         i.set_svg_string(if on { HEART } else { HEART_OUTLINE });
-        i.set_tint_color(Color::new(if on { HEART_RED } else { MUTED }));
+        i.set_tint_color(Color::new(if on { HEART_RED } else { HEART_OFF }));
     }
 }
 
