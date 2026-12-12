@@ -205,8 +205,6 @@ pub struct App {
     disk_dialog: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     /// Where the disk last put in drive A is noted, to put it back at the next start.
     last_disk_file: Option<PathBuf>,
-    /// The top bar's Hire Me link and its one-time note.
-    hire: Hire,
     /// The tuning panel's drive test: milliseconds into its three-second round.
     drive_test: Option<f32>,
     /// Emulated time since the disk in drive A was last checked for writes (`keep_written_disk`).
@@ -300,7 +298,6 @@ impl App {
             keyboard_height: 0.0,
             drawn_keys: cpc_keyboard::DrawnKeys::default(),
             last_disk_file: files.as_ref().map(|d| d.join("last-disk.txt")),
-            hire: Hire::load(data.as_ref().map(|d| d.join("hire-me.txt"))),
             #[cfg(not(target_os = "emscripten"))]
             disk_dialog: None,
             drive_test: None,
@@ -659,7 +656,6 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
 
     let halted = app.halted();
     let run_us = if halted { 0.0 } else { refresh_us(delta, drawnui::display_refresh_rate(), &mut app.drift_us) };
-    hire_tick(app, run_us);
     let mut steps = steps_due(&mut app.pending_us, run_us);
     if !halted {
         steps = app.sound.pace(steps);
@@ -1069,7 +1065,6 @@ pub(crate) fn put_in_deck(app: &mut App, cx: &mut Cx, tape: Disk) {
 
 /// Types what loads the tape's first program; the deck plays it when the CPC runs the motor.
 pub(crate) fn start_tape(app: &mut App) {
-    app.hire.program_started();
     app.typer.type_line("|tape");
     app.typer.type_line("run\"");
     // "Press PLAY then any key:" is on the screen by then.
@@ -1226,7 +1221,6 @@ fn show_disk(app: &mut App, cx: &mut Cx) {
 /// starts the program that plays it (`helpers`).
 pub(crate) fn start_disk(app: &mut App, cx: &mut Cx, after_boot: bool) {
     let Some(disk) = app.disk.clone() else { return };
-    app.hire.program_started();
     if let Some(helper) = helpers::helper_for(&disk.image, app.disk_music) {
         helpers::run(app, cx, helper, disk);
         return;
@@ -1564,100 +1558,6 @@ fn catalog_button() -> Build<SkiaShape> {
 /// Nick Kovalsky's page, where the app's Hire Me buttons lead.
 pub(crate) const HIRE_URL: &str = "https://taublast.github.io/about/";
 
-/// Running time of a started program before the top bar's Hire Me link asks once.
-const HIRE_NOTE_AFTER_US: f64 = 180_000_000.0;
-
-/// The top bar's Hire Me link: a quiet "Hire Me", and once ever, a few minutes into the first
-/// program, "Like DrawnCPC? Hire Me" with a close button. It stays in the bar, off the CPC's screen.
-#[derive(Default)]
-pub(crate) struct Hire {
-    /// Noted once shown: it never asks again.
-    file: Option<PathBuf>,
-    asked: bool,
-    /// Emulated time since a program was started, while the note waits.
-    running_us: Option<f64>,
-    /// The note shows now.
-    pub(crate) note: bool,
-}
-
-impl Hire {
-    fn load(file: Option<PathBuf>) -> Self {
-        let asked = file.as_ref().is_some_and(|f| f.exists());
-        Self { file, asked, ..Self::default() }
-    }
-
-    fn program_started(&mut self) {
-        if !self.asked && self.running_us.is_none() {
-            self.running_us = Some(0.0);
-        }
-    }
-}
-
-/// Counts the started program's running time; the note shows when the bar is on screen and wide
-/// enough to hold it, and is noted as asked at once.
-fn hire_tick(app: &mut App, run_us: f64) {
-    let Some(running) = app.hire.running_us.as_mut() else { return };
-    *running += run_us;
-    if *running < HIRE_NOTE_AFTER_US || app.fullscreen || app.menu.narrow != Some(false) {
-        return;
-    }
-    app.hire.running_us = None;
-    app.hire.asked = true;
-    app.hire.note = true;
-    if let Some(file) = &app.hire.file {
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        let _ = std::fs::write(file, "asked\n");
-    }
-}
-
-fn hire_link() -> Build<SkiaShape> {
-    SkiaShape::new()
-        .corner_radius(6)
-        .padding((8, 4))
-        .vertical_options(LayoutOptions::Center)
-        .accessibility_role(Aria::LINK)
-        .accessibility_can_interact(Some(true))
-        .accessibility_label(tr("Hire Nick Kovalsky"))
-        .tooltip(tr("Hire Nick Kovalsky"))
-        .observe(|me, app: &App| {
-            me.set_is_visible(app.menu.narrow == Some(false));
-            me.set_background_color(if app.hire.note { Color::new(tools::SELECTED) } else { Color::TRANSPARENT });
-        })
-        .on_hovered(|me, app: &mut App, _cx, on| {
-            let rest = if app.hire.note { Color::new(tools::SELECTED) } else { Color::TRANSPARENT };
-            me.set_background_color(if on { Color::new(menu::BUTTON_HOVER) } else { rest });
-        })
-        .on_tapped(|_me, app: &mut App, cx| {
-            menu::leave_bar(app, cx);
-            app.hire.note = false;
-            cx.open_url(HIRE_URL);
-        })
-        .children(SkiaRow::new().spacing(8).vertical_options(LayoutOptions::Center).children((
-            SkiaLabel::new(tr("Hire Me"))
-                .font_size(13)
-                .text_color(Color::new(TEXT_DIM))
-                .vertical_options(LayoutOptions::Center)
-                .accessibility_live(Aria::LIVE_POLITE)
-                .observe(|me, app: &App| {
-                    me.set_text(if app.hire.note { tr("Like DrawnCPC? Hire Me") } else { tr("Hire Me") });
-                    me.set_text_color(Color::new(if app.hire.note { tools::ACCENT } else { TEXT_DIM }));
-                }),
-            SkiaLabel::new("\u{00D7}")
-                .font_size(15)
-                .text_color(Color::new(TEXT_DIM))
-                .padding((4, 0))
-                .vertical_options(LayoutOptions::Center)
-                .accessibility_role(Aria::BUTTON)
-                .accessibility_can_interact(Some(true))
-                .accessibility_label(tr("Close"))
-                .tooltip(tr("Close"))
-                .observe(|me, app: &App| me.set_is_visible(app.hire.note))
-                .on_tapped(|_me, app: &mut App, _cx| app.hire.note = false),
-        )))
-}
-
 /// A file name for the top bar, at most `SHORT_NAME` characters: a longer one keeps its start and
 /// its extension around an ellipsis ("Arkanoid (UK) (1987) (Tr….dsk").
 fn short_name(name: &str) -> String {
@@ -1698,7 +1598,6 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 menu::titles(app),
             )),
             SkiaRow::new().spacing(4).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::Center).children((
-            hire_link(),
             fullscreen_button(),
             catalog_button(),
             keyboard_button(app),
