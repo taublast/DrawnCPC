@@ -1426,7 +1426,13 @@ fn a_drag_on_the_picture_steers_the_joystick_and_a_tap_fires() {
     h.ui.pointer_touch(drawnui::PointerKind::Up, x - 60.0, y, t);
     run_ms(&mut h, 200.0);
     assert!(!held(&h, "JoystickLeft") && !held(&h, "JoystickFire1"), "keys stay down after both fingers lifted");
-    // Beside the picture (the black around it): nothing.
+    // Under the picture (the drawn keyboard is hidden): it steers there too.
+    move_to(&mut h, drawnui::PointerKind::Down, x, r.bottom - 40.0);
+    move_to(&mut h, drawnui::PointerKind::Move, x + 60.0, r.bottom - 40.0);
+    assert!(held(&h, "JoystickRight"), "a drag under the picture does not steer");
+    move_to(&mut h, drawnui::PointerKind::Up, x + 60.0, r.bottom - 40.0);
+    run_ms(&mut h, 100.0);
+    // Beside the picture (the black at its sides): nothing.
     move_to(&mut h, drawnui::PointerKind::Down, r.left + 2.0, y);
     move_to(&mut h, drawnui::PointerKind::Move, r.left + 80.0, y);
     assert!(!held(&h, "JoystickRight"), "a drag beside the picture steers");

@@ -2,7 +2,7 @@
 //! is clickable or touchable, the keys the CPC holds now light up, whatever pressed them. Shift and
 //! CONTROL stay down for the next key (a finger cannot hold two keys at once), a second press lets
 //! them go. It fits its width; on a phone-wide window (`COMPACT_BELOW`) the main block fills the
-//! width with taller keys, and the function and cursor keys line up in a row of their own below it.
+//! width with taller keys, and the function and cursor keys line up in a row of their own above it.
 
 use crate::i18n::{tr, trf};
 use drawnui::Detached;
@@ -22,10 +22,10 @@ pub const MAX_HEIGHT: f32 = HEIGHT;
 pub const COMPACT_BELOW: f32 = 640.0;
 /// The phone layout's rows are this much taller than a key is wide.
 const COMPACT_ROW: f32 = 1.66;
-/// The phone layout: the main block (15 keys) over the row of function and cursor keys.
+/// The phone layout: the row of function and cursor keys over the main block (15 keys).
 pub const COMPACT_WIDTH: f32 = 15.0 * UNIT + 2.0 * PAD;
 pub const COMPACT_HEIGHT: f32 = 6.0 * UNIT * COMPACT_ROW + 2.0 * PAD;
-/// The phone layout's last row, left to right.
+/// The phone layout's first row, left to right.
 const PAD_ROW: [&str; 15] = [
     "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "NumpadPeriod", "ArrowLeft", "ArrowUp",
     "ArrowDown", "ArrowRight",
@@ -37,8 +37,8 @@ fn place(key: &Key, compact: bool) -> (f32, f32, f32, f32) {
         return (key.x, key.y, key.w, key.h);
     }
     match PAD_ROW.iter().position(|k| *k == key.key) {
-        Some(i) => (i as f32, 5.0 * COMPACT_ROW, 1.0, COMPACT_ROW),
-        None => (key.x, key.y * COMPACT_ROW, key.w, key.h * COMPACT_ROW),
+        Some(i) => (i as f32, 0.0, 1.0, COMPACT_ROW),
+        None => (key.x, (key.y + 1.0) * COMPACT_ROW, key.w, key.h * COMPACT_ROW),
     }
 }
 

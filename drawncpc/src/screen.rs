@@ -85,10 +85,10 @@ pub struct Screen {
     /// A tap on the picture: one shot of fire, taken by the app.
     pub tap_fire: bool,
     /// Where the drag steers from (it follows the finger past `STICK_RADIUS`) and the finger now,
-    /// in the control's own pixels.
+    /// in the gestures' pixels.
     anchor: Option<Point>,
     finger: Point,
-    /// The picture's rect in the control's own pixels and the pixels per point, from the last paint.
+    /// Where the joystick takes presses (the picture and the room under it), in the gestures' pixels and the pixels per point, from the last paint.
     area: Cell<Rect>,
     scale: Cell<f32>,
 }
@@ -228,10 +228,9 @@ impl Screen {
     }
 
     /// Where the drag steers from and where it points, faint over the picture while it lasts.
-    fn paint_stick(&self, cx: &mut PaintCx, r: Rect) {
+    fn paint_stick(&self, cx: &mut PaintCx) {
         let Some(anchor) = self.anchor else { return };
-        let at = |p: Point| Point::new(r.left + p.x, r.top + p.y);
-        let (center, scale) = (at(anchor), cx.scale);
+        let (center, scale) = (anchor, cx.scale);
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_style(PaintStyle::Stroke);
@@ -266,14 +265,18 @@ impl Control for Screen {
         let k = (r.width() / w).min(r.height() / h);
         let (dw, dh) = (w * k, h * k);
         let dst = Rect::from_xywh(r.left + (r.width() - dw) / 2.0, r.top + (r.height() - dh) / 2.0, dw, dh);
-        self.area.set(dst.with_offset((-r.left, -r.top)));
+        // The joystick takes the picture and the room under it (where the drawn keyboard sits
+        // when shown): a thumb there does not cover the game.
+        let mut area = dst;
+        area.bottom = r.bottom;
+        self.area.set(area);
         self.scale.set(cx.scale);
         let linear = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
         if !(self.curved && self.paint_curved(cx, frame, dst, k, linear)) {
             let filter = if self.smooth { FilterMode::Linear } else { FilterMode::Nearest };
             cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, SamplingOptions::new(filter, MipmapMode::None), &Paint::default());
         }
-        self.paint_stick(cx, r);
+        self.paint_stick(cx);
     }
 
     /// With the joystick on, a press on the picture steers by dragging and fires by a tap, a
