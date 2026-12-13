@@ -274,6 +274,10 @@ Each of these is a branch of its own (`core/<what it does>`).
   CRTC and Gate Array follow.
 * **Amstrad** allows the CPC ROMs to be shipped with emulators.
 
+## Hire Me
+
+Need an app like this? Building cross-platform apps for desktop, mobile and web. **[Contact](https://taublast.github.io/about/)**
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
