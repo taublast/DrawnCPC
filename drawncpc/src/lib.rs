@@ -146,6 +146,8 @@ pub struct App {
     held: Vec<Held>,
     /// A Shift key is down on the PC.
     host_shift: bool,
+    /// The joystick inputs a drag on the screen holds now (`screen::STICK_*`).
+    stick: u8,
     /// Keys held that type characters, newest last: the newest decides the CPC's Shift.
     typed: Vec<Typed>,
     disk: Option<Disk>,
@@ -263,6 +265,7 @@ impl App {
             drift_us: 0.0,
             held: Vec::new(),
             host_shift: false,
+            stick: 0,
             typed: Vec::new(),
             disk,
             tape: None,
@@ -395,6 +398,30 @@ impl App {
         }
         self.typed.clear();
         self.host_shift = false;
+    }
+
+    /// The joystick follows a drag on the screen: inputs it now holds go down, those it let go
+    /// come up; a tap is one shot of fire (held its shortest time).
+    fn steer(&mut self, stick: u8, tap_fire: bool) {
+        const INPUTS: [(u8, &str); 5] = [
+            (screen::STICK_UP, "JoystickUp"),
+            (screen::STICK_DOWN, "JoystickDown"),
+            (screen::STICK_LEFT, "JoystickLeft"),
+            (screen::STICK_RIGHT, "JoystickRight"),
+            (screen::STICK_FIRE, "JoystickFire1"),
+        ];
+        for (bit, key) in INPUTS {
+            match (self.stick & bit != 0, stick & bit != 0) {
+                (false, true) => self.press(key),
+                (true, false) => self.release(key),
+                _ => {}
+            }
+        }
+        self.stick = stick;
+        if tap_fire && stick & screen::STICK_FIRE == 0 {
+            self.press("JoystickFire1");
+            self.release("JoystickFire1");
+        }
     }
 
     /// A CPC key goes down (or stays down if it was being let go).
@@ -608,15 +635,22 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
             view.set_height_request(height);
         }
     }
-    let (keys, lost) = match cx.get_mut(app.screen) {
+    let joystick = app.joystick.on;
+    let (keys, lost, stick, tap_fire) = match cx.get_mut(app.screen) {
         Some(mut screen) => {
             let screen = screen.control_mut();
-            (std::mem::take(&mut screen.keys), std::mem::take(&mut screen.focus_lost))
+            screen.joystick = joystick;
+            let stick = if joystick { screen.stick } else { 0 };
+            (std::mem::take(&mut screen.keys), std::mem::take(&mut screen.focus_lost), stick, std::mem::take(&mut screen.tap_fire) && joystick)
         }
         None => return,
     };
     if lost {
         app.release_all();
+        app.stick = 0;
+    }
+    if !app.tools.frozen {
+        app.steer(stick, tap_fire);
     }
     // The screenshot key, also while frozen; the CPC never gets it.
     // With Alt (Alt+S) only the press with Alt held is the screenshot's: the key alone stays the
@@ -1815,6 +1849,9 @@ pub fn ui(disk: Option<Disk>, data: Option<PathBuf>, audio: Option<Audio>) -> Ui
         .font("Default", &asset("OpenSans-Regular.ttf"))
         .font(tools::MONO, &asset("JetBrainsMono-Regular.ttf"))
         .background(Color::BLACK)
+        // Full screen: in the browser the canvas owns every touch (no selection, long-press menu,
+        // page bounce or pull-down starting on it).
+        .gestures(GesturesMode::Lock)
         .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
         .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
         .on_key_down(|app: &mut App, event, cx| update::escape(app, event, cx) || menu::key(app, event, cx) || tools::escape(app, event, cx))

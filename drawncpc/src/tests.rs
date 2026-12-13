@@ -1376,3 +1376,59 @@ fn commands_curved_screen_bends_the_picture_and_rounds_its_corners() {
     assert!(bent > text / 2, "the CPC's text still shows: {text} -> {bent}");
 }
 
+
+/// Joystick on: a drag on the CPC picture steers 8 ways, a tap fires, a second finger holds fire;
+/// a drag that starts beside the picture does nothing; lifting lets everything go.
+#[test]
+fn a_drag_on_the_picture_steers_the_joystick_and_a_tap_fires() {
+    let mut h = host(1280, 800);
+    run_ms(&mut h, 200.0);
+    let r = h.rect(h.ui.state.screen);
+    let (x, y) = (r.center_x(), r.center_y());
+    let move_to = |h: &mut Headless<App>, kind: drawnui::PointerKind, x: f32, y: f32| {
+        let t = h.time_ms();
+        h.ui.pointer(kind, x, y, t);
+        run_ms(h, 60.0);
+    };
+    move_to(&mut h, drawnui::PointerKind::Down, x, y);
+    move_to(&mut h, drawnui::PointerKind::Move, x + 60.0, y);
+    assert!(held(&h, "JoystickRight") && !held(&h, "JoystickUp"), "a drag right does not steer right");
+    move_to(&mut h, drawnui::PointerKind::Move, x + 60.0, y - 60.0);
+    assert!(held(&h, "JoystickRight") && held(&h, "JoystickUp"), "a drag up-right does not steer up-right");
+    // Back the other way: the point it steers from followed the finger, so it turns at once.
+    move_to(&mut h, drawnui::PointerKind::Move, x, y - 60.0);
+    assert!(held(&h, "JoystickLeft") && !held(&h, "JoystickRight"), "turning back does not steer back");
+    move_to(&mut h, drawnui::PointerKind::Up, x, y - 60.0);
+    run_ms(&mut h, 100.0);
+    for key in ["JoystickUp", "JoystickDown", "JoystickLeft", "JoystickRight", "JoystickFire1"] {
+        assert!(!held(&h, key), "{key} stays down after the finger lifted");
+    }
+    // A tap fires once.
+    move_to(&mut h, drawnui::PointerKind::Down, x, y);
+    let t = h.time_ms();
+    h.ui.pointer(drawnui::PointerKind::Up, x, y, t);
+    h.frame_after(20.0);
+    let fired = held(&h, "JoystickFire1");
+    run_ms(&mut h, 200.0);
+    assert!(fired, "a tap does not fire");
+    assert!(!held(&h, "JoystickFire1"), "fire stays down after a tap");
+    // A second finger holds fire while the first steers.
+    let t = h.time_ms();
+    h.ui.pointer_touch(drawnui::PointerKind::Down, x, y, t);
+    run_ms(&mut h, 60.0);
+    let t = h.time_ms();
+    h.ui.pointer_finger(2, drawnui::PointerKind::Down, x + 100.0, y + 100.0, t);
+    h.ui.pointer_touch(drawnui::PointerKind::Move, x - 60.0, y, t);
+    run_ms(&mut h, 60.0);
+    assert!(held(&h, "JoystickLeft") && held(&h, "JoystickFire1"), "a second finger does not hold fire");
+    let t = h.time_ms();
+    h.ui.pointer_finger(2, drawnui::PointerKind::Up, x + 100.0, y + 100.0, t);
+    h.ui.pointer_touch(drawnui::PointerKind::Up, x - 60.0, y, t);
+    run_ms(&mut h, 200.0);
+    assert!(!held(&h, "JoystickLeft") && !held(&h, "JoystickFire1"), "keys stay down after both fingers lifted");
+    // Beside the picture (the black around it): nothing.
+    move_to(&mut h, drawnui::PointerKind::Down, r.left + 2.0, y);
+    move_to(&mut h, drawnui::PointerKind::Move, r.left + 80.0, y);
+    assert!(!held(&h, "JoystickRight"), "a drag beside the picture steers");
+    move_to(&mut h, drawnui::PointerKind::Up, r.left + 80.0, y);
+}

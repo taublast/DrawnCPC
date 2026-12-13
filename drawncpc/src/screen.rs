@@ -2,9 +2,11 @@
 //! While it has the focus every key goes to the CPC (Tab, Escape and Enter included), except the
 //! function keys and Alt, which stay the app's (the menus).
 
+use std::cell::Cell;
+
 use drawnui::prelude::*;
 use drawnui::skia::runtime_effect::ChildPtr;
-use drawnui::skia::{Data, FilterMode, Image, MipmapMode, Paint, RuntimeEffect, SamplingOptions, TileMode};
+use drawnui::skia::{Data, FilterMode, Image, MipmapMode, Paint, PaintCap, PaintStyle, RuntimeEffect, SamplingOptions, TileMode};
 use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 
 /// A key event for the CPC, in the order the host sent them.
@@ -76,12 +78,66 @@ pub struct Screen {
     pub keys: Vec<KeyInput>,
     /// The screen lost the keyboard: every CPC key is released.
     pub focus_lost: bool,
+    /// The joystick is on (Settings > Joystick): a drag on the picture steers, a tap fires.
+    pub joystick: bool,
+    /// What the drag holds now: `STICK_UP` .. `STICK_FIRE`.
+    pub stick: u8,
+    /// A tap on the picture: one shot of fire, taken by the app.
+    pub tap_fire: bool,
+    /// Where the drag steers from (it follows the finger past `STICK_RADIUS`) and the finger now,
+    /// in the control's own pixels.
+    anchor: Option<Point>,
+    finger: Point,
+    /// The picture's rect in the control's own pixels and the pixels per point, from the last paint.
+    area: Cell<Rect>,
+    scale: Cell<f32>,
+}
+
+pub const STICK_UP: u8 = 1;
+pub const STICK_DOWN: u8 = 2;
+pub const STICK_LEFT: u8 = 4;
+pub const STICK_RIGHT: u8 = 8;
+pub const STICK_FIRE: u8 = 16;
+/// Points a drag moves before it steers (a resting finger is not a direction).
+const STICK_DEAD: f32 = 12.0;
+/// The farthest the finger is from where it steers from: further, that point follows it, so a
+/// turn back steers back at once.
+const STICK_RADIUS: f32 = 40.0;
+
+/// The directions of a drag `v` long past the dead zone: 8 ways, each 45 degrees wide.
+fn stick_of(v: Point, dead: f32) -> u8 {
+    let len = v.length();
+    if len < dead {
+        return 0;
+    }
+    // sin(22.5 degrees): an axis counts when the drag leans that way by more than half a sector.
+    let lean = 0.383 * len;
+    let mut bits = 0;
+    if v.y < -lean { bits |= STICK_UP; }
+    if v.y > lean { bits |= STICK_DOWN; }
+    if v.x < -lean { bits |= STICK_LEFT; }
+    if v.x > lean { bits |= STICK_RIGHT; }
+    bits
 }
 
 impl Screen {
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Build<Screen> {
-        Build::new(Screen { frame: None, smooth: false, curved: true, keys: Vec::new(), focus_lost: false }).can_be_focused(true)
+        Build::new(Screen {
+            frame: None,
+            smooth: false,
+            curved: true,
+            keys: Vec::new(),
+            focus_lost: false,
+            joystick: false,
+            stick: 0,
+            tap_fire: false,
+            anchor: None,
+            finger: Point::default(),
+            area: Cell::new(Rect::default()),
+            scale: Cell::new(1.0),
+        })
+        .can_be_focused(true)
     }
 
     /// The picture on curved glass; false when the shader cannot be made (then it is drawn flat).
@@ -110,6 +166,97 @@ impl Screen {
     }
 }
 
+impl Screen {
+    /// The joystick's share of a gesture; false when it is not the joystick's (outside the picture).
+    fn stick_gesture(&mut self, cx: &mut GestureCx, gesture: &Gesture) -> bool {
+        let point = cx.point;
+        let scale = self.scale.get();
+        let before = (self.stick, self.anchor);
+        match gesture.kind {
+            GestureKind::Down => {
+                if self.anchor.is_none() && !inside(self.area.get(), point) {
+                    return false;
+                }
+                cx.focus();
+                if self.anchor.is_none() {
+                    self.anchor = Some(point);
+                    self.finger = point;
+                }
+                // A second finger, or the right button, holds fire.
+                if gesture.touches >= 2 || gesture.button == MouseButton::Right {
+                    self.stick |= STICK_FIRE;
+                }
+            }
+            GestureKind::Panning => {
+                let Some(mut anchor) = self.anchor else { return false };
+                self.finger = point;
+                let v = point - anchor;
+                let reach = STICK_RADIUS * scale;
+                if v.length() > reach {
+                    anchor = point - v * (reach / v.length());
+                    self.anchor = Some(anchor);
+                }
+                let fire = if gesture.touches >= 2 || gesture.button == MouseButton::Right { STICK_FIRE } else { 0 };
+                self.stick = stick_of(point - anchor, STICK_DEAD * scale) | fire;
+            }
+            GestureKind::Tapped => {
+                if self.anchor.is_none() && !inside(self.area.get(), point) {
+                    return false;
+                }
+                if gesture.button == MouseButton::Left {
+                    self.tap_fire = true;
+                }
+            }
+            GestureKind::Up => {
+                if self.anchor.is_none() {
+                    return false;
+                }
+                // The second finger lifted: fire lets go, the first one still steers.
+                if gesture.touches >= 2 && gesture.touch {
+                    self.stick &= !STICK_FIRE;
+                } else {
+                    self.anchor = None;
+                    self.stick = 0;
+                }
+            }
+            _ => return false,
+        }
+        if before != (self.stick, self.anchor) {
+            cx.invalidate(Dirty::DRAW);
+        }
+        true
+    }
+
+    /// Where the drag steers from and where it points, faint over the picture while it lasts.
+    fn paint_stick(&self, cx: &mut PaintCx, r: Rect) {
+        let Some(anchor) = self.anchor else { return };
+        let at = |p: Point| Point::new(r.left + p.x, r.top + p.y);
+        let (center, scale) = (at(anchor), cx.scale);
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        paint.set_style(PaintStyle::Stroke);
+        paint.set_stroke_width(2.0 * scale);
+        paint.set_color(Color::from_argb(110, 255, 255, 255));
+        cx.canvas.draw_circle(center, STICK_RADIUS * scale, &paint);
+        let dir = self.stick & !STICK_FIRE;
+        if dir != 0 {
+            let x = (dir & STICK_RIGHT != 0) as i32 - (dir & STICK_LEFT != 0) as i32;
+            let y = (dir & STICK_DOWN != 0) as i32 - (dir & STICK_UP != 0) as i32;
+            let d = Point::new(x as f32, y as f32);
+            let d = d * (1.0 / d.length());
+            paint.set_stroke_width(4.0 * scale);
+            paint.set_stroke_cap(PaintCap::Round);
+            paint.set_color(Color::from_argb(200, 255, 255, 255));
+            cx.canvas.draw_line(center, center + d * (STICK_RADIUS * scale), &paint);
+        }
+        if self.stick & STICK_FIRE != 0 {
+            paint.set_style(PaintStyle::Fill);
+            paint.set_color(Color::from_argb(70, 255, 90, 90));
+            cx.canvas.draw_circle(center, STICK_RADIUS * scale, &paint);
+        }
+    }
+}
+
 impl Control for Screen {
     fn paint(&self, cx: &mut PaintCx) {
         let Some(frame) = &self.frame else { return };
@@ -119,18 +266,25 @@ impl Control for Screen {
         let k = (r.width() / w).min(r.height() / h);
         let (dw, dh) = (w * k, h * k);
         let dst = Rect::from_xywh(r.left + (r.width() - dw) / 2.0, r.top + (r.height() - dh) / 2.0, dw, dh);
+        self.area.set(dst.with_offset((-r.left, -r.top)));
+        self.scale.set(cx.scale);
         let linear = SamplingOptions::new(FilterMode::Linear, MipmapMode::None);
-        if self.curved && self.paint_curved(cx, frame, dst, k, linear) {
-            return;
+        if !(self.curved && self.paint_curved(cx, frame, dst, k, linear)) {
+            let filter = if self.smooth { FilterMode::Linear } else { FilterMode::Nearest };
+            cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, SamplingOptions::new(filter, MipmapMode::None), &Paint::default());
         }
-        let filter = if self.smooth { FilterMode::Linear } else { FilterMode::Nearest };
-        cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, SamplingOptions::new(filter, MipmapMode::None), &Paint::default());
+        self.paint_stick(cx, r);
     }
 
+    /// With the joystick on, a press on the picture steers by dragging and fires by a tap, a
+    /// second finger or the right mouse button (held fire). Presses outside the picture do not.
     /// A press on the screen gives it the keyboard. It takes the press and the tap: the canvas
     /// hands the focus to the control that took the completed tap (one that can be focused) and
     /// clears it for a tap over nothing.
     fn on_gesture(&mut self, cx: &mut GestureCx, gesture: &Gesture) -> Handled {
+        if self.joystick && self.stick_gesture(cx, gesture) {
+            return Handled::Yes;
+        }
         match gesture.kind {
             GestureKind::Down => {
                 cx.focus();
@@ -177,4 +331,9 @@ impl Control for Screen {
     fn accessibility_role(&self) -> Option<&'static str> {
         Some(Aria::IMG)
     }
+}
+
+/// `point` lies on `area` (edges included).
+fn inside(area: Rect, point: Point) -> bool {
+    point.x >= area.left && point.x <= area.right && point.y >= area.top && point.y <= area.bottom
 }

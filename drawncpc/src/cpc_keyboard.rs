@@ -21,7 +21,7 @@ pub const MAX_HEIGHT: f32 = HEIGHT;
 /// Below this window width (points) the keyboard takes its phone layout.
 pub const COMPACT_BELOW: f32 = 640.0;
 /// The phone layout's rows are this much taller than a key is wide.
-const COMPACT_ROW: f32 = 1.8;
+const COMPACT_ROW: f32 = 1.66;
 /// The phone layout: the main block (15 keys) over the row of function and cursor keys.
 pub const COMPACT_WIDTH: f32 = 15.0 * UNIT + 2.0 * PAD;
 pub const COMPACT_HEIGHT: f32 = 6.0 * UNIT * COMPACT_ROW + 2.0 * PAD;

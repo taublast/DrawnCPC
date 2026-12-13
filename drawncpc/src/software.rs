@@ -37,6 +37,9 @@ const LOAD_MORE_OFFSET: f32 = 1200.0;
 /// A card's width and the room between cards: the columns follow from the window's width.
 const CARD_WIDTH: f32 = 252.0;
 const CARD_GAP: f32 = 14.0;
+/// A card's picture height; on a phone, with two cards a row, shorter.
+const CARD_PICTURE: f32 = 175.0;
+const CARD_PICTURE_COMPACT: f32 = 110.0;
 
 /// Where a title of a big archive is there, to read its details when it is opened.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -182,6 +185,8 @@ pub struct Software {
     nothing: Handle<SkiaLabel>,
     /// The grid's columns now.
     columns: i32,
+    /// A phone-wide window: cards with shorter pictures.
+    compact: bool,
     /// The list's screen is sliding in: pictures not loaded yet load meanwhile and go on their
     /// cards once it is in place (a picture arriving mid-slide made the slide stop for a moment).
     pub(crate) sliding: bool,
@@ -253,6 +258,10 @@ pub struct Software {
     /// counts the checks shown (wrong letters bring new pictures).
     check_send: Handle<SkiaButton>,
     check_field: Handle<SkiaEditor>,
+    /// The status again, under the check's Send (on a phone the one at the top is out of view).
+    check_status: Handle<SkiaLabel>,
+    /// The status's text now (a new check panel starts with it).
+    status_text: String,
     /// The picture the title's page shows now.
     shot_source: String,
     check_sending: bool,
@@ -974,7 +983,13 @@ pub fn tick(app: &mut App, cx: &mut Cx) {
             }
             // As many columns of cards as the window's width holds.
             let width = (cx.canvas_size().width - 48.0).min(1100.0 - 48.0);
-            let columns = (((width + CARD_GAP) / (CARD_WIDTH + CARD_GAP)).floor() as i32).max(1);
+            let compact = cx.canvas_size().width < crate::cpc_keyboard::COMPACT_BELOW;
+            // A phone: two smaller cards a row, so more titles show at once.
+            let columns = (((width + CARD_GAP) / (CARD_WIDTH + CARD_GAP)).floor() as i32).max(if compact { 2 } else { 1 });
+            if compact != app.software.compact {
+                app.software.compact = compact;
+                app.software.generation += 1;
+            }
             if columns != app.software.columns {
                 app.software.columns = columns;
                 if let Some(mut layout) = cx.get_mut(grid) {
@@ -1157,6 +1172,7 @@ fn meta(entry: &Entry) -> String {
 /// The parts of a card the bind fills.
 #[derive(Default)]
 struct CardHandles {
+    picture: Handle<SkiaLayout>,
     card: Handle<SkiaShape>,
     image: Handle<SkiaImage>,
     kind: Handle<SkiaLabel>,
@@ -1233,7 +1249,7 @@ fn card_template() -> (Build<SkiaShape>, CardHandles) {
         })
         .children(SkiaStack::new().spacing(6).fill_x().children((
             // The kind and the number of versions as badges on the screenshot.
-            SkiaLayer::new().fill_x().height_request(175.0).children((
+            SkiaLayer::new().fill_x().height_request(CARD_PICTURE).assign(&mut h.picture).children((
                 cover(16.0, String::new(), &mut h.cover_title).is_visible(false).assign(&mut h.cover),
                 SkiaImage::new(String::new())
                     .fill()
@@ -1266,6 +1282,12 @@ fn card_template() -> (Build<SkiaShape>, CardHandles) {
 
 /// Card `index` of the grid gets its group: the first version, and how many there are.
 fn bind_card(h: &CardHandles, app: &App, index: usize, cx: &mut Cx) {
+    let picture = if app.software.compact { CARD_PICTURE_COMPACT } else { CARD_PICTURE };
+    if let Some(mut layer) = cx.get_mut(h.picture)
+        && layer.base().p.height_request != picture
+    {
+        layer.set_height_request(picture);
+    }
     let Some(group) = app.software.groups.get(index) else { return };
     let (s, e) = group[0];
     let source = &app.software.sources[s];
@@ -1448,7 +1470,8 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
         .collect();
     // The search, the sources and the count stay at the top while the cards scroll under them.
     let bar: Vec<Detached> = vec![
-        SkiaRow::new()
+        // Wraps: in a phone-wide window Sources goes under the search.
+        SkiaWrap::new()
             .spacing(10)
             .fill_x()
             .children((
@@ -1492,8 +1515,17 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
                 button(tr("Sources…"), tr("The places the list comes from; add your own"), |app: &mut App, cx| cx.go_to(app.shell, "software-sources", true)).horizontal_options(LayoutOptions::End),
             ))
             .into(),
-        SkiaWrap::new().spacing(8).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("Source")).children(buttons).into(),
-        SkiaWrap::new().spacing(4).fill_x().accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("First letter")).children(letter_buttons).into(),
+        // One line each, scrolled sideways where the window is too narrow for it.
+        SkiaScroll::new()
+            .orientation(ScrollOrientation::Horizontal)
+            .fill_x()
+            .content(SkiaRow::new().spacing(8).accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("Source")).children(buttons))
+            .into(),
+        SkiaScroll::new()
+            .orientation(ScrollOrientation::Horizontal)
+            .fill_x()
+            .content(SkiaRow::new().spacing(4).accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("First letter")).children(letter_buttons))
+            .into(),
         SkiaRow::new()
             .spacing(12)
             .children((
@@ -1662,9 +1694,9 @@ fn item_rows(app: &mut App) -> Option<Vec<Detached>> {
             .fill_x()
             .children((
                 if entry.screenshot.is_empty() {
-                    Detached::from(SkiaLayer::new().width_request(480).height_request(350).children(cover(28.0, entry.title.to_uppercase(), &mut Handle::default())))
+                    Detached::from(SkiaLayer::new().width_request(480).height_request(if app.software.compact { 200 } else { 350 }).children(cover(28.0, entry.title.to_uppercase(), &mut Handle::default())))
                 } else {
-                    SkiaImage::new(screenshot).width_request(480).height_request(350).aspect(TransformAspect::AspectFit).accessibility_label(trf("{title} screenshot", &[("title", &entry.title)])).assign(&mut app.software.shot).into()
+                    SkiaImage::new(screenshot).width_request(480).height_request(if app.software.compact { 200 } else { 350 }).aspect(TransformAspect::AspectFit).accessibility_label(trf("{title} screenshot", &[("title", &entry.title)])).assign(&mut app.software.shot).into()
                 },
                 SkiaStack::new().spacing(10).width_request(420).children(details),
             ))
@@ -2046,6 +2078,12 @@ fn check_panel(app: &mut App, letters: Vec<u8>, order: Vec<u8>) -> Build<SkiaSha
                     .assign(&mut app.software.check_field),
                 button(tr("Send"), tr("Sends the letters; the disk downloads when they are right"), send_check).assign(&mut check_send),
             )),
+            tools::page_text(app.software.status_text.clone())
+                .font_size(13)
+                .text_color(Color::new(tools::ACCENT))
+                .fill_x()
+                .accessibility_live(Aria::LIVE_POLITE)
+                .assign(&mut app.software.check_status),
         )));
     app.software.check_send = check_send;
     panel
@@ -2117,9 +2155,12 @@ impl Control for Picture {
     }
 }
 
-fn status(app: &App, cx: &mut Cx, text: &str) {
-    if let Some(mut label) = cx.get_mut(app.software.status) {
-        label.set_text(text.to_owned());
+fn status(app: &mut App, cx: &mut Cx, text: &str) {
+    app.software.status_text = text.to_owned();
+    for handle in [app.software.status, app.software.check_status] {
+        if let Some(mut label) = cx.get_mut(handle) {
+            label.set_text(text.to_owned());
+        }
     }
 }
 
