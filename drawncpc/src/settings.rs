@@ -251,6 +251,7 @@ fn help_page() -> Build<SkiaLayout> {
                 ),
                 if joystick::mac() { tr(" Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops.") } else { "" }
             ),
+            tr("On the screen too: drag on the CPC picture, or under it, to steer, and tap or click to fire. A second finger, or the right mouse button, holds fire while you steer."),
         ]),
         topic(ICON_CODE, tr("Tools"), &[
             tr("Tools > Reset starts the CPC afresh. Cat, |cpm, List and Cls are typed for you; Run types RUN\" and waits for the program's name. The lines you typed come back under Typed lately."),

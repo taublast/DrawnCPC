@@ -37,7 +37,7 @@ DrawnCPC is my homage to Amstrad.
 | **Built-in music player** | .YM chip tunes play in their own player: play, pause, previous, next, title, author and length. |
 | **Faithful chips** | Z80 passes ZEXALL, z80test and Z80 Full Test; CRTC and Gate Array follow the CRTC Compendium: overscan, split screens, rasters, interlace. |
 | **6128 keyboard on screen** | The CPC's own keyboard under its screen, for mouse and touch; keys the CPC holds light up. |
-| **Joystick on the keyboard** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings. |
+| **Joystick on keys or touch** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings; or drag on the screen to steer, tap to fire. |
 | **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
 | **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
 | **Curved screen** | The picture sits on the CPC monitor's curved glass: rounded corners, darker edges, faint reflection; flat on one switch. |
@@ -113,10 +113,14 @@ disk, so the catalogue opens at once and updates in the background.
 * **CPC keyboard on screen.** The keyboard button in the top bar shows the 6128's keyboard under
   its screen: click or touch its keys; SHIFT and CONTROL stay down for the next key. Keys the CPC
   holds light up, whatever pressed them. On a phone-wide window its keys grow taller and the
-  function and cursor keys get a row of their own.
+  function and cursor keys get a row of their own above the others.
 * **Joystick on the keyboard.** Arrows move, Left Ctrl and Right Ctrl fire (the Command keys on a
   Mac, in the app and the browser); Settings → Joystick
   switches it on and off and puts it on any keys.
+* **Joystick on the screen.** Drag on the CPC picture, or under it, to steer in 8 directions, and
+  tap or click to fire; a second finger, or the right mouse button, holds fire while you steer. A
+  faint circle shows where the drag started and an arrow the direction. Phones, tablets and the
+  mouse alike.
 * **Tools.** Reset starts the CPC afresh; Cat, List and Cls are typed for you, Run types RUN" and
   waits for the program's name, and the commands you typed are listed under Typed lately.
 
