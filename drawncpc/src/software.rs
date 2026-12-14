@@ -607,9 +607,29 @@ fn load_sources(app: &mut App, cx: &mut Cx) {
     }
 }
 
+/// Pouet's CPC prods: our helper's short list of them; when it does not answer, pouet.net's own
+/// newest dump. Either lands in `pouet_parsed`.
+fn pouet_check(cx: &mut Cx) {
+    cx.fetch_bytes(&remote::pouet_cpc_url(), |cx, bytes| {
+        when_in_place(cx, move |app: &mut App, cx| {
+            let Some((date, prods)) = remote::pouet_cpc_list(&bytes) else {
+                pouet_dump(cx);
+                return;
+            };
+            let Some(i) = source_index(app, Kind::Pouet) else { return };
+            if date == app.software.pouet_date && !app.software.sources[i].entries.is_empty() {
+                return;
+            }
+            if let Ok(mut s) = app.software.pouet_parsed.lock() {
+                *s = Some(PouetKept { date, prods });
+            }
+        });
+    });
+}
+
 /// Pouet's dumps: the newest one is downloaded (15 MB) only when the kept list comes from an
 /// older one; it is unpacked and read on a thread of its own, and lands in `pouet_parsed`.
-fn pouet_check(cx: &mut Cx) {
+fn pouet_dump(cx: &mut Cx) {
     cx.fetch_bytes(&remote::via(remote::POUET_DUMPS), |cx, bytes| {
         when_in_place(cx, move |app: &mut App, cx| {
             let Some(i) = source_index(app, Kind::Pouet) else { return };
@@ -3264,17 +3284,39 @@ mod tests {
     }
 
     #[test]
+    fn pouet_lists_the_cpc_prods_of_our_short_list() {
+        let mut h = host(1100, 820);
+        open_software(&mut h);
+        let pouet = h.ui.state.software.sources.iter().position(|s| s.kind == Kind::Pouet).unwrap();
+        h.ui.asset(FIRST_LOAD + 2, br#"{"dump_date":"20261209","prods":[{"id":"555","name":"What A Cool Week-End!","type":"demo","platforms":{"78":{"name":"Amstrad CPC"}},"groups":[{"name":"benediction"}]}]}"#.to_vec());
+        for _ in 0..50 {
+            run_ms(&mut h, 20.0);
+            if !h.ui.state.software.sources[pouet].entries.is_empty() {
+                break;
+            }
+        }
+        let source = &h.ui.state.software.sources[pouet];
+        assert_eq!(source.entries.len(), 1);
+        assert_eq!(source.entries[0].title, "What A Cool Week-End!");
+        assert!(source.state == State::Ready);
+        assert_eq!(h.ui.state.software.pouet_date, "20261209");
+    }
+
+    #[test]
     fn pouet_lists_the_cpc_prods_of_its_newest_dump() {
         let mut h = host(1100, 820);
         open_software(&mut h);
         let pouet = h.ui.state.software.sources.iter().position(|s| s.kind == Kind::Pouet).unwrap();
-        h.ui.asset(FIRST_LOAD + 2, br#"{"dumps":{"20261118":{"prods":{"url":"https://data.pouet.net/d.json.gz"}}}}"#.to_vec());
+        // Our helper's short list does not answer: pouet.net's own dump is read.
+        h.ui.asset(FIRST_LOAD + 2, b"pouet.net did not answer".to_vec());
+        run_ms(&mut h, 100.0);
+        h.ui.asset(FIRST_LOAD + 4, br#"{"dumps":{"20261118":{"prods":{"url":"https://data.pouet.net/d.json.gz"}}}}"#.to_vec());
         run_ms(&mut h, 100.0);
         let json = br#"{"prods":[{"id":"555","name":"What A Cool Week-End!","type":"demo","platforms":{"78":{"name":"Amstrad CPC"}},"groups":[{"name":"benediction"}]},{"id":"10","name":"C64 thing","type":"intro","platforms":{"1":{"name":"Commodore 64"}}}]}"#;
         let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
         gz.extend(miniz_oxide::deflate::compress_to_vec(json, 6));
         gz.extend([0u8; 8]);
-        h.ui.asset(FIRST_LOAD + 4, gz);
+        h.ui.asset(FIRST_LOAD + 5, gz);
         for _ in 0..50 {
             run_ms(&mut h, 20.0);
             if !h.ui.state.software.sources[pouet].entries.is_empty() {

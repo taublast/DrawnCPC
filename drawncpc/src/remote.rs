@@ -495,6 +495,19 @@ fn genesis_year(text: &str) -> Option<u32> {
 pub const POUET_DUMPS: &str = "https://data.pouet.net/json.php";
 
 /// The newest dump in the list: its date and the address of its prods (gzip).
+/// Our helper's short list of pouet.net's CPC prods (`/fetch?pouet=cpc`, about 40 KB instead of
+/// the 15 MB dump), on the desktop too.
+pub fn pouet_cpc_url() -> String {
+    format!("{}?pouet=cpc", PROXY.unwrap_or("https://cpc.drawnui.net/fetch"))
+}
+
+/// That list: the dump's date and its CPC prods.
+pub fn pouet_cpc_list(json: &[u8]) -> Option<(String, Vec<PouetProd>)> {
+    let date = serde_json::from_slice::<serde_json::Value>(json).ok()?.get("dump_date")?.as_str()?.to_owned();
+    let prods = pouet_cpc_prods(json)?;
+    (!prods.is_empty()).then_some((date, prods))
+}
+
 pub fn pouet_newest_dump(json: &[u8]) -> Option<(String, String)> {
     let value: serde_json::Value = serde_json::from_slice(json).ok()?;
     let dumps = value.get("dumps")?.as_object()?;
@@ -932,6 +945,15 @@ mod tests {
         let prods = pouet_cpc_prods(&json).unwrap();
         eprintln!("POUET {} CPC prods in {:?}; {:?}", prods.len(), started.elapsed(), prods.iter().take(3).map(|p| (&p.name, &p.kind, &p.groups, &p.download)).collect::<Vec<_>>());
         assert!(prods.len() > 500);
+    }
+
+    #[test]
+    fn the_short_pouet_list_reads() {
+        let json = br#"{"dump_date":"20261209","prods":[{"id":"555","name":"What A Cool Week-End!","type":"demo","releaseDate":"2000-09-15","download":"https://files.scene.org/x.dsk","screenshot":"","platforms":{"78":{"name":"Amstrad CPC"}},"groups":[{"name":"benediction"}],"party":null}]}"#;
+        let (date, prods) = pouet_cpc_list(json).unwrap();
+        assert_eq!((date.as_str(), prods.len(), prods[0].name.as_str()), ("20261209", 1, "What A Cool Week-End!"));
+        assert!(pouet_cpc_list(b"pouet.net did not answer").is_none());
+        assert!(pouet_cpc_list(br#"{"dump_date":"20261209","prods":[]}"#).is_none());
     }
 
     #[test]

@@ -15,6 +15,8 @@
 //                                            a form POST; when the site answers that the download
 //                                            starts in a few seconds (CPC-Power's check), the file
 //                                            is asked for again after that wait and returned
+//   GET /fetch?pouet=cpc                     pouet.net's CPC prods only, from its newest weekly dump
+//                                            (15 MB packed, 160 MB of JSON): {"dump_date", "prods"}
 
 // The sites the browser build reads through this Worker, and no others.
 const HOSTS = [
@@ -126,6 +128,49 @@ async function cpcFilesOfZip(url, size) {
   return out.buffer;
 }
 
+// pouet.net's newest dump, read as it arrives: each prod object of its "prods" array is cut out of
+// the text by counting braces (outside strings), and only those for the Amstrad CPC are kept. The
+// whole dump never sits in memory (160 MB, more than a Worker has).
+async function pouetCpc() {
+  const index = await (await fromSite(new URL("https://data.pouet.net/json.php"), "", null)).json();
+  const date = Object.keys(index.dumps || {}).sort().pop();
+  const url = date && index.dumps[date].prods && index.dumps[date].prods.url;
+  if (!url) throw new Error("no dump listed");
+  const answer = await fromSite(new URL(url), "", null);
+  if (!answer.ok) throw new Error("the dump answered " + answer.status);
+  const text = answer.body.pipeThrough(new DecompressionStream("gzip")).pipeThrough(new TextDecoderStream());
+  const prods = [];
+  let depth = 0, inString = false, escaped = false, start = -1, carry = "";
+  for await (const chunk of text) {
+    const s = carry + chunk;
+    for (let i = carry.length; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === 92) escaped = true;
+        else if (c === 34) inString = false;
+      } else if (c === 34) inString = true;
+      else if (c === 123) { if (++depth === 2) start = i; }
+      else if (c === 125) {
+        if (depth-- === 2) {
+          const one = s.slice(start, i + 1);
+          start = -1;
+          if (one.includes('"Amstrad CPC"')) {
+            const p = JSON.parse(one);
+            if (Object.values(p.platforms || {}).some((v) => v && v.name === "Amstrad CPC")) {
+              const { id, name, type, releaseDate, download, screenshot, platforms, groups, party, party_compo_name, party_place, party_year } = p;
+              prods.push({ id, name, type, releaseDate, download, screenshot, platforms, groups, party, party_compo_name, party_place, party_year });
+            }
+          }
+        }
+      }
+    }
+    // A prod cut by the chunk's end is carried into the next one.
+    if (start >= 0) { carry = s.slice(start); start = 0; } else carry = "";
+  }
+  return JSON.stringify({ dump_date: date, prods });
+}
+
 function reply(body, status, type) {
   return new Response(body, { status, headers: { ...CORS, "Content-Type": type || "text/plain; charset=utf-8" } });
 }
@@ -174,6 +219,21 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") return reply("GET only", 405);
     const self = new URL(request.url);
     if (self.pathname !== "/fetch") return reply("not found", 404);
+    if (self.searchParams.get("pouet") === "cpc") {
+      const cache = caches.default;
+      const key = new Request("https://drawncpc-cors.cache/pouet-cpc");
+      const hit = await cache.match(key);
+      if (hit) return hit;
+      try {
+        const response = new Response(await pouetCpc(), {
+          headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "public, max-age=" + 6 * 3600 },
+        });
+        ctx.waitUntil(cache.put(key, response.clone()));
+        return response;
+      } catch (e) {
+        return reply("pouet.net did not answer: " + e.message, 502);
+      }
+    }
     let target;
     try {
       target = new URL(self.searchParams.get("url") || "");
