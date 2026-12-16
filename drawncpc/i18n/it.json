@@ -559,5 +559,7 @@
  "Remove from favorites": "Togli dai preferiti",
  "Keeps this title in Favorites, or takes it out": "Tiene questo titolo nei Preferiti, o lo toglie",
  "No favorites yet: press the heart on a title.": "Nessun preferito per ora: premi il cuore di un titolo.",
- "On the screen too: drag on the CPC picture, or under it, to steer, and tap or click to fire. A second finger, or the right mouse button, holds fire while you steer.": "Anche sullo schermo: trascina sull'immagine del CPC, o sotto, per muovere, e tocca o fai clic per sparare. Un secondo dito, o il tasto destro del mouse, tiene premuto il fuoco mentre muovi."
+ "On the screen too: drag on the CPC picture, or under it, to steer, and tap or click to fire. A second finger, or the right mouse button, holds fire while you steer.": "Anche sullo schermo: trascina sull'immagine del CPC, o sotto, per muovere, e tocca o fai clic per sparare. Un secondo dito, o il tasto destro del mouse, tiene premuto il fuoco mentre muovi.",
+ "Close": "Chiudi",
+ "Closes the debugger panel": "Chiude il pannello del debugger"
 }

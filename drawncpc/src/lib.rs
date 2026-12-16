@@ -628,6 +628,7 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     menu::set_narrow(app, cx, narrow);
     // The drawn keyboard keeps its proportions as the window's width changes.
     app.drawn_keys.compact = cpc_keyboard::compact_for(width);
+    app.tools.dock_above = width < tools::DOCK_ABOVE_BELOW;
     let height = cpc_keyboard::height_for(width);
     if height != app.keyboard_height {
         app.keyboard_height = height;
@@ -1810,17 +1811,22 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         })
         .assign(&mut app.shell);
     // Drawn anew every CPC frame: no cache.
-    // The CPC's keyboard, when shown, sits under its screen and pushes it up.
-    let cpc = SkiaGrid::new().fill().row_definitions("*, Auto").row_spacing(0).background_color(Color::BLACK).children((
-        SkiaLayer::new().fill().row(0).children((
-            Screen::new()
-                .fill()
-                .observe(|me, app: &App| me.set_accessibility_label(screen_label(app)))
-                .assign(&mut app.screen),
-            tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
-            fullscreen_exit_button(),
+    // The CPC's keyboard, when shown, sits under its screen and pushes it up; an open Debug tool
+    // docks beside the screen (above it on a phone) and takes its room the same way.
+    let cpc = SkiaGrid::new().fill().row_definitions("Auto, *, Auto").row_spacing(0).background_color(Color::BLACK).children((
+        tools::dock_top(app).row(0),
+        SkiaGrid::new().fill().column_definitions("*, Auto").column_spacing(0).row(1).children((
+            SkiaLayer::new().fill().column(0).children((
+                Screen::new()
+                    .fill()
+                    .observe(|me, app: &App| me.set_accessibility_label(screen_label(app)))
+                    .assign(&mut app.screen),
+                tools::badge(app).margin((0.0, 12.0, 0.0, 0.0)),
+                fullscreen_exit_button(),
+            )),
+            tools::dock_side(app).column(1),
         )),
-        cpc_keyboard::view(app).row(1),
+        cpc_keyboard::view(app).row(2),
     ));
     // The app's clock: around everything, so the screens over the CPC keep their ticks (a hidden
     // control's frame loop pauses). The CPC itself runs on the home screen only (`App::halted`).

@@ -1393,7 +1393,6 @@ fn page(rows: Vec<Detached>) -> Build<SkiaScroll> {
 }
 
 fn list_page(app: &mut App) -> Build<SkiaScroll> {
-    app.tools.view = None;
     app.software.page = Some(Page::List);
     app.software.grid_shown = None;
     app.software.limit = PAGE_SIZE;
@@ -1599,7 +1598,6 @@ fn list_page(app: &mut App) -> Build<SkiaScroll> {
 }
 
 fn item_page(app: &mut App) -> Build<SkiaScroll> {
-    app.tools.view = None;
     app.software.page = Some(Page::Item);
     match item_rows(app) {
         Some(rows) => page(rows),
@@ -2525,7 +2523,6 @@ fn source_row(app: &App, i: usize) -> Build<SkiaShape> {
 }
 
 fn sources_page(app: &mut App) -> Build<SkiaScroll> {
-    app.tools.view = None;
     app.software.page = Some(Page::Sources);
     app.software.list_shown = None;
     page(vec![

@@ -88,6 +88,17 @@ pub struct Tools {
     pub view: Option<View>,
     /// The shell's route now: "" while the CPC shows.
     pub route: String,
+    /// Where an open tool docks beside the CPC's screen (desktop) or above it (phones).
+    dock_side: Handle<SkiaLayout>,
+    dock_top: Handle<SkiaLayout>,
+    /// The window is too narrow for a tool beside the CPC's screen: it docks above it.
+    pub(crate) dock_above: bool,
+    /// Where the open tool was put, to move it when the window crosses that width.
+    docked_above: bool,
+    /// The tools opened before the one showing, for Escape (Back) inside the panel.
+    history: Vec<View>,
+    /// The open tool moves to the other dock: no Back step for it.
+    moving: bool,
     address_field: Handle<SkiaEditor>,
     pub(crate) freeze_button: Handle<SkiaButton>,
     /// The Freeze button's state shown: set from the frame, as the button's own tap cannot reach
@@ -218,6 +229,15 @@ pub(crate) fn set_note(app: &App, cx: &mut Cx, text: &str) {
 
 /// Every frame: the open view follows the CPC (memory and code change as it runs).
 pub fn tick(app: &mut App, cx: &mut Cx) {
+    // The window crossed the width where the dock moves: the open tool moves with it.
+    if let Some(view) = app.tools.view
+        && app.tools.dock_above != app.tools.docked_above
+    {
+        app.tools.view = None;
+        app.tools.moving = true;
+        open(app, cx, view);
+        app.tools.moving = false;
+    }
     if app.tools.view.is_some()
         && app.tools.freeze_shown != Some(app.tools.frozen)
         && let Some(mut button) = cx.get_mut(app.tools.freeze_button)
@@ -526,14 +546,22 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
     if view == View::Map && !memory_map::on() {
         memory_map::record(true);
     }
-    let route = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, route, _)| route);
-    if !crate::screen_over(app, cx, route) {
-        return;
+    if let Some(shown) = app.tools.view
+        && !app.tools.moving
+    {
+        app.tools.history.push(shown);
     }
-    cx.go_to(app.shell, route, true);
-    // The keyboard leaves the CPC while a tool shows (Escape goes back, not the CPC's ESC); the
-    // hex editor takes it, to type at once.
-    cx.focus(None::<ControlId>);
+    // A tool docks beside the CPC's screen (above it on a phone) and the CPC runs and takes its
+    // keys as usual; a Software or Settings screen over the CPC closes first.
+    if !app.tools.route.is_empty() {
+        cx.pop_to_root(app.shell);
+    }
+    app.tools.docked_above = app.tools.dock_above;
+    let (host, other) = if app.tools.dock_above { (app.tools.dock_top, app.tools.dock_side) } else { (app.tools.dock_side, app.tools.dock_top) };
+    cx.clear_children(other);
+    cx.clear_children(host);
+    let content = docked(app, view);
+    cx.add_child(host, content);
     if view == View::Memory {
         cx.postpone_before_draw(|app: &mut App, cx| cx.focus(Some(app.tools.grid)));
     }
@@ -547,21 +575,84 @@ pub fn route_changed(app: &mut App, cx: &mut Cx, route: &str) {
     app.tools.route = route.to_owned();
     crate::software::route_changed(app, route);
     // The tool on top, if the top screen is one (Back from a screen over it shows it again).
-    let name = route.split(['?', '/']).next().unwrap_or(route);
-    app.tools.view = ROUTES.iter().find(|(_, r, _)| *r == name).map(|(view, ..)| *view);
     if route.is_empty() {
         app.software.page = None;
         cx.focus(Some(app.screen));
     }
 }
 
+/// The docked tool closes; the CPC takes the whole room again.
+pub fn close(app: &mut App, cx: &mut Cx) {
+    app.tools.view = None;
+    app.tools.history.clear();
+    cx.clear_children(app.tools.dock_side);
+    cx.clear_children(app.tools.dock_top);
+    cx.focus(Some(app.screen));
+}
+
+/// Desktop: the dock beside the CPC's screen; it takes its width only while a tool is open.
+pub fn dock_side(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill_y()
+        .width_request(DOCK_WIDTH)
+        .observe(|me, app: &App| me.set_is_visible(app.tools.view.is_some() && !app.tools.docked_above))
+        .assign(&mut app.tools.dock_side)
+}
+
+/// Phones: the dock above the CPC's screen.
+pub fn dock_top(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill_x()
+        .height_request(DOCK_HEIGHT)
+        .observe(|me, app: &App| me.set_is_visible(app.tools.view.is_some() && app.tools.docked_above))
+        .assign(&mut app.tools.dock_top)
+}
+
+const DOCK_WIDTH: f32 = 520.0;
+/// Narrower windows dock a tool above the CPC's screen: beside it the screen would be too small.
+pub const DOCK_ABOVE_BELOW: f32 = 1000.0;
+const DOCK_HEIGHT: f32 = 340.0;
+
+/// A tool in the dock: its title and a close button over its screen, which scrolls.
+fn docked(app: &mut App, view: View) -> Detached {
+    let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| tr(title));
+    SkiaGrid::new()
+        .fill()
+        .row_definitions("Auto, *")
+        .row_spacing(0)
+        .background_color(Color::new(PAGE))
+        .children((
+            SkiaGrid::new().fill_x().column_definitions("*, Auto").padding((16, 6, 8, 6)).background_color(Color::new(NAV)).row(0).children((
+                page_text(title).font_size(15).text_color(Color::new(TEXT)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::HEADING).column(0),
+                button(tr("Close"), tr("Closes the debugger panel"), |app: &mut App, cx| close(app, cx)).column(1),
+            )),
+            page(app, view).row(1),
+        ))
+        .into()
+}
+
 /// Escape that nothing else took, on a tool screen: back to the CPC.
+/// With the keyboard in the docked tool, it goes back to the tool before, then closes the panel;
+/// on the CPC's screen Escape stays the CPC's ESC key.
 pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
-    let back = event.kind == KeyKind::Down && event.key == "Escape" && !event.handled && !app.tools.route.is_empty();
-    if back {
+    let down = event.kind == KeyKind::Down && event.key == "Escape" && !event.handled;
+    if down && !app.tools.route.is_empty() {
         cx.go_back(app.shell, true);
+        return true;
     }
-    back
+    if !down || app.tools.view.is_none() || cx.focused() == Some(ControlId::from(app.screen)) {
+        return false;
+    }
+    match app.tools.history.pop() {
+        Some(before) => {
+            app.tools.view = None;
+            app.tools.moving = true;
+            open(app, cx, before);
+            app.tools.moving = false;
+        }
+        None => close(app, cx),
+    }
+    true
 }
 
 /// The screen of `view`, built by the shell when it is navigated to.
@@ -592,13 +683,16 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
         .fill_x()
         .accessibility_label(title)
         .assign(&mut app.tools.body);
-    let mut rows: Vec<Detached> = vec![Detached::from(SkiaRow::new().spacing(12).fill_x().children((
-        page_text(hint).font_size(13).text_color(Color::new(MUTED)).vertical_options(LayoutOptions::Center),
+    // The hint wraps in the room the Freeze button leaves (the dock is narrow).
+    let mut rows: Vec<Detached> = vec![Detached::from(SkiaGrid::new().column_definitions("*, Auto").column_spacing(12).fill_x().children((
+        page_text(hint).font_size(13).text_color(Color::new(MUTED)).fill_x().vertical_options(LayoutOptions::Center).column(0),
         button(freeze_text(app.tools.frozen), tr("Stops the CPC where it is, or lets it go on"), |app: &mut App, cx| {
             let frozen = !app.tools.frozen;
             set_frozen(app, cx, frozen);
         })
         .horizontal_options(LayoutOptions::End)
+        .vertical_options(LayoutOptions::Center)
+        .column(1)
         .assign(&mut app.tools.freeze_button),
     )))];
     match view {
@@ -956,10 +1050,13 @@ mod tests {
         // The CPC runs on under a tool screen.
         run_ms(&mut h, 200.0);
         assert_ne!(format!("{:?}", h.ui.state.driver.debug_view().master_clock), clock);
-        // Escape: back to the hex editor, then to the CPC, which has the keyboard again.
+        // Escape in the panel: back to the hex editor, then to the CPC, which has the keyboard
+        // again.
+        h.ui.focus(Some(ControlId::from(h.ui.state.tools.grid)));
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
         assert!(h.ui.state.tools.view == Some(View::Memory), "Escape did not go back to the hex editor");
+        h.ui.focus(Some(ControlId::from(h.ui.state.tools.grid)));
         crate::tests::key(&mut h, "Escape");
         run_ms(&mut h, 400.0);
         assert!(h.ui.state.tools.view.is_none(), "Escape did not go back to the CPC");
@@ -1003,8 +1100,10 @@ mod tests {
         // Back (Escape) returns to the map, then to the CPC.
         h.press_key("Escape");
         run_ms(&mut h, 600.0);
-        assert!(h.ui.state.tools.view == Some(View::Map), "Back did not return to the map: {:?}", h.ui.state.tools.route);
-        assert_eq!(h.ui.state.tools.route, "memory-map");
+        assert!(h.ui.state.tools.view == Some(View::Map), "Back did not return to the map");
+        // The map's panel has the keyboard after a click on it; Escape closes the dock.
+        let panel = h.ui.state.tools.map_panels[0];
+        h.ui.focus(Some(ControlId::from(panel)));
         h.press_key("Escape");
         run_ms(&mut h, 600.0);
         assert!(h.ui.state.tools.route.is_empty() && h.ui.state.tools.view.is_none());

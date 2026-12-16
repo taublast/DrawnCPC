@@ -559,5 +559,7 @@
  "Remove from favorites": "Aus Favoriten entfernen",
  "Keeps this title in Favorites, or takes it out": "Legt diesen Titel in die Favoriten oder nimmt ihn heraus",
  "No favorites yet: press the heart on a title.": "Noch keine Favoriten: Drücke auf das Herz eines Titels.",
- "On the screen too: drag on the CPC picture, or under it, to steer, and tap or click to fire. A second finger, or the right mouse button, holds fire while you steer.": "Auch auf dem Bildschirm: Zum Steuern auf dem CPC-Bild oder darunter ziehen, zum Feuern tippen oder klicken. Ein zweiter Finger oder die rechte Maustaste hält Feuer gedrückt, während du steuerst."
+ "On the screen too: drag on the CPC picture, or under it, to steer, and tap or click to fire. A second finger, or the right mouse button, holds fire while you steer.": "Auch auf dem Bildschirm: Zum Steuern auf dem CPC-Bild oder darunter ziehen, zum Feuern tippen oder klicken. Ein zweiter Finger oder die rechte Maustaste hält Feuer gedrückt, während du steuerst.",
+ "Close": "Schließen",
+ "Closes the debugger panel": "Schließt das Debugger-Fenster"
 }

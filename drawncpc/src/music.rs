@@ -215,7 +215,6 @@ fn round_button(icon: Build<SkiaSvg>, label: &str, size: f32, color: u32, act: i
 
 /// The player screen.
 pub fn page(app: &mut App) -> Build<SkiaLayout> {
-    app.tools.view = None;
     app.music.shown = false;
     app.music.lit = None;
     let count = app.music.files.len();
