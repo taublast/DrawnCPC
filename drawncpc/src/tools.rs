@@ -777,6 +777,9 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     SkiaScroll::new()
         .fill()
         .background_color(Color::new(PAGE))
+        .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
+        // Shown while the tool is taller than the panel, so people see there is more below.
+        .keep_scroll_bars_visible(true)
         .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(820).children(rows))
 }
 
