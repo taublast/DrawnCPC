@@ -97,6 +97,12 @@ pub struct Tools {
     docked_above: bool,
     /// The tools opened before the one showing, for Escape (Back) inside the panel.
     history: Vec<View>,
+    /// The panel's scrollbar: lit while it scrolls or the mouse is on it, button-coloured at rest.
+    bar: Handle<SkiaScrollBar>,
+    bar_hovered: bool,
+    /// Frames the bar stays lit after the last scroll.
+    bar_lit_frames: u32,
+    bar_lit: bool,
     /// The open tool moves to the other dock: no Back step for it.
     moving: bool,
     address_field: Handle<SkiaEditor>,
@@ -229,6 +235,14 @@ pub(crate) fn set_note(app: &App, cx: &mut Cx, text: &str) {
 
 /// Every frame: the open view follows the CPC (memory and code change as it runs).
 pub fn tick(app: &mut App, cx: &mut Cx) {
+    app.tools.bar_lit_frames = app.tools.bar_lit_frames.saturating_sub(1);
+    let lit = app.tools.bar_hovered || app.tools.bar_lit_frames > 0;
+    if lit != app.tools.bar_lit
+        && let Some(mut bar) = cx.get_mut(app.tools.bar)
+    {
+        bar.set_thumb_color(if lit { Color::from_argb(0x88, 0x9A, 0xA1, 0xB5) } else { Color::new(BUTTON) });
+        app.tools.bar_lit = lit;
+    }
     // The window crossed the width where the dock moves: the open tool moves with it.
     if let Some(view) = app.tools.view
         && app.tools.dock_above != app.tools.docked_above
@@ -612,6 +626,8 @@ pub fn dock_top(app: &mut App) -> Build<SkiaLayout> {
 }
 
 const DOCK_WIDTH: f32 = 520.0;
+/// About a second at 60 frames a second.
+const BAR_LIT_FRAMES: u32 = 60;
 /// The page's side padding, both sides.
 const PAGE_PADDING: f32 = 48.0;
 
@@ -672,6 +688,8 @@ pub fn escape(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
 /// The screen of `view`, built by the shell when it is navigated to.
 fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     app.tools.view = Some(view);
+    // A new bar starts at rest.
+    app.tools.bar_lit = false;
     app.tools.freeze_shown = Some(app.tools.frozen);
     let title = ROUTES.iter().find(|(v, ..)| *v == view).map_or("", |(_, _, title)| tr(title));
     let hint = match view {
@@ -777,9 +795,17 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
     SkiaScroll::new()
         .fill()
         .background_color(Color::new(PAGE))
-        .scroll_bar(SkiaScrollBar::new().thickness(6).thumb_color(Color::from_argb(0x88, 0x9A, 0xA1, 0xB5)).is_draggable(true))
+        .scroll_bar(
+            SkiaScrollBar::new()
+                .thickness(6)
+                .thumb_color(Color::new(BUTTON))
+                .is_draggable(true)
+                .on_hovered(|_me, app: &mut App, _cx, on| app.tools.bar_hovered = on)
+                .assign(&mut app.tools.bar),
+        )
         // Shown while the tool is taller than the panel, so people see there is more below.
         .keep_scroll_bars_visible(true)
+        .on_scrolled(|_me, app: &mut App, _cx, _offset| app.tools.bar_lit_frames = BAR_LIT_FRAMES)
         .content(SkiaStack::new().spacing(14).padding((24, 20)).fill_x().maximum_width_request(820).children(rows))
 }
 
