@@ -630,6 +630,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
     app.drawn_keys.compact = cpc_keyboard::compact_for(width);
     app.tools.dock_above = width < tools::DOCK_ABOVE_BELOW;
     let height = cpc_keyboard::height_for(width);
+    let keys = if app.keymap.shown { height } else { 0.0 };
+    tools::fit_dock_top(app, cx, cx.canvas_size().height - keys, width);
     if height != app.keyboard_height {
         app.keyboard_height = height;
         if let Some(mut view) = cx.get_mut(app.keyboard_view) {

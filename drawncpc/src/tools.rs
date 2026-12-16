@@ -100,6 +100,7 @@ pub struct Tools {
     /// The panel's scrollbar: lit while it scrolls or the mouse is on it, button-coloured at rest.
     bar: Handle<SkiaScrollBar>,
     bar_hovered: bool,
+    dock_top_height: f32,
     /// Frames the bar stays lit after the last scroll.
     bar_lit_frames: u32,
     bar_lit: bool,
@@ -505,8 +506,14 @@ pub(crate) fn caption(text: &str) -> Build<SkiaLabel> {
 
 /// Text of a page: read by screen readers and selectable with the mouse (drag, double click,
 /// Ctrl+A, Ctrl+C) or a long press; a right click or the Menu key on selected text opens Copy.
+/// A table that keeps its lines whole: wider than a narrow panel, it scrolls sideways.
+pub(crate) fn sideways<T: Control>(content: Build<T>) -> Build<SkiaScroll> {
+    SkiaScroll::new().orientation(ScrollOrientation::Horizontal).fill_x().content(content)
+}
+
 pub(crate) fn page_text(text: impl Into<String>) -> Build<SkiaLabel> {
-    SkiaLabel::new(text).accessibility_text_selectable(true).on_context_menu(|me, app: &mut App, cx, menu| {
+    // Symbols the default font lacks (● ▶) come from the monospace one.
+    SkiaLabel::new(text).font_family_fallback(MONO).accessibility_text_selectable(true).on_context_menu(|me, app: &mut App, cx, menu| {
         // Nothing selected: no menu.
         if me.selected_text().is_empty() && cx.selected_text().is_empty() {
             return false;
@@ -625,7 +632,7 @@ pub fn dock_top(app: &mut App) -> Build<SkiaLayout> {
         .assign(&mut app.tools.dock_top)
 }
 
-const DOCK_WIDTH: f32 = 520.0;
+const DOCK_WIDTH: f32 = 560.0;
 /// About a second at 60 frames a second.
 const BAR_LIT_FRAMES: u32 = 60;
 /// The page's side padding, both sides.
@@ -636,11 +643,24 @@ fn dock_width(view: View) -> f32 {
     match view {
         View::Map => memmap::PANEL_WIDTH + PAGE_PADDING,
         View::Memory => crate::hexedit::WIDTH + PAGE_PADDING,
+        View::Code => 440.0,
         _ => DOCK_WIDTH,
     }
 }
 /// Narrower windows dock a tool above the CPC's screen: beside it the screen would be too small.
 pub const DOCK_ABOVE_BELOW: f32 = 1000.0;
+
+/// The panel above the screen takes the height the screen does not need (about 3:4 of the width).
+pub(crate) fn fit_dock_top(app: &mut App, cx: &mut Cx, room: f32, width: f32) {
+    // The menu bar, and the CPC's screen at its natural size.
+    let height = (room - 48.0 - width * 0.75).max(DOCK_HEIGHT).round();
+    if height != app.tools.dock_top_height
+        && let Some(mut top) = cx.get_mut(app.tools.dock_top)
+    {
+        top.set_height_request(height);
+        app.tools.dock_top_height = height;
+    }
+}
 const DOCK_HEIGHT: f32 = 340.0;
 
 /// A tool in the dock: its title and a close button over its screen, which scrolls.
@@ -735,7 +755,7 @@ fn page(app: &mut App, view: View) -> Build<SkiaScroll> {
             rows.push(Detached::from(address_row(app, None)));
             app.tools.grid_start = app.tools.address;
             let read_only = app.tools.source != Source::Ram;
-            rows.push(Detached::from(HexGrid::new(app.tools.address, read_only).assign(&mut app.tools.grid)));
+            rows.push(Detached::from(sideways(HexGrid::new(app.tools.address, read_only).assign(&mut app.tools.grid))));
         }
         View::Code => {
             rows.push(Detached::from(address_row(

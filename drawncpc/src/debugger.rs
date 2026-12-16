@@ -541,8 +541,9 @@ fn section(title: &str) -> Build<SkiaLabel> {
     tools::page_text(title).font_size(15).text_color(Color::new(TEXT)).margin((0, 8, 0, 0)).accessibility_role(Aria::HEADING)
 }
 
+/// Wraps in a narrow panel instead of running past its edge.
 fn row(children: Vec<Detached>) -> Build<SkiaLayout> {
-    SkiaRow::new().spacing(8).children(children)
+    SkiaWrap::new().spacing(8).fill_x().children(children)
 }
 
 /// The rows of a debugger screen: status and stepping, the values, the add forms, the list.
@@ -564,22 +565,21 @@ pub fn rows(app: &mut App, view: View) -> Vec<Detached> {
         );
     }
     rows.push(tools::page_text(app.debugger.status_shown.clone()).font_size(13).text_color(Color::new(tools::ACCENT)).accessibility_live(Aria::LIVE_POLITE).assign(&mut app.debugger.status).into());
-    rows.push(
+    rows.push(tools::sideways(
         tools::page_text(app.debugger.values_shown.clone())
             .font_family(MONO)
             .font_size(14)
             .line_height(1.3)
             .text_color(Color::new(TEXT))
-            .fill_x()
             .accessibility_label(match view {
                 View::Cpu => tr("Registers"),
                 View::Crtc => tr("CRTC registers and counters"),
                 View::GateArray => tr("Gate Array state"),
                 _ => tr("Disk controller state"),
             })
-            .assign(&mut app.debugger.values)
-            .into(),
-    );
+            .assign(&mut app.debugger.values),
+    )
+    .into());
     if view == View::Cpu {
         rows.push(flag_buttons(app).into());
         rows.push(
