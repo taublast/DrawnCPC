@@ -9,6 +9,9 @@ use drawnui::prelude::*;
 use drawnui::skia::{Font, Paint, PaintStyle};
 use drawncpc_core::debug::memory_map::{CODE, READ, WRITTEN};
 
+/// A panel's width, in points.
+pub const PANEL_WIDTH: f32 = LABEL + COLUMNS as f32 * (CELL + GAP);
+
 /// Blocks of one panel: 64 KB.
 pub const PANEL_BLOCKS: usize = 256;
 const COLUMNS: usize = 16;
@@ -76,7 +79,7 @@ pub struct MapPanel {
 impl MapPanel {
     #[allow(clippy::new_ret_no_self)]
     pub fn new(first: usize, title: String, parts: [String; 4]) -> Build<MapPanel> {
-        let width = LABEL + COLUMNS as f32 * (CELL + GAP);
+        let width = PANEL_WIDTH;
         let height = HEADER + 4.0 * PART_ROWS as f32 * (CELL + GAP) + 3.0 * PART_GAP;
         Build::new(MapPanel { first, title, parts, blocks: [0; PANEL_BLOCKS], seen: [false; 4], cursor: 0, hover: None, opened: None, focused: false, origin: Cell::new((0.0, 0.0, 1.0)) })
             .can_be_focused(true)

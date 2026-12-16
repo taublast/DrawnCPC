@@ -21,6 +21,8 @@ const LINE: f32 = 1.5;
 const HEX_COLUMN: f32 = 6.0;
 const TEXT_COLUMN: f32 = 57.0;
 const COLUMNS: f32 = 73.0;
+/// The grid's width, in points.
+pub const WIDTH: f32 = COLUMNS * FONT_SIZE * 0.6;
 
 const TEXT: u32 = 0xFFE7EAF3;
 const MUTED: u32 = 0xFF9AA1B5;

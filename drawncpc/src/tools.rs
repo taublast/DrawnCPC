@@ -560,6 +560,9 @@ pub fn open(app: &mut App, cx: &mut Cx, view: View) {
     let (host, other) = if app.tools.dock_above { (app.tools.dock_top, app.tools.dock_side) } else { (app.tools.dock_side, app.tools.dock_top) };
     cx.clear_children(other);
     cx.clear_children(host);
+    if let Some(mut side) = cx.get_mut(app.tools.dock_side) {
+        side.set_width_request(dock_width(view));
+    }
     let content = docked(app, view);
     cx.add_child(host, content);
     if view == View::Memory {
@@ -609,6 +612,17 @@ pub fn dock_top(app: &mut App) -> Build<SkiaLayout> {
 }
 
 const DOCK_WIDTH: f32 = 520.0;
+/// The page's side padding, both sides.
+const PAGE_PADDING: f32 = 48.0;
+
+/// The panel's width beside the CPC's screen: what the tool's widest part needs, no more.
+fn dock_width(view: View) -> f32 {
+    match view {
+        View::Map => memmap::PANEL_WIDTH + PAGE_PADDING,
+        View::Memory => crate::hexedit::WIDTH + PAGE_PADDING,
+        _ => DOCK_WIDTH,
+    }
+}
 /// Narrower windows dock a tool above the CPC's screen: beside it the screen would be too small.
 pub const DOCK_ABOVE_BELOW: f32 = 1000.0;
 const DOCK_HEIGHT: f32 = 340.0;
