@@ -186,7 +186,7 @@ pub struct Software {
     /// The grid's columns now.
     columns: i32,
     /// A phone-wide window: cards with shorter pictures.
-    pub(crate) compact: bool,
+    compact: bool,
     /// The list's screen is sliding in: pictures not loaded yet load meanwhile and go on their
     /// cards once it is in place (a picture arriving mid-slide made the slide stop for a moment).
     pub(crate) sliding: bool,
