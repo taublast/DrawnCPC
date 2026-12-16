@@ -6,7 +6,8 @@ use std::cell::Cell;
 
 use crate::i18n::{tr, trf};
 use drawnui::prelude::*;
-use drawnui::skia::{Font, Paint, PaintStyle};
+use drawnui::skia::{FilterMode, Font, Image, MipmapMode, Paint, PaintStyle, SamplingOptions};
+use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 use drawncpc_core::debug::memory_map::{CODE, READ, WRITTEN};
 
 /// Blocks of one panel: 64 KB.
@@ -110,6 +111,38 @@ impl MapPanel {
         trf("{panel}, {part}: &{from}–&{to}, {kind}", &[("panel", &self.title), ("part", part), ("from", &from), ("to", &to), ("kind", kind_text(self.blocks[i]))])
     }
 }
+
+/// The CPC's screen beside the panels, live: what the program shows while its memory is mapped.
+pub struct Thumb {
+    pub frame: Option<Image>,
+}
+
+impl Thumb {
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new() -> Build<Thumb> {
+        Build::new(Thumb { frame: None }).height_request(PANEL_HEIGHT)
+    }
+}
+
+impl Control for Thumb {
+    fn paint(&self, cx: &mut PaintCx) {
+        let Some(frame) = &self.frame else { return };
+        // Under the panels' header line, so its top meets the map's first row.
+        let (w, h) = (SCREEN_BUFFER_WIDTH as f32, SCREEN_BUFFER_HEIGHT as f32);
+        let r = cx.rect;
+        let top = r.top + HEADER * cx.scale;
+        let k = (r.width() / w).min((r.bottom - top) / h);
+        let dst = drawnui::skia::Rect::from_xywh(r.left, top, w * k, h * k);
+        cx.canvas.draw_image_rect_with_sampling_options(frame, None, dst, SamplingOptions::new(FilterMode::Linear, MipmapMode::None), &Paint::default());
+    }
+
+    fn accessibility_role(&self) -> Option<&'static str> {
+        Some(Aria::IMG)
+    }
+}
+
+/// A panel's height, in points.
+pub const PANEL_HEIGHT: f32 = HEADER + 4.0 * PART_ROWS as f32 * (CELL + GAP) + 3.0 * PART_GAP;
 
 impl Control for MapPanel {
     fn paint(&self, cx: &mut PaintCx) {

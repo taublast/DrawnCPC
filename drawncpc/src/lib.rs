@@ -760,8 +760,13 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         if let Some(image) = images::raster_from_data(&info, Data::new_copy(&app.video.frame), SCREEN_BUFFER_WIDTH * 4)
             && let Some(mut screen) = cx.get_mut(app.screen)
         {
-            screen.control_mut().frame = Some(image);
+            screen.control_mut().frame = Some(image.clone());
             screen.mark(Dirty::DRAW);
+            // The memory map's copy of the screen, while it is open.
+            if let Some(mut thumb) = cx.get_mut(app.tools.map_screen) {
+                thumb.control_mut().frame = Some(image);
+                thumb.mark(Dirty::DRAW);
+            }
         }
     }
 }

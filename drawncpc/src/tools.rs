@@ -10,7 +10,8 @@ use drawnui::prelude::*;
 use crate::App;
 use crate::basic::{self, Keywords};
 use crate::hexedit::HexGrid;
-use crate::memmap::{self, MapPanel};
+use crate::memmap::{self, MapPanel, Thumb};
+use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
 use drawncpc_core::debug::memory_map;
 use crate::menu::BUTTON_HOVER;
 
@@ -114,6 +115,7 @@ pub struct Tools {
     keywords: Option<Keywords>,
     /// The memory map's panels (main 64 KB, the 6128's extra 64 KB), its lines and its buttons.
     map_panels: Vec<Handle<MapPanel>>,
+    pub(crate) map_screen: Handle<Thumb>,
     map_summary: Handle<SkiaLabel>,
     map_info: Handle<SkiaLabel>,
     map_record: Handle<SkiaButton>,
@@ -707,7 +709,7 @@ fn map_rows(app: &mut App) -> Vec<Detached> {
     let extended = !app.driver.debug_view().memory.extended_ram.is_empty();
     app.tools.map_shown = (String::new(), String::new(), Some(memory_map::on()));
     app.tools.map_panels = vec![Handle::default(); if extended { 2 } else { 1 }];
-    let panels: Vec<Detached> = app
+    let mut panels: Vec<Detached> = app
         .tools
         .map_panels
         .iter_mut()
@@ -717,6 +719,10 @@ fn map_rows(app: &mut App) -> Vec<Detached> {
             MapPanel::new(n * memmap::PANEL_BLOCKS, title.to_owned(), parts).accessibility_label(title).assign(handle).into()
         })
         .collect();
+    // The CPC's screen beside the panels; on a phone, under them across the width.
+    let thumb = Thumb::new().accessibility_label(tr("CPC screen")).assign(&mut app.tools.map_screen);
+    let w = SCREEN_BUFFER_WIDTH as f32 * (memmap::PANEL_HEIGHT - 26.0) / SCREEN_BUFFER_HEIGHT as f32;
+    panels.push(if app.software.compact { thumb.fill_x().into() } else { thumb.width_request(w).into() });
     vec![
         Detached::from(SkiaRow::new().spacing(8).children((
             button(record_text(), tr("Starts or pauses the recording; it goes on while you use the CPC"), |_app: &mut App, _cx| memory_map::record(!memory_map::on())).assign(&mut app.tools.map_record),
