@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the DrawnCPC.app that goes into a GitHub release, signed, notarized and stapled, and the
-# disk image beside it: target/dist/DrawnCPC.app and DrawnCPC-<version digits>-mac.dmg.
+# zip and disk image beside it: target/dist/DrawnCPC.app, DrawnCPC-<version digits>-mac.zip and
+# DrawnCPC-<version digits>-mac.dmg.
 #
 #   sh dev/release.sh
 #
@@ -209,6 +210,16 @@ if [ "$signed" = no ]; then
     exit 1
 fi
 
+# ---------------------------------------------------------------- the zip
+# The bundle on its own, for anyone who would rather not mount a disk image, and the fallback when
+# no "Developer ID Application" identity exists to sign the .dmg with. It needs no signature of its
+# own: the notarization ticket is stapled to the app inside, so Gatekeeper is clean on unzip.
+# `ditto` keeps the bundle's symlinks and metadata, which a plain `zip` does not.
+zip="$dist/$APP_NAME-$digits-mac.zip"
+rm -f "$zip"
+ditto -c -k --keepParent "$release" "$zip"
+echo "the zip is made from the notarized app"
+
 # A "Developer ID Application" identity is a certificate AND its private key in the login keychain.
 # Xcode's cloud signing does not leave one behind, so it has to be created once, by hand.
 devid=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
@@ -265,5 +276,7 @@ echo "the disk image is signed, notarized and stapled"
 
 echo
 echo "$release"
+echo "$zip"
+echo "SHA256 $(shasum -a 256 "$zip" | cut -d' ' -f1)"
 echo "$dmg"
 echo "SHA256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)"
