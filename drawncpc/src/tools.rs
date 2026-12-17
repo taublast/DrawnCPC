@@ -57,6 +57,11 @@ const ROUTES: [(View, &str, &str); 8] = [
     (View::Fdc, "fdc", n_("Disk controller")),
 ];
 
+/// The Debug tools' shell routes.
+pub(crate) fn route_names() -> impl Iterator<Item = &'static str> {
+    ROUTES.iter().map(|(_, route, _)| *route)
+}
+
 /// What the hex editor shows: RAM (which it edits), memory as the CPU reads it (ROMs over RAM),
 /// the 6128's extra 64 KB, or one ROM.
 #[derive(Clone, Copy, PartialEq, Default)]

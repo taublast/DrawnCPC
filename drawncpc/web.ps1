@@ -35,6 +35,18 @@ try {
         Replace('src="loader.png"', "src=`"loader.png?v=$(& $stamp loader.png)`"")
     [IO.File]::WriteAllText($file.FullName, $page)
     }
+    # Search engines: the desktop build draws each screen once and writes its text as HTML into
+    # dist (index.html, <page>\index.html, sitemap-pages.xml next to the site's own sitemap).
+    $env:CARGO_TARGET_DIR = $null
+    cargo build --release
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $env:DRAWNUI_PRERENDER = "$PWD\dist"
+    $env:DRAWNUI_SITE_URL = "https://cpc.drawnui.net/"
+    # A GUI exe: PowerShell would not wait for it on its own.
+    try { $run = Start-Process "target\release\DrawnCPC.exe" -Wait -PassThru -NoNewWindow; if ($run.ExitCode) { exit $run.ExitCode } }
+    finally { Remove-Item Env:DRAWNUI_PRERENDER, Env:DRAWNUI_SITE_URL -ErrorAction SilentlyContinue }
+    # Kept by the pre-render for a rerun; not part of the site.
+    Remove-Item dist\index.template.html -ErrorAction SilentlyContinue
     Write-Host "web build: $PSScriptRoot\dist (serve it over http)"
 }
 finally {

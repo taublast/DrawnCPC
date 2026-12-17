@@ -1792,6 +1792,25 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new().fill().assign(&mut app.root).children(content(app))
 }
 
+/// What the web build's pre-rendered pages tell search engines (DRAWNUI_PRERENDER). Pages that
+/// need an item to show, and the Debug tools (panels beside the screen, not pages), get none: an
+/// address that makes no folder name skips the route.
+fn page_meta() -> Vec<(&'static str, PageMeta)> {
+    let none = || PageMeta::new("-");
+    let mut pages = vec![
+        ("software", PageMeta::new("software").title("Find Amstrad CPC Games and Demos").description("Search thousands of Amstrad CPC games, demos and programs from CPC-Power, Pouët and the Internet Archive, then play them in your browser.")),
+        ("software-sources", PageMeta::new("sources").title("Amstrad CPC Software Sources").description("Where DrawnCPC finds Amstrad CPC games, demos and programs: CPC-Power, Pouët, Genesis8bit and the Internet Archive.")),
+        ("music", PageMeta::new("music").title("Amstrad CPC Music Player").description("Play Amstrad CPC chiptunes in your browser, with the CPC's own sound chip emulated.")),
+        ("help", PageMeta::new("help").title("How to Use").description("Load disks, type on CPC keyboard, play with joystick and find software: quick guide to DrawnCPC.")),
+        ("settings", PageMeta::new("settings").title("Settings").description("Choose CPC model, screen look, keyboard layout, sound and language.")),
+        ("about", PageMeta::new("about").title("About").description("Amstrad CPC 6128 emulator for desktop and browser, built with DrawnUI for Rust.")),
+        ("software-item", none()),
+        ("play", none()),
+    ];
+    pages.extend(tools::route_names().map(|r| (r, none())));
+    pages
+}
+
 /// The window's content: built at the start, and again on a new language.
 fn content(app: &mut App) -> Build<SkiaLayout> {
     // The Copy button over a touch selection, in the window's language.
@@ -1800,6 +1819,7 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
     let shell = settings::routes(software::routes(tools::routes(SkiaShell::new())))
         .titles([("music", tr("Music"))])
         .route("music", |app: &mut App, _| music::page(app))
+        .page_meta(page_meta())
         .margin((0.0, BAR_HEIGHT, 0.0, 0.0))
         .observe(|me, app: &App| me.set_margin((0.0, if app.fullscreen { 0.0 } else { BAR_HEIGHT }, 0.0, 0.0)))
         .nav_bar_template(nav_bar)
