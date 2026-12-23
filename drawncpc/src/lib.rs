@@ -1793,10 +1793,9 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 }
 
 /// What the web build's pre-rendered pages tell search engines (DRAWNUI_PRERENDER). Pages that
-/// need an item to show, and the Debug tools (panels beside the screen, not pages), get none: an
-/// address that makes no folder name skips the route.
+/// need an item to show, and the Debug tools (panels beside the screen, not pages), get none.
 fn page_meta() -> Vec<(&'static str, PageMeta)> {
-    let none = || PageMeta::new("-");
+    let none = || PageMeta::default().export(false);
     let mut pages = vec![
         ("software", PageMeta::new("software").title("Find Amstrad CPC Games and Demos").description("Search thousands of Amstrad CPC games, demos and programs from CPC-Power, Pouët and the Internet Archive, then play them in your browser.")),
         ("software-sources", PageMeta::new("sources").title("Amstrad CPC Software Sources").description("Where DrawnCPC finds Amstrad CPC games, demos and programs: CPC-Power, Pouët, Genesis8bit and the Internet Archive.")),

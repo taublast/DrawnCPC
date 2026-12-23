@@ -6,6 +6,8 @@ try {
     cargo build --release --target wasm32-unknown-emscripten
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $built = "target\wasm32-unknown-emscripten\release"
+    # A fresh folder: pages pre-rendered by an earlier build never linger.
+    if (Test-Path dist) { Remove-Item dist -Recurse -Force }
     New-Item -ItemType Directory -Force dist | Out-Null
     Copy-Item "$built\DrawnCPC.js", "$built\DrawnCPC.wasm" dist -Force
     Copy-Item web\*, assets dist -Recurse -Force
@@ -46,7 +48,7 @@ try {
     try { $run = Start-Process "target\release\DrawnCPC.exe" -Wait -PassThru -NoNewWindow; if ($run.ExitCode) { exit $run.ExitCode } }
     finally { Remove-Item Env:DRAWNUI_PRERENDER, Env:DRAWNUI_SITE_URL -ErrorAction SilentlyContinue }
     # Kept by the pre-render for a rerun; not part of the site.
-    Remove-Item dist\index.template.html -ErrorAction SilentlyContinue
+    Remove-Item dist\index.template.html, dist\sitemap-pages.xml -ErrorAction SilentlyContinue  # the pages are in web\sitemap.xml
     Write-Host "web build: $PSScriptRoot\dist (serve it over http)"
 }
 finally {

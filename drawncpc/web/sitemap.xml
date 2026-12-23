@@ -36,4 +36,28 @@
     <xhtml:link rel="alternate" hreflang="de" href="https://cpc.drawnui.net/de/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://cpc.drawnui.net/" />
   </url>
+  <url>
+    <loc>https://cpc.drawnui.net/software/</loc>
+    <lastmod>2026-12-23</lastmod>
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/sources/</loc>
+    <lastmod>2026-12-23</lastmod>
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/music/</loc>
+    <lastmod>2026-12-23</lastmod>
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/help/</loc>
+    <lastmod>2026-12-23</lastmod>
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/settings/</loc>
+    <lastmod>2026-12-23</lastmod>
+  </url>
+  <url>
+    <loc>https://cpc.drawnui.net/about/</loc>
+    <lastmod>2026-12-23</lastmod>
+  </url>
 </urlset>
