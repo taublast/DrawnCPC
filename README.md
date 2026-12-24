@@ -107,8 +107,8 @@ disk, so the catalogue opens at once and updates in the background.
 * **Every key is the CPC's, but one.** F10 takes the keyboard to the menus (Escape gives it back).
   COPY is on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad (f0 there too). Settings →
   Keyboard puts COPY, ESC, TAB, CONTROL, the function keys and the menu key on any PC key.
-* **6128 or 464, English or French.** Settings → Keyboard picks the CPC: 6128 or 464, English (QWERTY) or French,
-  with its own ROMs (AZERTY, é, è, à, ù, ç), and its CRTC chip. PC keys go by what they type (any PC
+* **6128 or 464, English or French.** Settings → Hardware picks the CPC: 6128 or 464, English (QWERTY) or French,
+  with its own ROMs (AZERTY, é, è, à, ù, ç), and its CRTC chip. In Settings → Keyboard, PC keys go by what they type (any PC
   layout) or by where they sit, for games that read keys by place.
 * **CPC keyboard on screen.** The keyboard button in the top bar shows the 6128's keyboard under
   its screen: click or touch its keys; SHIFT and CONTROL stay down for the next key. Keys the CPC

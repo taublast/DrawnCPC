@@ -229,7 +229,7 @@ fn help_page() -> Build<SkiaLayout> {
         ]),
         topic(ICON_KEYBOARD, tr("Type"), &[
             &trf("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on {key}, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.", &[("key", &key_label("AltLeft"))]),
-            tr("Settings > Keyboard picks the CPC: 6128 or 464, English (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD)."),
+            tr("Settings > Hardware picks the CPC: 6128 or 464, English (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. In Settings > Keyboard, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD)."),
         ]),
         topic(ICON_COPY, tr("Copy text from the screen"), &[
             tr("Hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter."),

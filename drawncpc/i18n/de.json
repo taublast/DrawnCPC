@@ -321,7 +321,7 @@
  "Set": "Setzen",
  "Sets or clears a breakpoint on this instruction": "Setzt oder löscht einen Haltepunkt auf diesem Befehl",
  "Settings": "Einstellungen",
- "Settings > Keyboard picks the CPC: 6128 or 464, English (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).": "Einstellungen > Tastatur wählt den CPC: 6128 oder 464, englisch (QWERTY) oder französisch (AZERTY, mit é, è, à, ù und ç), und seinen CRTC-Chip. Dort können PC-Tasten auch nach ihrer Lage statt nach ihrem Zeichen gehen, für Spiele, die Tasten nach ihrer Lage lesen (QAOP, WASD).",
+ "Settings > Hardware picks the CPC: 6128 or 464, English (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. In Settings > Keyboard, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD).": "Einstellungen > Hardware wählt den CPC: 6128 oder 464, englisch (QWERTY) oder französisch (AZERTY, mit é, è, à, ù und ç), und seinen CRTC-Chip. In Einstellungen > Tastatur können PC-Tasten nach ihrer Lage statt nach ihrem Zeichen gehen, für Spiele, die Tasten nach ihrer Lage lesen (QAOP, WASD).",
  "Settings sections": "Bereiche der Einstellungen",
  "Shows the code where the CPC stands": "Zeigt den Code, wo der CPC steht",
  "Shows the title, with Play": "Zeigt den Titel, mit Play",
