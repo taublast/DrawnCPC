@@ -140,6 +140,7 @@ mod tests {
             include_str!("hexedit.rs"),
             include_str!("memmap.rs"),
             include_str!("update.rs"),
+            include_str!("whatsnew.rs"),
             include_str!("joystick.rs"),
             include_str!("keys.rs"),
             include_str!("lib.rs"),

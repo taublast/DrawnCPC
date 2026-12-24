@@ -1,4 +1,7 @@
 {
+ "What's new": "Nouveautés",
+ "DrawnCPC {version}": "DrawnCPC {version}",
+ "CPC 464 joins the 6128: pick English or French 464 in Settings > Hardware, with BASIC 1.0, 64 KB and a disk drive.": "Le CPC 464 rejoint le 6128 : choisissez le 464 anglais ou français dans Réglages > Matériel, avec le BASIC 1.0, 64 Ko et un lecteur de disquettes.",
  "Back": "Retour",
  "Home": "Accueil",
  " Fire is on Command rather than Ctrl because macOS keeps Ctrl + arrow for Mission Control and switching desktops.": " Le tir est sur Command plutôt que Ctrl, car macOS garde Ctrl + flèche pour Mission Control et le changement de bureau.",

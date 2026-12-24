@@ -127,10 +127,11 @@ pub fn open_page(app: &mut App, cx: &mut Cx, route: &str) {
 
 pub fn routes(shell: Build<SkiaShell>) -> Build<SkiaShell> {
     shell
-        .titles([("settings", tr("Settings")), ("help", tr("How to use")), ("about", tr("About"))])
+        .titles([("settings", tr("Settings")), ("help", tr("How to use")), ("about", tr("About")), ("whats-new", tr("What's new"))])
         .route("settings", |app: &mut App, _| page(app))
         .route("help", |_app: &mut App, _| text_page(help_page()))
         .route("about", |_app: &mut App, _| text_page(about_section()))
+        .route("whats-new", |app: &mut App, _| text_page(whats_new_section(crate::whatsnew::page(app))))
 }
 
 /// A page of text: scrolls, a centred column at most `TEXT_PAGE_WIDTH` wide.
@@ -794,6 +795,15 @@ fn rights_contact() -> Build<SkiaLabel> {
             TextSpan::new(after),
         ))
         .accessibility_label(text.replace("{email}", EMAIL))
+}
+
+/// What's new: what the versions since the user's last brought.
+fn whats_new_section(notes: Vec<String>) -> Build<SkiaLayout> {
+    let lines: Vec<Detached> = notes.iter().map(|n| feature(n).into()).collect();
+    SkiaStack::new().spacing(14).fill_x().children((
+        hero(tr("What's new"), &trf("DrawnCPC {version}", &[("version", env!("CARGO_PKG_VERSION"))])),
+        card(SkiaStack::new().spacing(10).fill_x().children(lines)),
+    ))
 }
 
 fn about_section() -> Build<SkiaLayout> {

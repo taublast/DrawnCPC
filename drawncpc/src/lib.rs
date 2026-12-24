@@ -25,6 +25,7 @@ mod tools;
 mod tune;
 mod typing;
 mod update;
+mod whatsnew;
 #[cfg(target_os = "emscripten")]
 mod web_pick;
 mod ym;
@@ -227,6 +228,7 @@ pub struct App {
     tools: tools::Tools,
     /// A newer release offered (desktop).
     update: update::Update,
+    whats_new: whatsnew::WhatsNew,
     /// The CPC, with the tool screens over it.
     shell: Handle<SkiaShell>,
     /// The debugger screens' state.
@@ -264,6 +266,8 @@ impl App {
         // its other disks have no paths to come back to, and its pictures load from addresses.
         let files = if cfg!(target_os = "emscripten") { None } else { data.clone() };
         // The CPC model comes first: it picks the ROMs and the keyboard.
+        // Before anything below writes there: an earlier user is known by the files already kept.
+        let whats_new = whatsnew::WhatsNew::load(data.as_deref());
         let keymap = keys::KeyMap::load(data.as_ref().map(|d| d.join("keys.txt")));
         typing::set_model(keymap.model);
         CRTC.set(keymap.crtc);
@@ -320,6 +324,7 @@ impl App {
             backed_up: Vec::new(),
             tools: tools::Tools::default(),
             update: update::Update::default(),
+            whats_new,
             shell: Handle::default(),
             debugger: debugger::Debugger::default(),
             software: software::Software::load(files).with_favorites(data.as_deref()),
@@ -621,6 +626,8 @@ fn tick(app: &mut App, cx: &mut Cx, delta: f32) {
         app.focused_once = true;
         cx.focus(Some(app.screen));
     }
+    // After the screen's first focus: What's new takes the keyboard from it.
+    whatsnew::first(app, cx);
     #[cfg(not(target_os = "emscripten"))]
     disk_dialog_answer(app, cx);
     // The page's file input took the page focus: the keyboard goes back to the CPC screen.
@@ -1812,6 +1819,7 @@ fn page_meta() -> Vec<(&'static str, PageMeta)> {
         ("help", PageMeta::new("help").title("How to Use").description("Load disks, type on CPC keyboard, play with joystick and find software: quick guide to DrawnCPC.")),
         ("settings", PageMeta::new("settings").title("Settings").description("Choose CPC model, screen look, keyboard layout, sound and language.")),
         ("about", PageMeta::new("about").title("About").description("Amstrad CPC 6128 emulator for desktop and browser, built with DrawnUI for Rust.")),
+        ("whats-new", none()),
         ("software-item", none()),
         ("play", none()),
     ];
