@@ -33,6 +33,11 @@ impl WhatsNew {
     /// Reads and updates the version seen last, before anything else writes to `data`.
     pub fn load(data: Option<&Path>) -> Self {
         let Some(data) = data else { return Self::default() };
+        // Writing the search engines' pages (drawnui SEO Pre-render) draws every screen as a visitor
+        // finds it: no What's new over it, and the version seen stays as it was.
+        if std::env::var_os("DRAWNUI_PRERENDER").is_some() {
+            return Self::default();
+        }
         let file = data.join("seen-version.txt");
         let current = env!("CARGO_PKG_VERSION");
         let seen = std::fs::read_to_string(&file).ok().map(|s| s.trim().to_owned());

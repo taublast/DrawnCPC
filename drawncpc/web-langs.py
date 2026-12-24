@@ -8,10 +8,10 @@ alts = '\n'.join(f'    <link rel="alternate" hreflang="{l}" href="{base}{p}" />'
                  [('en', ''), ('fr', 'fr/'), ('es', 'es/'), ('de', 'de/'), ('x-default', '')])
 L = {
 'fr': dict(locale='fr_FR',
- title="Émulateur Amstrad CPC en ligne : jouer aux jeux CPC 464 et 6128",
- desc="Jouez aux jeux Amstrad CPC 464 et 6128 en ligne : émulateur dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick.",
+ title="Émulateur Amstrad CPC en ligne : jouer aux jeux CPC 6128 et 464",
+ desc="Jouez aux jeux Amstrad CPC 6128 et 464 en ligne : émulateur dans votre navigateur, avec plus de 20 000 jeux, logiciels, démos et musiques à un clic. Disquettes qui sauvegardent, cassettes, joystick.",
  alt="DrawnCPC affiche un coucher de soleil en BASIC en mode 0, clavier du CPC 6128 dessiné en dessous",
- names=["Émulateur Amstrad CPC en ligne", "Émulateur Amstrad CPC 464", "Émulateur Amstrad CPC 6128", "Jeux Amstrad en ligne"],
+ names=["Émulateur Amstrad CPC en ligne", "Émulateur Amstrad CPC 6128", "Émulateur Amstrad CPC 464", "Jeux Amstrad en ligne"],
  features=["Plus de 20 000 jeux, démos et musiques Amstrad CPC d'Internet Archive, CPC-Power, Genesis8bit et pouet.net", "Démarrage automatique des disquettes et cassettes", "Vos propres fichiers DSK, CDT, TZX et ZIP", "Disquettes qui gardent sauvegardes et meilleurs scores", "Clavier du CPC 6128 à l'écran, joystick sur les touches de votre choix", "Puce sonore AY, bruits du lecteur de disquette et lecteur de musique YM", "Débogueur, éditeur hexadécimal, carte mémoire, désassembleur et listing BASIC"],
  about="""<h1>Émulateur Amstrad CPC en ligne</h1>
       <p>Jouez aux jeux Amstrad CPC en ligne, dans votre navigateur : DrawnCPC est un émulateur Amstrad CPC 6128 et 464 avec un catalogue de plus de 20 000 jeux, démos et musiques, à un clic. Rien à installer, aucune ROM à chercher.</p>
@@ -50,9 +50,9 @@ L = {
       <p>Je crée des apps multiplateformes pour ordinateur, mobile et web : <a href="https://taublast.github.io/about/">Contact</a></p>"""),
 'es': dict(locale='es_ES',
  title="Emulador Amstrad CPC online: juegos y programas en tu navegador",
- desc="Juega a juegos de Amstrad CPC 464 y 6128 online: emulador en tu navegador con más de 20.000 juegos, programas, demos y música a un clic. Discos que guardan, cintas, joystick.",
+ desc="Juega a juegos de Amstrad CPC 6128 y 464 online: emulador en tu navegador con más de 20.000 juegos, programas, demos y música a un clic. Discos que guardan, cintas, joystick.",
  alt="DrawnCPC muestra una puesta de sol en BASIC en modo 0, con el teclado del CPC 6128 dibujado debajo",
- names=["Emulador Amstrad CPC online", "Emulador Amstrad CPC 464", "Emulador Amstrad CPC 6128", "Juegos de Amstrad online"],
+ names=["Emulador Amstrad CPC online", "Emulador Amstrad CPC 6128", "Emulador Amstrad CPC 464", "Juegos de Amstrad online"],
  features=["Más de 20.000 juegos, demos y música de Amstrad CPC de Internet Archive, CPC-Power, Genesis8bit y pouet.net", "Arranque automático de discos y cintas", "Tus propios archivos DSK, CDT, TZX y ZIP", "Discos que conservan partidas guardadas y récords", "Teclado del CPC 6128 en pantalla, joystick en las teclas que quieras", "Chip de sonido AY, sonidos de la disquetera y reproductor de música YM", "Depurador, editor hexadecimal, mapa de memoria, desensamblador y listado BASIC"],
  about="""<h1>Emulador Amstrad CPC online</h1>
       <p>Juega a juegos de Amstrad CPC online, en tu navegador: DrawnCPC es un emulador de Amstrad CPC 6128 y 464 con un catálogo de más de 20.000 juegos, demos y música, a un clic. Sin instalar nada y sin buscar ROMs.</p>
@@ -91,9 +91,9 @@ L = {
       <p>Creo apps multiplataforma para escritorio, móvil y web: <a href="https://taublast.github.io/about/">Contacto</a></p>"""),
 'de': dict(locale='de_DE',
  title="Amstrad und Schneider CPC Emulator online: Spiele im Browser",
- desc="Amstrad- und Schneider-CPC-464- und -6128-Spiele online spielen: Emulator im Browser mit über 20.000 Spielen, Programmen, Demos und Musik, einen Klick entfernt. Disketten, die speichern, Kassetten, Joystick.",
+ desc="Amstrad- und Schneider-CPC-6128- und -464-Spiele online spielen: Emulator im Browser mit über 20.000 Spielen, Programmen, Demos und Musik, einen Klick entfernt. Disketten, die speichern, Kassetten, Joystick.",
  alt="DrawnCPC zeigt einen BASIC-Sonnenuntergang in Mode 0, darunter die gezeichnete Tastatur des CPC 6128",
- names=["Amstrad CPC Emulator online", "Amstrad CPC 464 Emulator", "Amstrad CPC 6128 Emulator", "Schneider CPC Emulator", "CPC-Spiele online"],
+ names=["Amstrad CPC Emulator online", "Amstrad CPC 6128 Emulator", "Amstrad CPC 464 Emulator", "Schneider CPC Emulator", "CPC-Spiele online"],
  features=["Über 20.000 Spiele, Demos und Musiktitel für den CPC aus Internet Archive, CPC-Power, Genesis8bit und pouet.net", "Autostart von Disketten und Kassetten", "Eigene DSK-, CDT-, TZX- und ZIP-Dateien", "Disketten, die Spielstände und Highscores behalten", "CPC-6128-Tastatur auf dem Bildschirm, Joystick auf beliebigen Tasten", "AY-Soundchip, Laufwerksgeräusche und YM-Musikplayer", "Debugger, Hex-Editor, Speicherkarte, Disassembler und BASIC-Listing"],
  about="""<h1>Amstrad CPC Emulator online (Schneider CPC)</h1>
       <p>Spiele für den Amstrad CPC, in Deutschland als Schneider CPC bekannt, online im Browser spielen: DrawnCPC ist ein CPC-6128- und CPC-464-Emulator mit einem Katalog von über 20.000 Spielen, Demos und Musiktiteln, einen Klick entfernt. Keine Installation, keine ROM-Dateien suchen.</p>
@@ -144,7 +144,7 @@ for lang, d in L.items():
           "alternateName": d['names'], "description": d['desc'], "applicationCategory": "GameApplication",
           "applicationSubCategory": "Emulator", "operatingSystem": "Web browser, Windows, macOS, Linux",
           "browserRequirements": "Requires a browser with WebAssembly and WebGL", "url": url,
-          "image": "https://cpc.drawnui.net/og.jpg", "sameAs": "https://github.com/taublast/DrawnCPC",
+          "image": "https://cpc.drawnui.net/og.jpg?v=1021", "sameAs": "https://github.com/taublast/DrawnCPC",
           "featureList": d['features'], "author": {"@type": "Person", "name": "Nick Kovalsky"}}
     head = f'''<title>{d['title']}</title>
     <meta name="description" content="{esc(d['desc'])}" />
@@ -159,14 +159,14 @@ for lang, d in L.items():
     <meta property="og:url" content="{url}" />
     <meta property="og:title" content="{esc(d['title'])}" />
     <meta property="og:description" content="{esc(d['desc'])}" />
-    <meta property="og:image" content="https://cpc.drawnui.net/og.jpg" />
+    <meta property="og:image" content="https://cpc.drawnui.net/og.jpg?v=1021" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="{esc(d['alt'])}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="{esc(d['title'])}" />
     <meta name="twitter:description" content="{esc(d['desc'])}" />
-    <meta name="twitter:image" content="https://cpc.drawnui.net/og.jpg" />
+    <meta name="twitter:image" content="https://cpc.drawnui.net/og.jpg?v=1021" />
     <meta name="twitter:image:alt" content="{esc(d['alt'])}" />
     <script type="application/ld+json">
       {json.dumps(ld, ensure_ascii=False)}
