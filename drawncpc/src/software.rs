@@ -2184,13 +2184,45 @@ fn status(app: &mut App, cx: &mut Cx, text: &str) {
 
 /// Play: the disk from the cache, or downloaded from its author; then into drive A and started,
 /// or only put in when `insert` is set (Insert).
+/// Titles kept on DrawnCPC's own site, as their name compares (`same_name`) and year, and the
+/// file's name there: a few favourites whose files may be gone from the sites that had them.
+const KEPT: &[(&str, u32, &str)] = &[("202122", 1999, "20-21-22.zip")];
+const KEPT_SITE: &str = "https://cpc.drawnui.net/kept/";
+
+fn kept_copy(entry: &Entry) -> Option<String> {
+    let name = same_name(&entry.title);
+    KEPT.iter().find(|(n, y, _)| *n == name && entry.year == Some(*y)).map(|(_, _, file)| format!("{KEPT_SITE}{file}"))
+}
+
+/// Where Play looks for a title's file, in order: our kept copy, the title's own address (and its
+/// mirrors), its other versions in the catalog, then the Internet Archive's latest copy of its
+/// address. A gone file or a page instead of the file moves on to the next.
+fn play_addresses(app: &App, s: usize, e: usize, entry: &Entry) -> Vec<String> {
+    let own = app.software.sources[s].resolve(&entry.download);
+    let mut list: Vec<String> = kept_copy(entry).into_iter().collect();
+    if !own.is_empty() {
+        list.extend(remote::download_addresses(&own));
+    }
+    for (si, ei) in versions(app, s, e) {
+        let other = &app.software.sources[si].entries[ei];
+        let url = app.software.sources[si].resolve(&other.download);
+        if !url.is_empty() && !list.contains(&url) {
+            list.extend(remote::download_addresses(&url));
+        }
+    }
+    if own.starts_with("http") {
+        list.push(format!("https://web.archive.org/web/3000id_/{own}"));
+    }
+    list
+}
+
 fn play(app: &mut App, cx: &mut Cx) {
     let Some((s, e)) = app.software.item else { return };
     let Some(entry) = app.software.sources.get(s).and_then(|x| x.entries.get(e)).cloned() else { return };
     if app.software.busy {
         return;
     }
-    if entry.download.is_empty() {
+    if entry.download.is_empty() && kept_copy(&entry).is_none() {
         status(app, cx, tr("Its disk is not known yet: wait for the details, or open its page."));
         return;
     }
@@ -2209,15 +2241,15 @@ fn play(app: &mut App, cx: &mut Cx) {
         offer_disks(app, cx, kept);
         return;
     }
-    let url = app.software.sources[s].resolve(&entry.download);
+    let addresses = play_addresses(app, s, e, &entry);
     app.software.busy = true;
     status(app, cx, tr("Downloading…"));
     // The tests serve the download through the engine's fetch.
     #[cfg(any(target_os = "emscripten", test))]
-    fetch_download(cx, remote::download_addresses(&url), entry, cached);
+    fetch_download(cx, addresses, entry, cached);
     #[cfg(not(any(target_os = "emscripten", test)))]
     {
-        app.software.download = Some((remote::download_start(remote::download_addresses(&url)), entry, cached));
+        app.software.download = Some((remote::download_start(addresses), entry, cached));
     }
 }
 
@@ -2327,7 +2359,7 @@ fn downloaded(app: &mut App, cx: &mut Cx, entry: &Entry, cached: Option<PathBuf>
     app.software.busy = false;
     if bytes.is_empty() {
         let why = if cfg!(target_os = "emscripten") {
-            tr("The file did not come through. Try Play again in a moment, or open its page, download it there, then File > Insert disk or tape.")
+            tr("None of the sites that had it sent the file. Open its page, download it there, then File > Insert disk or tape.")
         } else {
             tr("No answer from the site that has it. Check the connection, or open its page.")
         };

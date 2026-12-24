@@ -56,7 +56,8 @@ pub fn via(url: &str) -> String {
 pub fn via_file(url: &str) -> String {
     let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("");
     match PROXY {
-        Some(proxy) if !proxied_host(url) && host != "archive.org" && !host.ends_with(".archive.org") => format!("{proxy}?file=1&url={}", percent(url)),
+        // Our own site (the kept titles) is the page's own: read directly.
+        Some(proxy) if !proxied_host(url) && host != "archive.org" && !host.ends_with(".archive.org") && host != "cpc.drawnui.net" => format!("{proxy}?file=1&url={}", percent(url)),
         _ => via(url),
     }
 }
@@ -148,7 +149,8 @@ pub fn download_start(addresses: Vec<String>) -> std::sync::mpsc::Receiver<Vec<u
             }
             response.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| e.to_string())
         };
-        let bytes = addresses.iter().find_map(|url| get(url).ok().filter(|b| !b.is_empty())).unwrap_or_default();
+        // A web page in place of the file (a site's "gone" page answered as 200) is no file.
+        let bytes = addresses.iter().find_map(|url| get(url).ok().filter(|b| !b.is_empty() && !b.trim_ascii_start().starts_with(b"<"))).unwrap_or_default();
         let _ = tx.send(bytes);
     });
     rx
