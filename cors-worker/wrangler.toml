@@ -5,3 +5,8 @@
 name = "drawncpc-cors"
 main = "worker.js"
 compatibility_date = "2025-10-01"
+
+# The store of titles' files (optional: without it the helper only passes files on).
+[[r2_buckets]]
+binding = "STORE"
+bucket_name = "drawncpc-store"

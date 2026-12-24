@@ -171,6 +171,36 @@ async function pouetCpc() {
   return JSON.stringify({ dump_date: date, prods });
 }
 
+// The store (optional R2 binding STORE): a title's file is kept the first time it comes through
+// here, named by the app's id for the title (`card`, JSON: id, title, year, author, kind,
+// description, screenshot, page, from), with its card and screenshot. `stored=<id>` serves it
+// afterwards, whatever happens to the site that had it.
+const STORE_ID = /^[A-Za-z0-9_-]{1,120}$/;
+
+function keep(env, ctx, card, body) {
+  if (!env.STORE || !card) return;
+  let c;
+  try {
+    c = JSON.parse(card);
+  } catch {
+    return;
+  }
+  if (typeof c.id !== "string" || !STORE_ID.test(c.id) || !cpcFile(body)) return console.log("store: refused " + c.id);
+  ctx.waitUntil(
+    (async () => {
+      if (await env.STORE.head("files/" + c.id)) return;
+      await env.STORE.put("files/" + c.id, body);
+      c.kept = new Date().toISOString();
+      await env.STORE.put("cards/" + c.id + ".json", JSON.stringify(c), { httpMetadata: { contentType: "application/json" } });
+      if (typeof c.screenshot === "string" && /^https?:\/\//.test(c.screenshot)) {
+        const shot = await fetch(c.screenshot, { headers: { "User-Agent": "Mozilla/5.0 DrawnCPC" } }).catch(() => null);
+        const type = shot && shot.ok ? shot.headers.get("content-type") || "" : "";
+        if (/^image\//.test(type)) await env.STORE.put("shots/" + c.id, await shot.arrayBuffer(), { httpMetadata: { contentType: type } });
+      }
+    })().catch((e) => console.log("store: " + e.message)),
+  );
+}
+
 function reply(body, status, type) {
   return new Response(body, { status, headers: { ...CORS, "Content-Type": type || "text/plain; charset=utf-8" } });
 }
@@ -219,6 +249,14 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") return reply("GET only", 405);
     const self = new URL(request.url);
     if (self.pathname !== "/fetch") return reply("not found", 404);
+    const stored = self.searchParams.get("stored");
+    if (stored !== null) {
+      const object = env.STORE && STORE_ID.test(stored) ? await env.STORE.get("files/" + stored) : null;
+      // Not kept yet: an empty answer (no error in the page's console), the app moves on.
+      if (!object) return new Response(null, { status: 204, headers: CORS });
+      return new Response(object.body, { headers: { ...CORS, "Content-Type": "application/octet-stream", "Cache-Control": "public, max-age=86400" } });
+    }
+    const card = self.searchParams.get("card");
     if (self.searchParams.get("pouet") === "cpc") {
       const cache = caches.default;
       const key = new Request("https://drawncpc-cors.cache/pouet-cpc");
@@ -263,13 +301,17 @@ export default {
           answer = await fromSite(target, cookie, null);
           body = await answer.arrayBuffer();
         }
+        if (answer.ok) keep(env, ctx, card, body.slice(0));
         return reply(body, answer.status, answer.headers.get("content-type") || "application/octet-stream");
       }
       // A plain read: through the edge cache.
       const cache = caches.default;
       const key = new Request("https://drawncpc-cors.cache/" + encodeURIComponent(target.href));
       const hit = await cache.match(key);
-      if (hit) return hit;
+      if (hit) {
+        if (card) keep(env, ctx, card, await hit.clone().arrayBuffer());
+        return hit;
+      }
       // A title's file from any host: only a CPC file comes back.
       if (!allowed(target)) {
         const answer = await fileFromSite(target);
@@ -287,6 +329,7 @@ export default {
         }
         if (body.byteLength > FILE_LIMIT) return reply("the file is larger than 16 MB", 413);
         if (!cpcFile(body)) return reply("that address does not give a CPC file", 415);
+        keep(env, ctx, card, body.slice(0));
         const response = new Response(body, {
           status: 200,
           headers: { ...CORS, "Content-Type": "application/octet-stream", "Cache-Control": "public, max-age=" + 7 * 86400 },
@@ -296,7 +339,12 @@ export default {
       }
       const answer = await fromSite(target, "", null);
       const type = answer.headers.get("content-type") || "application/octet-stream";
-      const response = new Response(answer.body, {
+      let content = answer.body;
+      if (card && answer.ok) {
+        content = await answer.arrayBuffer();
+        keep(env, ctx, card, content.slice(0));
+      }
+      const response = new Response(content, {
         status: answer.status,
         headers: { ...CORS, "Content-Type": type, "Cache-Control": "public, max-age=" + edgeSeconds(target, type) },
       });

@@ -27,6 +27,20 @@ pub fn archive_metadata_url(id: &str) -> String {
 /// (DRAWNCPC_PROXY). Without it those sources stay desktop only. The desktop never needs it.
 pub const PROXY: Option<&str> = if cfg!(target_os = "emscripten") { option_env!("DRAWNCPC_PROXY") } else { None };
 
+/// The helper's store: a title's file kept the first time it came through the helper, by its id.
+pub fn stored_url(id: &str) -> String {
+    format!("{}?stored={}", PROXY.unwrap_or("https://cpc.drawnui.net/fetch"), percent(id))
+}
+
+/// A helper address that asks the helper to keep the file it brings, with its card.
+#[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+pub fn with_card(address: &str, card: &str) -> String {
+    match PROXY {
+        Some(proxy) if !card.is_empty() && address.starts_with(proxy) => format!("{address}&card={}", percent(card)),
+        _ => address.to_owned(),
+    }
+}
+
 /// The sites the helper reads for the page (its allow-list holds the same).
 const PROXIED: [&str; 4] = ["cpc-power.com", "genesis8bit.fr", "pouet.net", "scene.org"];
 
@@ -838,7 +852,7 @@ pub fn check_reply(body: &[u8]) -> CheckReply {
 /// that refreshes after 5 seconds, as a browser would; the same address asked again in the
 /// checked session gives the file.
 #[cfg(not(target_os = "emscripten"))]
-pub fn check_answer(_cx: &mut drawnui::prelude::Cx, cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
+pub fn check_answer(_cx: &mut drawnui::prelude::Cx, cookie: String, letters: String, _card: String) -> std::sync::mpsc::Receiver<Check> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let run = || -> Result<Check, String> {
@@ -896,11 +910,11 @@ pub fn check_start(cx: &mut drawnui::prelude::Cx, num: u32, dump: &Dump) -> std:
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn check_answer(cx: &mut drawnui::prelude::Cx, cookie: String, letters: String) -> std::sync::mpsc::Receiver<Check> {
+pub fn check_answer(cx: &mut drawnui::prelude::Cx, cookie: String, letters: String, card: String) -> std::sync::mpsc::Receiver<Check> {
     let (tx, rx) = std::sync::mpsc::channel();
     let url = format!("{CPC_POWER}extraZipDownloadPart.php?test=1");
     let form = format!("visualkey={}", percent(&letters));
-    cx.fetch_bytes(&via_session(&url, &cookie, Some(&form)), move |_cx, body| {
+    cx.fetch_bytes(&with_card(&via_session(&url, &cookie, Some(&form)), &card), move |_cx, body| {
         let _ = tx.send(match check_reply(&body) {
             _ if body.is_empty() => Check::Failed(tr("no answer from cpc-power.com").into()),
             CheckReply::File => Check::Disk(body),

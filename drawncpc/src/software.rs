@@ -1990,10 +1990,21 @@ fn start_check(app: &mut App, cx: &mut Cx, num: u32, dump: Dump) {
     }
     app.software.pictures = None;
     app.software.letters.clear();
-    app.software.check = Some(remote::check_start(cx, num, &dump));
     let asking = if dump.is_tape() { tr("Asking CPC-Power for the tape…") } else { tr("Asking CPC-Power for the disk…") };
-    app.software.dump = Some(dump);
     status(app, cx, asking);
+    // The helper's store first: a disk kept there needs no check.
+    let id = format!("cpc-power-{num}-{}-{}", dump.slot, dump.rank);
+    cx.fetch_bytes(&remote::stored_url(&id), move |cx, bytes| {
+        cx.postpone_before_draw(move |app: &mut App, cx| {
+            if !bytes.is_empty() && !bytes.trim_ascii_start().starts_with(b"<") {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(remote::Check::Disk(bytes));
+                app.software.check = Some(rx);
+            } else {
+                app.software.check = Some(remote::check_start(cx, num, &dump));
+            }
+        });
+    });
 }
 
 /// The check's answers: its pictures to show, the disk, or wrong letters (a new check then).
@@ -2115,7 +2126,14 @@ fn send_check(app: &mut App, cx: &mut Cx) {
     set_check_sending(app, cx, true);
     // The letters are sent: the field lets the keyboard go (a phone's keyboard closes).
     cx.focus(None::<ControlId>);
-    app.software.check = Some(remote::check_answer(cx, app.software.cookie.clone(), letters));
+    let card = match (shown_entry(app), &app.software.dump) {
+        (Some((s, _, entry)), Some(dump)) => match entry.remote {
+            Remote::CpcPower(num) => card(app, s, entry, &format!("cpc-power-{num}-{}-{}", dump.slot, dump.rank)),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    app.software.check = Some(remote::check_answer(cx, app.software.cookie.clone(), letters, card));
     status(app, cx, tr("Checking the letters; the download starts a few seconds after…"));
 }
 
@@ -2200,6 +2218,7 @@ fn kept_copy(entry: &Entry) -> Option<String> {
 fn play_addresses(app: &App, s: usize, e: usize, entry: &Entry) -> Vec<String> {
     let own = app.software.sources[s].resolve(&entry.download);
     let mut list: Vec<String> = kept_copy(entry).into_iter().collect();
+    list.push(remote::stored_url(&entry.id));
     if !own.is_empty() {
         list.extend(remote::download_addresses(&own));
     }
@@ -2214,6 +2233,23 @@ fn play_addresses(app: &App, s: usize, e: usize, entry: &Entry) -> Vec<String> {
         list.push(format!("https://web.archive.org/web/3000id_/{own}"));
     }
     list
+}
+
+/// What the helper keeps with a title's file in its store (`id`: the file's name there).
+fn card(app: &App, s: usize, entry: &Entry, id: &str) -> String {
+    let source = &app.software.sources[s];
+    serde_json::json!({
+        "id": id,
+        "title": entry.title,
+        "year": entry.year,
+        "author": entry.author,
+        "kind": entry.kind,
+        "description": entry.description.chars().take(1500).collect::<String>(),
+        "screenshot": source.resolve(&entry.screenshot),
+        "page": entry.page,
+        "from": source.name,
+    })
+    .to_string()
 }
 
 fn play(app: &mut App, cx: &mut Cx) {
@@ -2246,7 +2282,7 @@ fn play(app: &mut App, cx: &mut Cx) {
     status(app, cx, tr("Downloading…"));
     // The tests serve the download through the engine's fetch.
     #[cfg(any(target_os = "emscripten", test))]
-    fetch_download(cx, addresses, entry, cached);
+    fetch_download(cx, addresses, card(app, s, &entry, &entry.id), entry, cached);
     #[cfg(not(any(target_os = "emscripten", test)))]
     {
         app.software.download = Some((remote::download_start(addresses), entry, cached));
@@ -2256,11 +2292,12 @@ fn play(app: &mut App, cx: &mut Cx) {
 /// The download from the first address that answers (the browser: a large ZIP is cut down to its
 /// CPC files by the helper).
 #[cfg(any(target_os = "emscripten", test))]
-fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, entry: Entry, cached: Option<PathBuf>) {
+fn fetch_download(cx: &mut Cx, mut addresses: Vec<String>, card: String, entry: Entry, cached: Option<PathBuf>) {
     let url = addresses.remove(0);
-    cx.fetch_bytes(&remote::via_file(&url), move |cx, bytes| {
-        if bytes.is_empty() && !addresses.is_empty() {
-            fetch_download(cx, addresses, entry, cached);
+    cx.fetch_bytes(&remote::with_card(&remote::via_file(&url), &card), move |cx, bytes| {
+        // A web page in place of the file (a site's "gone" page answered as 200) is no file.
+        if (bytes.is_empty() || bytes.trim_ascii_start().starts_with(b"<")) && !addresses.is_empty() {
+            fetch_download(cx, addresses, card, entry, cached);
             return;
         }
         cx.postpone_before_draw(move |app: &mut App, cx| downloaded(app, cx, &entry, cached, bytes));
