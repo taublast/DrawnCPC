@@ -39,7 +39,7 @@ DrawnCPC is my homage to Amstrad.
 | **6128 keyboard on screen** | The CPC's own keyboard under its screen, for mouse and touch; keys the CPC holds light up. |
 | **Joystick on keys or touch** | Arrows move, Ctrl fires (Command on a Mac, in the app and the browser), any keys in Settings; or drag on the screen to steer, tap to fire. |
 | **Keyboard that feels right** | Every key is the CPC's, by character or by place. |
-| **Your CPC** | English or French 6128, CRTC type 0, 1, 2 or 4. |
+| **Your CPC** | 6128 or 464, English or French, CRTC type 0, 1, 2 or 4. |
 | **Curved screen** | The picture sits on the CPC monitor's curved glass: rounded corners, darker edges, faint reflection; flat on one switch. |
 | **Pure pixels** | CPC's own raw pixels by default; Pixel smoothing blends them when switched on. |
 | **Your language** | English, French, German, Italian, Portuguese and Spanish; System follows your computer. |
@@ -52,7 +52,7 @@ DrawnCPC is my homage to Amstrad.
 
 | | |
 |---|---|
-| **Machine** | Amstrad CPC 6128, 128 KB, English or French |
+| **Machine** | Amstrad CPC 6128 (128 KB) or 464 (64 KB, one disk drive as with the DDI-1), English or French |
 | **Z80** | Passes ZEXALL (67/67) and z80test (960/960), undocumented flags included |
 | **CRTC** | Types 0, 1, 2 and 4 to choose from; split screens, overscan, rasters, interlace |
 | **Sound** | AY-3-8912, as in the CPC (not a YM2149) |
@@ -107,7 +107,7 @@ disk, so the catalogue opens at once and updates in the background.
 * **Every key is the CPC's, but one.** F10 takes the keyboard to the menus (Escape gives it back).
   COPY is on Left Alt, f1 to f9 on F1 to F9 and on the numeric pad (f0 there too). Settings →
   Keyboard puts COPY, ESC, TAB, CONTROL, the function keys and the menu key on any PC key.
-* **English or French 6128.** Settings → Keyboard picks the CPC: English 6128 (QWERTY) or French,
+* **6128 or 464, English or French.** Settings → Keyboard picks the CPC: 6128 or 464, English (QWERTY) or French,
   with its own ROMs (AZERTY, é, è, à, ù, ç), and its CRTC chip. PC keys go by what they type (any PC
   layout) or by where they sit, for games that read keys by place.
 * **CPC keyboard on screen.** The keyboard button in the top bar shows the 6128's keyboard under

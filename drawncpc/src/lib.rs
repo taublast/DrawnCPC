@@ -40,7 +40,7 @@ use std::path::PathBuf;
 use drawnui::prelude::*;
 use drawnui::skia::{AlphaType, ColorType, Data, ImageInfo, images};
 use drawncpc_core::constants::{SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDTH};
-use drawncpc_core::system::{CrtcType, SystemConfig};
+use drawncpc_core::system::{CpcModel, CrtcType, DiskDrives, SystemConfig};
 use drawncpc_core::system::memory::RomSlot;
 use drawnui_audio::Audio;
 use drawncpc_core::{Driver, VideoSink};
@@ -58,6 +58,10 @@ const AMSDOS_ROM: &[u8] = include_bytes!("../roms/cpc6128_amsdos.bin");
 // The French 6128's: its own OS (AZERTY keyboard, accented characters) and BASIC; the same AMSDOS.
 const FR_OS_ROM: &[u8] = include_bytes!("../roms/cpc6128_fr_os.bin");
 const FR_BASIC_ROM: &[u8] = include_bytes!("../roms/cpc6128_fr_basic.bin");
+const OS_464_ROM: &[u8] = include_bytes!("../roms/cpc464_os.bin");
+const BASIC_464_ROM: &[u8] = include_bytes!("../roms/cpc464_basic.bin");
+const FR_OS_464_ROM: &[u8] = include_bytes!("../roms/cpc464_fr_os.bin");
+const FR_BASIC_464_ROM: &[u8] = include_bytes!("../roms/cpc464_fr_basic.bin");
 
 /// The emulator runs in steps of one PAL frame (20 ms).
 const STEP_US: f64 = 20_000.0;
@@ -83,10 +87,15 @@ thread_local! {
     static CRTC: std::cell::Cell<CrtcType> = const { std::cell::Cell::new(CrtcType::Type0) };
 }
 
-/// The 6128 of the model in use (`typing::model`): its OS and BASIC ROMs, AMSDOS; the chosen CRTC.
+/// The CPC of the model in use (`typing::model`): its OS and BASIC ROMs, AMSDOS; the chosen CRTC. A
+/// 464 has 64 KB and one drive, as with the DDI-1 disk interface (which brought AMSDOS).
 fn config() -> SystemConfig {
     let mut config = SystemConfig::default();
     config.crtc = CRTC.get();
+    if typing::model().is_464() {
+        config.model = CpcModel::Cpc464;
+        config.disk_drives = DiskDrives::One;
+    }
     let (os, basic) = typing::model().roms();
     config.roms.insert(RomSlot::Lower, os.to_vec());
     config.roms.insert(RomSlot::Upper(0), basic.to_vec());
@@ -1797,7 +1806,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 fn page_meta() -> Vec<(&'static str, PageMeta)> {
     let none = || PageMeta::default().export(false);
     let mut pages = vec![
-        ("software", PageMeta::new("software").title("Find Amstrad CPC Games and Demos").description("Search thousands of Amstrad CPC games, demos and programs from CPC-Power, Pouët and the Internet Archive, then play them in your browser.")),
+        ("software", PageMeta::new("software").title("Amstrad CPC Games Online: Search and Play 20,000+ Titles").description("Search thousands of Amstrad CPC games, demos and programs from CPC-Power, Pouët and the Internet Archive, then play them in your browser.")),
         ("software-sources", PageMeta::new("sources").title("Amstrad CPC Software Sources").description("Where DrawnCPC finds Amstrad CPC games, demos and programs: CPC-Power, Pouët, Genesis8bit and the Internet Archive.")),
         ("music", PageMeta::new("music").title("Amstrad CPC Music Player").description("Play Amstrad CPC chiptunes in your browser, with the CPC's own sound chip emulated.")),
         ("help", PageMeta::new("help").title("How to Use").description("Load disks, type on CPC keyboard, play with joystick and find software: quick guide to DrawnCPC.")),

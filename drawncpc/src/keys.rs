@@ -54,7 +54,7 @@ pub struct KeyMap {
     pub screenshot_doubled: bool,
     /// The CPC's keyboard shows under its screen.
     pub shown: bool,
-    /// The CPC model: English (QWERTY) or French (AZERTY) 6128.
+    /// The CPC model: English (QWERTY) or French (AZERTY), 6128 or 464.
     pub model: crate::typing::Model,
     /// PC keys that type a character press the CPC key in the same place instead (for games that
     /// read keys by place, such as QAOP), whatever the PC's layout.
@@ -86,7 +86,7 @@ impl KeyMap {
             } else if name == "Keyboard shown" {
                 map.shown = value.trim() == "1";
             } else if name == "Model" {
-                map.model = if value.trim() == "French" { crate::typing::Model::French } else { crate::typing::Model::English };
+                map.model = crate::typing::Model::parse(value);
             } else if name == "CRTC type" {
                 use drawncpc_core::system::CrtcType;
                 map.crtc = match value.trim() {

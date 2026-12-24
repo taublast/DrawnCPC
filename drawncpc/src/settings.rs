@@ -228,7 +228,7 @@ fn help_page() -> Build<SkiaLayout> {
         ]),
         topic(ICON_KEYBOARD, tr("Type"), &[
             &trf("Click the CPC screen and type: a key gives the CPC the same character as on your PC. The CPC's special keys sit on PC keys: COPY on {key}, f1 to f9 on F1 to F9 and on the numeric pad, f0 on numpad 0. Settings > Keyboard moves any of them.", &[("key", &key_label("AltLeft"))]),
-            tr("Settings > Keyboard picks the CPC: English 6128 (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD)."),
+            tr("Settings > Keyboard picks the CPC: 6128 or 464, English (QWERTY) or French (AZERTY, with é, è, à, ù and ç), and its CRTC chip. There too, PC keys can go by where they sit instead of what they type, for games that read keys by place (QAOP, WASD)."),
         ]),
         topic(ICON_COPY, tr("Copy text from the screen"), &[
             tr("Hold Shift and press the arrows to move the copy cursor onto a name (from a CAT list, say), then press COPY once per letter."),
@@ -548,12 +548,17 @@ fn hardware_section(app: &mut App) -> Build<SkiaLayout> {
         heading(tr("Hardware")).into(),
         choice_row(
             tr("CPC model"),
-            [(tr("English 6128 (QWERTY)"), Model::English), (tr("French 6128 (AZERTY)"), Model::French)],
+            [
+                (tr("English 6128 (QWERTY)"), Model::English),
+                (tr("French 6128 (AZERTY)"), Model::French),
+                (tr("English 464 (QWERTY)"), Model::English464),
+                (tr("French 464 (AZERTY)"), Model::French464),
+            ],
             |app| app.keymap.model,
             |app, model| app.set_model(model),
         )
         .into(),
-        note(tr("The French 6128 has its own ROMs: an AZERTY keyboard and its accented letters (é, è, à, ù, ç). Changing the model restarts the CPC.")).into(),
+        note(tr("The French models have their own ROMs: an AZERTY keyboard and its accented letters (é, è, à, ù, ç). The 464 has 64 KB, BASIC 1.0 and one disk drive, as with its DDI-1 interface; games that need 128 KB run on the 6128. Changing the model restarts the CPC.")).into(),
         choice_row(
             tr("CRTC type"),
             [
@@ -803,7 +808,7 @@ fn about_section() -> Build<SkiaLayout> {
                     .background_color(Color::new(SELECTED))
                     .horizontal_options(LayoutOptions::Center)
                     .children(tools::page_text(&trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(12).text_color(Color::new(ACCENT))),
-                tools::page_text(tr("Amstrad CPC 6128 for desktop and browser with apps search"))
+                tools::page_text(tr("Amstrad CPC 6128 and 464 for desktop and browser with apps search"))
                     .font_size(16)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::Center),

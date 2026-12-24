@@ -1438,3 +1438,36 @@ fn a_drag_on_the_picture_steers_the_joystick_and_a_tap_fires() {
     assert!(!held(&h, "JoystickRight"), "a drag beside the picture steers");
     move_to(&mut h, drawnui::PointerKind::Up, r.left + 80.0, y);
 }
+
+#[test]
+fn the_464_starts_and_saves_to_its_disk_drive() {
+    use crate::typing::Model;
+    let folder = std::env::temp_dir().join(format!("drawncpc-464-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("data.dsk");
+    std::fs::write(&file, blank_data_disk()).unwrap();
+    let disk = crate::Disk { image: std::fs::read(&file).unwrap(), path: file.clone() };
+    let mut h = Headless::new(crate::ui(Some(disk), None, None), 1280, 800, 1.0);
+    h.frame();
+    h.ui.asset(0, std::fs::read("assets/OpenSans-Regular.ttf").unwrap());
+    h.ui.asset(1, std::fs::read("assets/JetBrainsMono-Regular.ttf").unwrap());
+    h.ui.state.set_model(Model::English464);
+    run_ms(&mut h, 3000.0);
+    shot(&mut h, "cpc464");
+    assert!(yellow(&mut h) > 200, "the 464 did not start");
+    // AMSDOS on the 464, as with the DDI-1: BASIC 1.0 saves to the disk.
+    h.ui.state.typer.type_line("10 print \"saved\"");
+    run_ms(&mut h, 3000.0);
+    h.ui.state.typer.type_line("save \"hello\"");
+    run_ms(&mut h, 8000.0);
+    let saved = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+    assert!(saved.contains("HELLO   BAS"), "the 464 did not save to its disk");
+    h.ui.state.set_model(Model::French464);
+    run_ms(&mut h, 3000.0);
+    shot(&mut h, "cpc464_french");
+    assert!(yellow(&mut h) > 200, "the French 464 did not start");
+    assert_eq!(crate::typing::char_of("Q", false), Some('a'), "the French 464 is not AZERTY");
+    h.ui.state.set_model(Model::English);
+    let _ = std::fs::remove_dir_all(&folder);
+}

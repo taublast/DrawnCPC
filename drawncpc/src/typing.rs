@@ -16,6 +16,10 @@ pub enum Model {
     English,
     /// The French 6128: AZERTY, its character set with é, è, à, ù and ç.
     French,
+    /// The English 464 (64 KB) with its DDI-1 disk drive: QWERTY.
+    English464,
+    /// The French 464 (64 KB) with its DDI-1 disk drive: AZERTY, the French character set.
+    French464,
 }
 
 impl Model {
@@ -24,6 +28,26 @@ impl Model {
         match self {
             Model::English => (crate::OS_ROM, crate::BASIC_ROM),
             Model::French => (crate::FR_OS_ROM, crate::FR_BASIC_ROM),
+            Model::English464 => (crate::OS_464_ROM, crate::BASIC_464_ROM),
+            Model::French464 => (crate::FR_OS_464_ROM, crate::FR_BASIC_464_ROM),
+        }
+    }
+
+    pub fn is_464(self) -> bool {
+        matches!(self, Model::English464 | Model::French464)
+    }
+
+    pub fn is_french(self) -> bool {
+        matches!(self, Model::French | Model::French464)
+    }
+
+    /// The name the settings file keeps.
+    pub fn parse(name: &str) -> Model {
+        match name.trim() {
+            "French" => Model::French,
+            "English464" => Model::English464,
+            "French464" => Model::French464,
+            _ => Model::English,
         }
     }
 }
@@ -36,8 +60,8 @@ struct Layout {
     model: Model,
 }
 
-/// Where the 6128's OS ROM keeps its key tables; found by their first bytes (the cursor keys, f9,
-/// f6, f3, ENTER, f.) in case another ROM moved them.
+/// Where the 6128's OS ROM keeps its key tables (the 464's: &1D69); found by their first bytes (the
+/// cursor keys, f9, f6, f3, ENTER, f.) wherever the ROM has them.
 const TABLES_AT: usize = 0x1EEF;
 const TABLES_START: [u8; 8] = [0xF0, 0xF3, 0xF1, 0x89, 0x86, 0x83, 0x8B, 0x8A];
 
@@ -53,11 +77,11 @@ impl Layout {
     /// accented letters in place of @ \ { | }.
     fn shown(&self, code: u8) -> Option<char> {
         Some(match (self.model, code) {
-            (Model::French, 0x40) => 'à',
-            (Model::French, 0x5C) => 'ç',
-            (Model::French, 0x7B) => 'é',
-            (Model::French, 0x7C) => 'ù',
-            (Model::French, 0x7D) => 'è',
+            (m, 0x40) if m.is_french() => 'à',
+            (m, 0x5C) if m.is_french() => 'ç',
+            (m, 0x7B) if m.is_french() => 'é',
+            (m, 0x7C) if m.is_french() => 'ù',
+            (m, 0x7D) if m.is_french() => 'è',
             (_, 0xA3) => '£',
             (_, 0x20..=0x7E) => code as char,
             _ => return None,
